@@ -108,7 +108,7 @@ jobs:
             dist/jtb-*-windows-x64-setup.exe
             dist/SHA256SUMS
 
-      - uses: sigstore/cosign-installer@v4.1.3
+      - uses: sigstore/cosign-installer@v4.1.4
 
       # Keyless: the job's OIDC token buys a short-lived Fulcio cert and the signature goes to Rekor, so no key is held.
       - name: Sign the release files (cosign, keyless)
