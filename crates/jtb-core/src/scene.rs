@@ -75,6 +75,8 @@ pub enum Drag {
     Before,
     /// A drop here lands after this button.
     After,
+    /// A Ctrl+drag link drop attaches to this button's group.
+    Target,
 }
 
 impl Drag {
@@ -88,6 +90,17 @@ impl Drag {
             } else {
                 Drag::Before
             }
+        } else {
+            Drag::None
+        }
+    }
+
+    /// What the `index`th button shows while button `from` is Ctrl+dragged over valid target `over`.
+    pub fn of_link(index: usize, from: usize, over: Option<usize>) -> Drag {
+        if index == from {
+            Drag::Source
+        } else if over == Some(index) {
+            Drag::Target
         } else {
             Drag::None
         }
@@ -507,12 +520,40 @@ pub fn build_scene_with_widgets(
                 fill.color.a *= DRAGGED_OPACITY;
             }
         }
-        let drop_line = match button.drag {
+        if button.drag == Drag::Target {
+            let thick = 2.0 * scale;
+            for edge_rect in [
+                Rect {
+                    bottom: rect.top + thick,
+                    ..rect
+                },
+                Rect {
+                    top: rect.bottom - thick,
+                    ..rect
+                },
+                Rect {
+                    top: rect.top + thick,
+                    bottom: rect.bottom - thick,
+                    right: rect.left + thick,
+                    ..rect
+                },
+                Rect {
+                    top: rect.top + thick,
+                    bottom: rect.bottom - thick,
+                    left: rect.right - thick,
+                    ..rect
+                },
+            ] {
+                fills.push(Fill {
+                    rect: edge_rect,
+                    color: DROP_LINE,
+                });
+            }
+        } else if let Some(after) = match button.drag {
             Drag::Before => Some(false),
             Drag::After => Some(true),
             _ => None,
-        };
-        if let Some(after) = drop_line {
+        } {
             let thick = 3.0 * scale;
             fills.push(Fill {
                 rect: match (edge.is_horizontal(), after) {
@@ -871,6 +912,10 @@ mod tests {
         assert_eq!(Drag::of(0, 2, Some(0)), Drag::Before);
         assert_eq!(Drag::of(2, 1, Some(3)), Drag::None);
         assert_eq!(Drag::of(2, 1, None), Drag::None);
+        assert_eq!(Drag::of_link(1, 1, Some(3)), Drag::Source);
+        assert_eq!(Drag::of_link(3, 1, Some(3)), Drag::Target);
+        assert_eq!(Drag::of_link(2, 1, Some(3)), Drag::None);
+        assert_eq!(Drag::of_link(2, 1, None), Drag::None);
     }
 
     #[test]
@@ -943,6 +988,17 @@ mod tests {
         );
         assert!(source.fills[0].color.a < plain.fills[0].color.a);
         assert_eq!(source.fills.len(), plain.fills.len());
+        let link = build_scene(
+            Edge::Bottom,
+            1920.0,
+            40.0,
+            1.0,
+            bg,
+            (1, 1),
+            &[view(Drag::Target)],
+            &[],
+        );
+        assert_eq!(link.fills.len(), plain.fills.len() + 4);
     }
 
     #[test]

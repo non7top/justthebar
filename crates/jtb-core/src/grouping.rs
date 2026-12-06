@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use crate::config::{GroupConfig, GroupingMode, PinConfig};
 use crate::tasks::Task;
@@ -7,6 +7,7 @@ use crate::tasks::Task;
 #[derive(Debug, Clone, Default)]
 pub struct Rules {
     groups: Vec<GroupConfig>,
+    names: BTreeMap<String, String>,
 }
 
 /// A group's identity: `key` decides membership, `name` is what the header shows.
@@ -16,16 +17,16 @@ pub struct GroupId {
     pub name: String,
 }
 
-fn file_name(path: &str) -> &str {
+pub(crate) fn file_name(path: &str) -> &str {
     path.rsplit(['\\', '/']).next().unwrap_or(path)
 }
 
-fn file_stem(path: &str) -> &str {
+pub(crate) fn file_stem(path: &str) -> &str {
     let name = file_name(path);
     name.rsplit_once('.').map_or(name, |(stem, _)| stem)
 }
 
-fn entry_matches(entry: &str, exe: &str) -> bool {
+pub(crate) fn entry_matches(entry: &str, exe: &str) -> bool {
     if entry.contains(['\\', '/']) {
         entry.eq_ignore_ascii_case(exe)
     } else {
@@ -37,7 +38,19 @@ impl Rules {
     pub fn new(groups: &[GroupConfig]) -> Rules {
         Rules {
             groups: groups.to_vec(),
+            names: BTreeMap::new(),
         }
+    }
+
+    pub fn with_names(groups: &[GroupConfig], names: &BTreeMap<String, String>) -> Rules {
+        Rules {
+            groups: groups.to_vec(),
+            names: names.clone(),
+        }
+    }
+
+    fn custom_name(&self, key: &str) -> Option<&str> {
+        self.names.get(key).map(String::as_str)
     }
 
     /// Group of a window. Windows without a known exe, and UWP windows (all hosted by one
@@ -160,9 +173,12 @@ pub fn build_rows(
             continue;
         }
         let is_folded = folded.contains(&group.id.key);
+        let name = rules
+            .custom_name(&group.id.key)
+            .map_or(group.id.name, str::to_string);
         rows.push(Row::Header {
             key: group.id.key,
-            name: group.id.name,
+            name,
             pin: group.pin,
             windows: group.windows.clone(),
             folded: is_folded,
@@ -357,5 +373,22 @@ mod tests {
             GroupingMode::Off,
         );
         assert_eq!(got, vec![window(1, false), window(2, false)]);
+    }
+
+    #[test]
+    fn custom_names_override_header_titles_without_changing_keys() {
+        let t = tasks(&[(1, r"C:\a\one.exe"), (2, r"C:\a\one.exe")]);
+        let mut names = BTreeMap::new();
+        names.insert(r"exe:c:\a\one.exe".into(), "Work Shells".into());
+        let got = build_rows(
+            t.items(),
+            &[],
+            &Rules::with_names(&[], &names),
+            &HashSet::new(),
+            &[],
+            GroupingMode::Accordion,
+        );
+        assert!(matches!(&got[0], Row::Header { key, name, .. }
+            if key == r"exe:c:\a\one.exe" && name == "Work Shells"));
     }
 }

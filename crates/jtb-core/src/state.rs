@@ -1,7 +1,10 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::activity::NotificationRule;
-use crate::config::PinConfig;
+use crate::config::{GroupConfig, PinConfig};
+use crate::grouping::{entry_matches, file_name, file_stem};
 
 /// What the app itself changes while running, kept apart from the user's `jtb.json`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -17,6 +20,12 @@ pub struct State {
     pub unpinned: Vec<String>,
     /// User-created notification/activity rules.
     pub rules: Vec<NotificationRule>,
+    /// Custom executable groups paired from the bar.
+    pub groups: Vec<GroupConfig>,
+    /// Executable entries unpaired from config-defined groups.
+    pub ungrouped: Vec<String>,
+    /// Custom display names for group headers, keyed by group key.
+    pub names: BTreeMap<String, String>,
 }
 
 impl State {
@@ -122,6 +131,261 @@ impl State {
         } else {
             rules
         }
+    }
+
+    /// Active custom groups: `config_groups` minus `ungrouped` exclusions, merged with user-paired
+    /// `self.groups`. Groups with fewer than two executables are omitted.
+    pub fn effective_groups(&self, config_groups: &[GroupConfig]) -> Vec<GroupConfig> {
+        let mut out = Vec::new();
+        for cg in config_groups {
+            let mut exes: Vec<String> = cg
+                .exes
+                .iter()
+                .filter(|e| {
+                    !entry_in_list(&self.ungrouped, e) && !self.claimed_elsewhere(&cg.name, e)
+                })
+                .cloned()
+                .collect();
+            if let Some(sg) = self
+                .groups
+                .iter()
+                .find(|sg| sg.name.eq_ignore_ascii_case(&cg.name))
+            {
+                for e in &sg.exes {
+                    if !entry_in_list(&exes, e) {
+                        exes.push(e.clone());
+                    }
+                }
+            }
+            if exes.len() >= 2 {
+                out.push(GroupConfig {
+                    name: cg.name.clone(),
+                    exes,
+                });
+            }
+        }
+        for sg in &self.groups {
+            if config_groups
+                .iter()
+                .any(|cg| cg.name.eq_ignore_ascii_case(&sg.name))
+            {
+                continue;
+            }
+            let mut exes = Vec::new();
+            for e in &sg.exes {
+                if !entry_in_list(&exes, e) {
+                    exes.push(e.clone());
+                }
+            }
+            if exes.len() >= 2 {
+                out.push(GroupConfig {
+                    name: sg.name.clone(),
+                    exes,
+                });
+            }
+        }
+        out
+    }
+
+    fn claimed_elsewhere(&self, group_name: &str, entry: &str) -> bool {
+        self.groups
+            .iter()
+            .any(|sg| !sg.name.eq_ignore_ascii_case(group_name) && entry_in_list(&sg.exes, entry))
+    }
+
+    /// Pairs `source_exes` into `target_exe`'s group (creating one named `target_name` if needed).
+    /// Returns the resulting group name if state changed.
+    pub fn pair_exes(
+        &mut self,
+        config_groups: &[GroupConfig],
+        source_exes: &[String],
+        target_exe: &str,
+        target_name: &str,
+    ) -> Option<String> {
+        if !is_linkable_exe(target_exe) {
+            return None;
+        }
+        let target_entry = exe_entry(target_exe);
+        let mut sources = Vec::new();
+        for exe in source_exes {
+            if !is_linkable_exe(exe) {
+                continue;
+            }
+            let entry = exe_entry(exe);
+            if entry != target_entry && !sources.iter().any(|s| s == &entry) {
+                sources.push(entry);
+            }
+        }
+        if sources.is_empty() {
+            return None;
+        }
+        let effective = self.effective_groups(config_groups);
+        let target_group = effective
+            .iter()
+            .find(|g| g.exes.iter().any(|e| entry_matches(e, target_exe)))
+            .cloned();
+        if let Some(tg) = &target_group {
+            if sources
+                .iter()
+                .all(|s| tg.exes.iter().any(|e| entry_matches(e, s)))
+            {
+                return None;
+            }
+        }
+
+        for s in &sources {
+            self.unpair_exe(config_groups, s);
+        }
+
+        let effective_after = self.effective_groups(config_groups);
+        let target_group = effective_after
+            .iter()
+            .find(|g| g.exes.iter().any(|e| entry_matches(e, target_exe)))
+            .cloned();
+        let group_name = match &target_group {
+            Some(tg) => tg.name.clone(),
+            None => unique_group_name(target_name, target_exe, config_groups, &self.groups),
+        };
+
+        if let Some(sg) = self
+            .groups
+            .iter_mut()
+            .find(|g| g.name.eq_ignore_ascii_case(&group_name))
+        {
+            if !entry_in_list(&sg.exes, &target_entry) {
+                sg.exes.push(target_entry);
+            }
+            for s in sources {
+                if !entry_in_list(&sg.exes, &s) {
+                    sg.exes.push(s);
+                }
+            }
+        } else {
+            let mut exes = vec![target_entry];
+            exes.extend(sources);
+            self.groups.push(GroupConfig {
+                name: group_name.clone(),
+                exes,
+            });
+        }
+        Some(group_name)
+    }
+
+    /// Removes `exe` from any paired group (both user-paired and config-defined).
+    pub fn unpair_exe(&mut self, config_groups: &[GroupConfig], exe: &str) -> bool {
+        let mut changed = false;
+        let before_groups = self.groups.clone();
+        for g in &mut self.groups {
+            g.exes.retain(|e| !entry_matches(e, exe));
+        }
+        self.groups.retain(|g| g.exes.len() >= 2);
+        if self.groups != before_groups {
+            changed = true;
+        }
+        for cg in config_groups {
+            for e in &cg.exes {
+                if entry_matches(e, exe) && !entry_in_list(&self.ungrouped, e) {
+                    self.ungrouped.push(e.clone());
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
+
+    /// Dissolves a paired group by name without modifying `jtb.json`.
+    pub fn unpair_group(&mut self, config_groups: &[GroupConfig], group_name: &str) -> bool {
+        let before_len = self.groups.len();
+        self.groups
+            .retain(|g| !g.name.eq_ignore_ascii_case(group_name));
+        let mut changed = self.groups.len() != before_len;
+        for cg in config_groups {
+            if cg.name.eq_ignore_ascii_case(group_name) {
+                for e in &cg.exes {
+                    if !entry_in_list(&self.ungrouped, e) {
+                        self.ungrouped.push(e.clone());
+                        changed = true;
+                    }
+                }
+            }
+        }
+        changed
+    }
+
+    /// Sets or clears (when blank) a custom display name for a group key.
+    pub fn rename_group(&mut self, key: &str, name: &str) -> bool {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            self.names.remove(key).is_some()
+        } else if self.names.get(key).is_some_and(|cur| cur == trimmed) {
+            false
+        } else {
+            self.names.insert(key.to_string(), trimmed.to_string());
+            true
+        }
+    }
+
+    /// Updates `order`, `folded`, and `names` when a button's group key changes.
+    pub fn replace_key(&mut self, old_key: &str, new_key: &str) {
+        if old_key == new_key {
+            return;
+        }
+        replace_vec_key(&mut self.order, old_key, new_key);
+        replace_vec_key(&mut self.folded, old_key, new_key);
+        if let Some(name) = self.names.remove(old_key) {
+            self.names.entry(new_key.to_string()).or_insert(name);
+        }
+    }
+}
+
+pub fn is_linkable_exe(exe: &str) -> bool {
+    !exe.trim().is_empty() && !file_name(exe).eq_ignore_ascii_case("applicationframehost.exe")
+}
+
+fn exe_entry(exe: &str) -> String {
+    file_name(exe).to_ascii_lowercase()
+}
+
+fn entry_in_list(list: &[String], entry: &str) -> bool {
+    list.iter()
+        .any(|item| item.eq_ignore_ascii_case(entry) || entry_matches(item, entry))
+}
+
+fn unique_group_name(
+    preferred: &str,
+    target_exe: &str,
+    config_groups: &[GroupConfig],
+    state_groups: &[GroupConfig],
+) -> String {
+    let base = if preferred.trim().is_empty() {
+        file_stem(target_exe).trim().to_string()
+    } else {
+        preferred.trim().to_string()
+    };
+    let taken = |candidate: &str| {
+        config_groups
+            .iter()
+            .chain(state_groups.iter())
+            .any(|g| g.name.eq_ignore_ascii_case(candidate))
+    };
+    if !taken(&base) {
+        return base;
+    }
+    for n in 2.. {
+        let candidate = format!("{base} {n}");
+        if !taken(&candidate) {
+            return candidate;
+        }
+    }
+    base
+}
+
+fn replace_vec_key(list: &mut Vec<String>, old_key: &str, new_key: &str) {
+    let has_new = list.iter().any(|k| k == new_key);
+    if has_new {
+        list.retain(|k| k != old_key);
+    } else if let Some(slot) = list.iter_mut().find(|k| *k == old_key) {
+        *slot = new_key.to_string();
     }
 }
 
@@ -249,5 +513,98 @@ mod tests {
         );
         assert!(split_args("   ").is_empty());
         assert_eq!(split_args(r#""""#), keys(&[""]));
+    }
+
+    #[test]
+    fn pairing_and_unpairing_state_groups() {
+        let mut state = State::default();
+        let name = state.pair_exes(
+            &[],
+            &[r"D:\FirefoxPortable\App\Firefox64\firefox.exe".into()],
+            r"D:\FirefoxPortable\FirefoxPortable.exe",
+            "FirefoxPortable",
+        );
+        assert_eq!(name.as_deref(), Some("FirefoxPortable"));
+        let groups = state.effective_groups(&[]);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(
+            groups[0].exes,
+            keys(&["firefoxportable.exe", "firefox.exe"])
+        );
+        // Pairing again into the same group is a no-op.
+        assert_eq!(
+            state.pair_exes(
+                &[],
+                &[r"C:\other\firefox.exe".into()],
+                r"D:\FirefoxPortable\FirefoxPortable.exe",
+                "FirefoxPortable",
+            ),
+            None
+        );
+        assert!(state.unpair_exe(&[], r"C:\x\firefox.exe"));
+        assert!(state.effective_groups(&[]).is_empty());
+        assert!(state.groups.is_empty());
+    }
+
+    #[test]
+    fn unpairing_config_group_keeps_config_untouched() {
+        let cfg = vec![GroupConfig {
+            name: "PuTTY".into(),
+            exes: keys(&["putty.exe", "puttyportable.exe"]),
+        }];
+        let mut state = State::default();
+        assert_eq!(state.effective_groups(&cfg).len(), 1);
+        assert!(state.unpair_exe(&cfg, r"C:\p\putty.exe"));
+        assert!(state.effective_groups(&cfg).is_empty());
+        // Pairing putty back onto puttyportable recreates a state group cleanly.
+        assert!(state
+            .pair_exes(
+                &cfg,
+                &[r"C:\p\putty.exe".into()],
+                r"C:\p\PuTTYPortable.exe",
+                "PuTTYPortable",
+            )
+            .is_some());
+        assert_eq!(state.effective_groups(&cfg).len(), 1);
+        assert!(state.unpair_group(&cfg, "PuTTYPortable"));
+        assert!(state.effective_groups(&cfg).is_empty());
+    }
+
+    #[test]
+    fn uwp_and_empty_exes_cannot_be_paired() {
+        let mut state = State::default();
+        assert_eq!(
+            state.pair_exes(
+                &[],
+                &[r"C:\Windows\System32\ApplicationFrameHost.exe".into()],
+                r"C:\Windows\notepad.exe",
+                "notepad",
+            ),
+            None
+        );
+        assert_eq!(
+            state.pair_exes(&[], &["".into()], r"C:\Windows\notepad.exe", "notepad"),
+            None
+        );
+    }
+
+    #[test]
+    fn replace_key_preserves_order_and_fold() {
+        let mut state = State {
+            order: keys(&["start", "exe:a", "exe:b"]),
+            folded: keys(&["exe:a"]),
+            ..State::default()
+        };
+        assert!(state.rename_group("exe:a", "Custom A"));
+        assert!(!state.rename_group("exe:a", "  Custom A "));
+        state.replace_key("exe:a", "group:g");
+        assert_eq!(state.order, keys(&["start", "group:g", "exe:b"]));
+        assert_eq!(state.folded, keys(&["group:g"]));
+        assert_eq!(
+            state.names.get("group:g").map(String::as_str),
+            Some("Custom A")
+        );
+        assert!(state.rename_group("group:g", "   "));
+        assert!(state.names.is_empty());
     }
 }

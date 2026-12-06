@@ -19,16 +19,17 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
+    GetKeyState, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
+    VK_CONTROL,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetWindowRect, KillTimer,
     LoadCursorW, RegisterClassW, RegisterWindowMessageW, SetTimer, SetWindowPos, ShowWindow,
     HWND_TOPMOST, IDC_ARROW, MA_NOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SW_SHOWNOACTIVATE, WM_ACTIVATE, WM_DROPFILES, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_PAINT,
-    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SIZE, WM_TIMER, WM_WINDOWPOSCHANGED, WNDCLASSW,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    SW_SHOWNOACTIVATE, WM_ACTIVATE, WM_CAPTURECHANGED, WM_DROPFILES, WM_ERASEBKGND, WM_KEYDOWN,
+    WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEACTIVATE,
+    WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SIZE, WM_TIMER, WM_WINDOWPOSCHANGED,
+    WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 use crate::log;
@@ -65,6 +66,7 @@ struct BarWindow {
     /// Button index and position where the left button went down, and whether it became a drag.
     press: Option<(usize, i32, i32)>,
     dragging: bool,
+    link_drag: bool,
     /// How much of the Start button's hot frame is mixed in, 0 to 1.
     start_blend: f32,
     /// The button the close button is on (or sliding out of), and how far it has slid in, 0 to 1.
@@ -171,6 +173,7 @@ pub fn build(planned: Vec<Planned>, flush: bool, config: &Config) {
                 tracking: false,
                 press: None,
                 dragging: false,
+                link_drag: false,
                 start_blend: 0.0,
                 close_row: None,
                 close_slide: 0.0,
@@ -553,14 +556,15 @@ fn paint(hwnd: HWND, bar: AppBar) {
     let clock_fmt = crate::clock_format();
     let clock_lines = jtb_core::clock::render(&clock_fmt, &clock_time);
     let clock_extent = jtb_core::clock::extent(&clock_fmt, bar.edge().is_horizontal());
-    let (hover, dragged_from, blend, pressed, index, tray_hover, close) =
-        BARS.with_borrow(|bars| {
+    let (hover, dragged_from, link_drag, blend, pressed, index, tray_hover, close) = BARS
+        .with_borrow(|bars| {
             bars.iter()
                 .find(|b| b.hwnd == hwnd)
                 .map(|b| {
                     (
                         b.hover,
                         b.press.filter(|_| b.dragging).map(|(from, _, _)| from),
+                        b.dragging && b.link_drag,
                         b.start_blend,
                         b.press.is_some_and(|(index, _, _)| index == 0),
                         b.index,
@@ -568,8 +572,12 @@ fn paint(hwnd: HWND, bar: AppBar) {
                         (b.close_row, b.close_slide, b.close_hot),
                     )
                 })
-                .unwrap_or((None, None, 0.0, false, 0, None, (None, 0.0, false)))
+                .unwrap_or((None, None, false, 0.0, false, 0, None, (None, 0.0, false)))
         });
+    let monitor = task_monitor_of(hwnd);
+    let link_target = dragged_from
+        .filter(|_| link_drag)
+        .and_then(|from| hover.filter(|to| crate::can_link(monitor, from, *to)));
     let tray_views = crate::tray_views(index, tray_hover);
     let widget_views = crate::widget_views(index, tray_views.len(), tray_hover);
     let scene = build_scene_with_widgets(
@@ -580,7 +588,7 @@ fn paint(hwnd: HWND, bar: AppBar) {
         background_of(hwnd),
         &clock_lines,
         clock_extent,
-        &crate::bar_views(task_monitor_of(hwnd))
+        &crate::bar_views(monitor)
             .into_iter()
             .enumerate()
             .map(|(i, view)| {
@@ -591,10 +599,16 @@ fn paint(hwnd: HWND, bar: AppBar) {
                     close_hot: on_close && close.2,
                     hovered: hover == Some(i),
                     active: view.active || (is_start && pressed),
-                    drag: if is_start {
+                    drag: if is_start && !link_drag {
                         Drag::None
+                    } else if let Some(from) = dragged_from {
+                        if link_drag {
+                            Drag::of_link(i, from, link_target)
+                        } else {
+                            Drag::of(i, from, hover)
+                        }
                     } else {
-                        dragged_from.map_or(Drag::None, |from| Drag::of(i, from, hover))
+                        Drag::None
                     },
                     start: view.start.map(|s| StartView {
                         blend,
@@ -813,6 +827,10 @@ fn bar_index(hwnd: HWND) -> usize {
     BARS.with_borrow(|bars| bars.iter().find(|b| b.hwnd == hwnd).map_or(0, |b| b.index))
 }
 
+fn ctrl_down() -> bool {
+    unsafe { GetKeyState(i32::from(VK_CONTROL.0)) < 0 }
+}
+
 /// Records or clears the left-button press; returns what was recorded before.
 fn set_press(hwnd: HWND, press: Option<(usize, i32, i32)>) -> (Option<(usize, i32, i32)>, bool) {
     BARS.with_borrow_mut(|bars| {
@@ -822,6 +840,7 @@ fn set_press(hwnd: HWND, press: Option<(usize, i32, i32)>) -> (Option<(usize, i3
         let before = (bar.press, bar.dragging);
         bar.press = press;
         bar.dragging = false;
+        bar.link_drag = false;
         before
     })
 }
@@ -829,11 +848,18 @@ fn set_press(hwnd: HWND, press: Option<(usize, i32, i32)>) -> (Option<(usize, i3
 /// A press that moved a few pixels is a drag, not a click.
 fn note_drag(hwnd: HWND, lparam: LPARAM) {
     let (x, y) = point_of(lparam);
+    let link = ctrl_down();
     BARS.with_borrow_mut(|bars| {
         if let Some(bar) = bars.iter_mut().find(|b| b.hwnd == hwnd) {
             if let Some((_, px, py)) = bar.press {
                 if !bar.dragging && ((x - px).abs() > 6 || (y - py).abs() > 6) {
                     bar.dragging = true;
+                    bar.link_drag = link;
+                    unsafe {
+                        let _ = InvalidateRect(Some(hwnd), None, false);
+                    }
+                } else if bar.dragging && bar.link_drag != link {
+                    bar.link_drag = link;
                     unsafe {
                         let _ = InvalidateRect(Some(hwnd), None, false);
                     }
@@ -841,6 +867,25 @@ fn note_drag(hwnd: HWND, lparam: LPARAM) {
             }
         }
     });
+}
+
+fn update_drag_cursor(hwnd: HWND, over: Option<usize>) {
+    let drag = BARS.with_borrow(|bars| {
+        bars.iter()
+            .find(|b| b.hwnd == hwnd)
+            .filter(|b| b.dragging)
+            .and_then(|b| b.press.map(|(from, _, _)| (from, b.link_drag)))
+    });
+    let Some((from, link_drag)) = drag else {
+        return;
+    };
+    if !link_drag {
+        jtb_win::shell::set_arrow_cursor();
+    } else if over.is_some_and(|to| crate::can_link(task_monitor_of(hwnd), from, to)) {
+        jtb_win::shell::set_link_cursor();
+    } else {
+        jtb_win::shell::set_no_cursor();
+    }
 }
 
 fn click(hwnd: HWND, bar: AppBar, lparam: LPARAM, button: Button) {
@@ -1075,9 +1120,11 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                 LRESULT(0)
             }
             WM_LBUTTONUP => {
+                let close_row = set_close_press(hwnd, None);
+                let (press, dragging) = set_press(hwnd, None);
                 let _ = ReleaseCapture();
                 if let Some(bar) = bar {
-                    if let Some(row) = set_close_press(hwnd, None) {
+                    if let Some(row) = close_row {
                         if close_hit(hwnd, bar, lparam) == Some(row) {
                             crate::close_row(task_monitor_of(hwnd), row);
                             restart_close_slide(hwnd);
@@ -1097,17 +1144,24 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                         }
                         _ => {}
                     }
-                    let (press, dragging) = set_press(hwnd, None);
                     if dragging {
+                        jtb_win::shell::set_arrow_cursor();
                         let _ = InvalidateRect(Some(hwnd), None, false);
                     }
                     let target = button_at(hwnd, bar, lparam);
                     let monitor = task_monitor_of(hwnd);
                     match press {
                         Some((from, _, _)) if dragging => {
-                            log(&format!("drag from button {from} to {target:?}"));
+                            let linking = ctrl_down();
+                            log(&format!(
+                                "drag from button {from} to {target:?} (link={linking})"
+                            ));
                             if let Some(to) = target {
-                                crate::reorder(monitor, from, to);
+                                if linking {
+                                    crate::link(monitor, from, to);
+                                } else {
+                                    crate::reorder(monitor, from, to);
+                                }
                             }
                         }
                         Some((from, _, _)) if Some(from) == target => {
@@ -1172,6 +1226,7 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                         Hit::Tray(at) => (None, Some(at)),
                         Hit::Nothing | Hit::Clock => (None, None),
                     };
+                    update_drag_cursor(hwnd, button);
                     let before = hover_to(hwnd, button, tray);
                     set_close_hot(hwnd, close_hit(hwnd, bar, lparam).is_some());
                     crate::tray_hover_events(before, tray);
@@ -1181,6 +1236,35 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                             None => jtb_win::tooltip::hide(),
                         }
                     }
+                }
+                LRESULT(0)
+            }
+            WM_CAPTURECHANGED => {
+                let _ = set_close_press(hwnd, None);
+                let (_, dragging) = set_press(hwnd, None);
+                if dragging {
+                    jtb_win::shell::set_arrow_cursor();
+                    let _ = InvalidateRect(Some(hwnd), None, false);
+                }
+                LRESULT(0)
+            }
+            WM_KEYDOWN | WM_KEYUP if wparam.0 == usize::from(VK_CONTROL.0) => {
+                let changed = BARS.with_borrow_mut(|bars| {
+                    bars.iter_mut()
+                        .find(|b| b.hwnd == hwnd && b.dragging)
+                        .is_some_and(|b| {
+                            let link = ctrl_down();
+                            let diff = b.link_drag != link;
+                            b.link_drag = link;
+                            diff
+                        })
+                });
+                if changed {
+                    let hover = BARS.with_borrow(|bars| {
+                        bars.iter().find(|b| b.hwnd == hwnd).and_then(|b| b.hover)
+                    });
+                    update_drag_cursor(hwnd, hover);
+                    let _ = InvalidateRect(Some(hwnd), None, false);
                 }
                 LRESULT(0)
             }
