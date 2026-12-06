@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.5.0](https://github.com/non7top/justthebar/compare/v0.4.0...v0.5.0) (2026-12-06)
+
+
+### Features
+
+* **bar:** a close button slides in from the screen edge on a hovered window button ([003735a](https://github.com/non7top/justthebar/commit/003735a85de9f14703d6fae4903f9a60bd058ce4))
+* **bar:** a close button slides in from the screen edge on a hovered window button ([fd8cb87](https://github.com/non7top/justthebar/commit/fd8cb87ff54859402ac346732b7ba0427a9f2d64))
+* **grouping:** pair apps via Ctrl+drag and unpair via context menu ([1255a8f](https://github.com/non7top/justthebar/commit/1255a8fd2ce54adbcdba2500c1c204dcc4817666))
+* **grouping:** pair apps via Ctrl+drag and unpair via context menu ([8c1c65a](https://github.com/non7top/justthebar/commit/8c1c65ad1e1dff733cc50b94a8fb1f9529076757))
+* **grouping:** rename group headers from the context menu ([44ca093](https://github.com/non7top/justthebar/commit/44ca09368787f778fdcde4893a7f328add3a381a))
+* **menu:** add About menu entry and window ([09e050f](https://github.com/non7top/justthebar/commit/09e050f529fce226d10979d5e3c4dd5ca5708439))
+* **menu:** add About menu entry and window ([52e01b3](https://github.com/non7top/justthebar/commit/52e01b371aa624c8a449825d6053cd8e8fead269))
+
+
+### Bug Fixes
+
+* **about:** auto-size window to text and add layout hierarchy ([20bd3eb](https://github.com/non7top/justthebar/commit/20bd3eb29b8e018eaee838ca66e94f0061528e2e))
+
 ## [0.4.0](https://github.com/non7top/justthebar/compare/v0.3.0...v0.4.0) (2026-11-27)
 
 
