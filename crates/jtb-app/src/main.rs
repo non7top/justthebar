@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 
+mod about;
 mod bar;
 mod settings;
 mod widgets;
@@ -1810,11 +1811,13 @@ fn config_file() -> Option<PathBuf> {
 
 /// Right click on empty bar space.
 pub fn bar_menu(hwnd: HWND) {
+    let about_label = jtb_core::about::menu_label(env!("JTB_VERSION"));
     match shell::popup_menu(
         hwnd,
         &[
             ("Advanced options...", true),
             ("Restart", true),
+            (about_label.as_str(), true),
             ("Quit", true),
         ],
     ) {
@@ -1823,7 +1826,14 @@ pub fn bar_menu(hwnd: HWND) {
             None => log("settings: the layout came from the command line, there is no config file"),
         },
         Some(1) => restart(),
-        Some(2) => quit(),
+        Some(2) => {
+            let exe = std::env::current_exe()
+                .ok()
+                .map(|p| p.display().to_string());
+            let cfg = config_file().map(|p| p.display().to_string());
+            about::open(hwnd, env!("JTB_VERSION"), exe, cfg);
+        }
+        Some(3) => quit(),
         _ => {}
     }
 }
