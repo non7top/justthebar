@@ -120,6 +120,9 @@ Section "Install"
   File "${STAGE}\jtb_hook.dll"
   File "${STAGE}\*.cmd"
   File "${STAGE}\jtb.example.json"
+  SetOverwrite off
+  File "/oname=jtb.json" "${STAGE}\jtb.example.json"
+  SetOverwrite on
   File "${STAGE}\LICENSE"
   File "${STAGE}\NOTICE"
 

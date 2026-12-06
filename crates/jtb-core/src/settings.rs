@@ -44,7 +44,7 @@ pub const SCHEMA: &[OptionSpec] = &[
         path: "hide_explorer_taskbar",
         kind: Kind::Bool,
         description: "Hide Explorer's own taskbar while the bars run.",
-        default: "false",
+        default: "true",
     },
     OptionSpec {
         path: "bars.*.monitor",
@@ -116,7 +116,7 @@ pub const SCHEMA: &[OptionSpec] = &[
         path: "start.enabled",
         kind: Kind::Bool,
         description: "Draw a Start button at the start of the bar.",
-        default: "false",
+        default: "true",
     },
     OptionSpec {
         path: "start.menu",
@@ -170,7 +170,7 @@ pub const SCHEMA: &[OptionSpec] = &[
         path: "tray.enabled",
         kind: Kind::Bool,
         description: "Show the notification area icons on one of the bars.",
-        default: "false",
+        default: "true",
     },
     OptionSpec {
         path: "tray.bar",
@@ -182,7 +182,7 @@ pub const SCHEMA: &[OptionSpec] = &[
         path: "clock.format",
         kind: Kind::Multiline,
         description: "Clock format string (e.g. 'hh:mm:ss\\nDDD, dd MMM' or '%H:%M:%S\\n%a, %d %b').",
-        default: "%H:%M",
+        default: r"hh:mm:ss\nDDD, dd MMM",
     },
     OptionSpec {
         path: "clock.months",
@@ -194,7 +194,7 @@ pub const SCHEMA: &[OptionSpec] = &[
         path: "widgets",
         kind: Kind::List,
         description: "Widgets in order: battery, language, network, volume. Add :tray to a name to put it in the notification area.",
-        default: "",
+        default: "language, network, volume, battery",
     },
     OptionSpec {
         path: "activity.enabled",
