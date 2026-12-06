@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.6.0](https://github.com/non7top/justthebar/compare/v0.5.0...v0.6.0) (2026-12-06)
+
+
+### Features
+
+* **config:** ship portable UX defaults and fix clock format escaping ([7c3cef3](https://github.com/non7top/justthebar/commit/7c3cef3fd100a64b64229aa102d90491e06425bc))
+* **config:** update default bar configuration and ship jtb.json ([10978bc](https://github.com/non7top/justthebar/commit/10978bcdccf26afe9e8ceac220d97aa66e39b655))
+
+
+### Bug Fixes
+
+* **settings:** show and edit newlines as \n in clock format ([333cbf9](https://github.com/non7top/justthebar/commit/333cbf95cd2f946b0e3c6e97c991068791b7fe8d))
+
 ## [0.5.0](https://github.com/non7top/justthebar/compare/v0.4.0...v0.5.0) (2026-12-06)
 
 
