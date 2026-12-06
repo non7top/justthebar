@@ -209,7 +209,7 @@ pub struct StartConfig {
 impl Default for StartConfig {
     fn default() -> Self {
         StartConfig {
-            enabled: false,
+            enabled: true,
             menu: StartMenu::Auto,
             command: r"C:\Program Files\Open-Shell\StartMenu.exe".to_string(),
             args: vec!["-toggle".to_string()],
@@ -224,11 +224,20 @@ impl Default for StartConfig {
 
 /// The notification area: when enabled we own the `Shell_TrayWnd` role and show the icons on
 /// bar number `bar`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct TrayConfig {
     pub enabled: bool,
     pub bar: usize,
+}
+
+impl Default for TrayConfig {
+    fn default() -> Self {
+        TrayConfig {
+            enabled: true,
+            bar: 0,
+        }
+    }
 }
 
 /// What a click does.
@@ -297,7 +306,7 @@ pub struct ClockConfig {
 impl Default for ClockConfig {
     fn default() -> Self {
         ClockConfig {
-            format: crate::clock::DEFAULT_FORMAT.to_string(),
+            format: "hh:mm:ss\nDDD, dd MMM".to_string(),
             months: 3,
         }
     }
@@ -349,7 +358,7 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             version: CONFIG_VERSION,
-            hide_explorer_taskbar: false,
+            hide_explorer_taskbar: true,
             bars: vec![BarConfig::default()],
             appearance: Appearance::default(),
             tasks: TasksConfig::default(),
@@ -358,7 +367,13 @@ impl Default for Config {
             start: StartConfig::default(),
             tray: TrayConfig::default(),
             clock: ClockConfig::default(),
-            widgets: Vec::new(),
+            widgets: ["language", "network", "volume", "battery"]
+                .into_iter()
+                .map(|name| WidgetConfig {
+                    name: name.to_string(),
+                    place: WidgetPlace::Bar,
+                })
+                .collect(),
             pins: Vec::new(),
             groups: Vec::new(),
             activity: ActivityConfig::default(),
@@ -455,12 +470,18 @@ mod tests {
         let example = include_str!("../../../config/jtb.example.json");
         let config = Config::parse(example).unwrap();
         assert_eq!(config.version, CONFIG_VERSION);
+        assert_eq!(
+            config.hide_explorer_taskbar,
+            Config::default().hide_explorer_taskbar
+        );
         assert_eq!(config.appearance, Appearance::default());
         assert_eq!(config.start, StartConfig::default());
         assert_eq!(config.tray, TrayConfig::default());
         assert_eq!(config.tasks, TasksConfig::default());
         assert_eq!(config.grouping, GroupingConfig::default());
         assert_eq!(config.mouse, MouseConfig::default());
+        assert_eq!(config.clock, ClockConfig::default());
+        assert_eq!(config.widgets, Config::default().widgets);
     }
 
     #[test]
@@ -511,7 +532,7 @@ mod tests {
     #[test]
     fn start_button_defaults_and_validation() {
         let defaults = Config::parse("{}").unwrap().start;
-        assert!(!defaults.enabled);
+        assert!(defaults.enabled);
         assert_eq!(defaults.args, vec!["-toggle".to_string()]);
         assert_eq!(defaults.menu, StartMenu::Auto);
         let shell = Config::parse(r#"{"start": {"menu": "openshell"}}"#).unwrap();
@@ -539,8 +560,8 @@ mod tests {
     }
 
     #[test]
-    fn tray_defaults_off_and_needs_a_real_bar() {
-        assert!(!Config::parse("{}").unwrap().tray.enabled);
+    fn tray_defaults_on_and_needs_a_real_bar() {
+        assert!(Config::parse("{}").unwrap().tray.enabled);
         let on = r#"{"tray": {"enabled": true, "bar": 0}}"#;
         assert!(Config::parse(on).unwrap().tray.enabled);
         assert!(Config::parse(r#"{"tray": {"enabled": true, "bar": 1}}"#).is_err());

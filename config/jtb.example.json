@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "hide_explorer_taskbar": false,
+  "hide_explorer_taskbar": true,
   "bars": [
     { "monitor": "primary", "edge": "bottom", "size": 40, "enabled": true }
   ],
@@ -20,7 +20,7 @@
     "window_middle": "launch"
   },
   "start": {
-    "enabled": false,
+    "enabled": true,
     "command": "C:\\Program Files\\Open-Shell\\StartMenu.exe",
     "args": ["-toggle"],
     "label": "Start",
@@ -29,10 +29,14 @@
     "in_process": true
   },
   "tray": {
-    "enabled": false,
+    "enabled": true,
     "bar": 0
   },
-  "widgets": [],
+  "clock": {
+    "format": "hh:mm:ss\nDDD, dd MMM",
+    "months": 3
+  },
+  "widgets": ["language", "network", "volume", "battery"],
   "pins": [],
   "groups": []
 }
