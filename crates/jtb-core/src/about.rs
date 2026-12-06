@@ -3,26 +3,22 @@ pub fn menu_label(version: &str) -> String {
     format!("About ({version})")
 }
 
-/// Multi-line text shown inside the About window (CRLF line endings for Win32 controls).
-pub fn body(version: &str, exe_path: Option<&str>, config_path: Option<&str>) -> String {
-    let mut lines = vec![
-        "JustTheBar".to_string(),
-        format!("Version: {version}"),
-        String::new(),
-        "Copyright 2026 Vladimir Berezhnoy".to_string(),
-        "License: Apache-2.0".to_string(),
-        "https://github.com/non7top/justthebar".to_string(),
-        String::new(),
-        "Includes system logic ported from ManagedShell (Apache-2.0) and button strip loading from Open-Shell (MIT).".to_string(),
-    ];
-    if exe_path.is_some() || config_path.is_some() {
-        lines.push(String::new());
-        if let Some(exe) = exe_path {
-            lines.push(format!("Executable: {exe}"));
-        }
-        if let Some(cfg) = config_path {
-            lines.push(format!("Config: {cfg}"));
-        }
+/// Copyright, license, and attribution text shown inside the About window.
+pub fn summary() -> &'static str {
+    "Copyright 2026 Vladimir Berezhnoy\r\n\
+     Apache-2.0 License\r\n\
+     https://github.com/non7top/justthebar\r\n\r\n\
+     Includes system logic ported from ManagedShell (Apache-2.0) and button strip loading from Open-Shell (MIT)."
+}
+
+/// Optional runtime paths block (executable and active config file).
+pub fn paths(exe_path: Option<&str>, config_path: Option<&str>) -> String {
+    let mut lines = Vec::new();
+    if let Some(exe) = exe_path {
+        lines.push(format!("Executable: {exe}"));
+    }
+    if let Some(cfg) = config_path {
+        lines.push(format!("Config: {cfg}"));
     }
     lines.join("\r\n")
 }
@@ -37,17 +33,19 @@ mod tests {
     }
 
     #[test]
-    fn body_includes_version_and_optional_paths() {
-        let minimal = body("0.4.0", None, None);
-        assert!(minimal.contains("JustTheBar\r\nVersion: 0.4.0"));
-        assert!(!minimal.contains("Executable:"));
+    fn summary_mentions_license_and_credits() {
+        let text = summary();
+        assert!(text.contains("Apache-2.0"));
+        assert!(text.contains("ManagedShell"));
+        assert!(text.contains("Open-Shell"));
+    }
 
-        let full = body(
-            "0.4.0",
-            Some(r"D:\jtb\jtb-app.exe"),
-            Some(r"D:\jtb\jtb.json"),
+    #[test]
+    fn paths_formats_present_entries() {
+        assert_eq!(paths(None, None), "");
+        assert_eq!(
+            paths(Some(r"D:\jtb\jtb-app.exe"), Some(r"D:\jtb\jtb.json")),
+            "Executable: D:\\jtb\\jtb-app.exe\r\nConfig: D:\\jtb\\jtb.json"
         );
-        assert!(full.contains(r"Executable: D:\jtb\jtb-app.exe"));
-        assert!(full.contains(r"Config: D:\jtb\jtb.json"));
     }
 }
