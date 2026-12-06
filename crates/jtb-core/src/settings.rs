@@ -15,6 +15,8 @@ pub enum Kind {
         max: i64,
     },
     Text,
+    /// String whose newlines are shown and typed as `\n` in single-line controls.
+    Multiline,
     /// One of these words.
     Choice(&'static [&'static str]),
     /// `#rrggbb`.
@@ -178,7 +180,7 @@ pub const SCHEMA: &[OptionSpec] = &[
     },
     OptionSpec {
         path: "clock.format",
-        kind: Kind::Text,
+        kind: Kind::Multiline,
         description: "Clock format string (e.g. 'hh:mm:ss\\nDDD, dd MMM' or '%H:%M:%S\\n%a, %d %b').",
         default: "%H:%M",
     },
@@ -273,6 +275,7 @@ pub fn get(root: &Value, row: &Row) -> String {
 
 fn show(value: &Value, kind: Kind) -> String {
     match (kind, value) {
+        (Kind::Multiline, Value::String(text)) => text.replace('\n', "\\n"),
         (_, Value::String(text)) => text.clone(),
         (_, Value::Bool(flag)) => flag.to_string(),
         (_, Value::Number(number)) => number.to_string(),
@@ -317,6 +320,7 @@ pub fn parse(kind: Kind, text: &str) -> Result<Value, String> {
             }
         }
         Kind::Text => Ok(Value::String(text.to_string())),
+        Kind::Multiline => Ok(Value::String(text.replace("\\n", "\n"))),
         Kind::Choice(words) => {
             if words.contains(&text) {
                 Ok(Value::String(text.to_string()))
@@ -522,5 +526,14 @@ mod tests {
         assert!(validate(&root).is_err());
         set(&mut root, &bar, "0").unwrap();
         assert!(validate(&root).is_ok());
+    }
+
+    #[test]
+    fn multiline_escapes_and_unescapes_newlines() {
+        let mut root = json!({"clock": {"format": "hh:mm:ss\nDDD, dd MMM"}});
+        let clock = row(&root, "clock.format");
+        assert_eq!(get(&root, &clock), r"hh:mm:ss\nDDD, dd MMM");
+        set(&mut root, &clock, r"%H:%M:%S\n%a, %d %b").unwrap();
+        assert_eq!(root["clock"]["format"], json!("%H:%M:%S\n%a, %d %b"));
     }
 }
