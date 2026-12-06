@@ -16,16 +16,16 @@ pub struct GroupId {
     pub name: String,
 }
 
-fn file_name(path: &str) -> &str {
+pub(crate) fn file_name(path: &str) -> &str {
     path.rsplit(['\\', '/']).next().unwrap_or(path)
 }
 
-fn file_stem(path: &str) -> &str {
+pub(crate) fn file_stem(path: &str) -> &str {
     let name = file_name(path);
     name.rsplit_once('.').map_or(name, |(stem, _)| stem)
 }
 
-fn entry_matches(entry: &str, exe: &str) -> bool {
+pub(crate) fn entry_matches(entry: &str, exe: &str) -> bool {
     if entry.contains(['\\', '/']) {
         entry.eq_ignore_ascii_case(exe)
     } else {

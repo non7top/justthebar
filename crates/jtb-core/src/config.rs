@@ -124,7 +124,7 @@ pub struct PinConfig {
 }
 
 /// A user-defined group of executables whose windows share one header.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct GroupConfig {
     pub name: String,

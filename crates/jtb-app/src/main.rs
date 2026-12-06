@@ -11,17 +11,19 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use jtb_core::activity::{self, ActivityState, NotificationRule};
-use jtb_core::config::PinConfig;
-use jtb_core::config::{Action, Button, Config, StartConfig, StartMenu, Target};
+use jtb_core::config::{
+    Action, Button, Config, GroupConfig, PinConfig, StartConfig, StartMenu, Target,
+};
 use jtb_core::grouping::{build_rows, Row, Rules};
 use jtb_core::icon::Icon;
 use jtb_core::scene::{ButtonView, Drag, StartView, TrayView, WidgetView};
 use jtb_core::startart;
-use jtb_core::state::State as UiState;
+use jtb_core::state::{is_linkable_exe, State as UiState};
 use jtb_core::tasks::{Task, Tasks};
 use jtb_core::tray::{Mouse, Side, TrayIcon, TrayIcons, TrayKey};
 use jtb_core::traypacket;
 use jtb_core::Edge;
+use jtb_win::shell::MenuItem;
 use jtb_win::{explorer, menuhost, monitors, shell, startmenu, stockmenu, tasks, tray};
 use windows::core::{w, Result, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -655,6 +657,10 @@ fn effective_pins(config: &Config) -> Vec<PinConfig> {
     UI_STATE.with_borrow(|s| s.effective_pins(&config.pins))
 }
 
+fn effective_groups(config: &Config) -> Vec<GroupConfig> {
+    UI_STATE.with_borrow(|s| s.effective_groups(&config.groups))
+}
+
 /// The icon of an executable, loaded once.
 fn exe_icon(path: &str) -> Option<Arc<Icon>> {
     EXE_ICONS.with_borrow_mut(|cache| {
@@ -975,7 +981,8 @@ fn build_bar(
     config: &Config,
     pins: &[PinConfig],
 ) -> Vec<(ButtonView, Click)> {
-    let rules = Rules::new(&config.groups);
+    let groups = effective_groups(config);
+    let rules = Rules::new(&groups);
     let (folded, order) = UI_STATE.with_borrow(|s| {
         (
             s.folded.iter().cloned().collect::<HashSet<String>>(),
@@ -1226,6 +1233,133 @@ pub fn reorder(monitor: Option<RECT>, from: usize, to: usize) {
     bar::invalidate_all();
 }
 
+struct LinkInfo {
+    exes: Vec<String>,
+    target_exe: String,
+    target_name: String,
+    key: String,
+}
+
+fn file_stem_of(path: &str) -> String {
+    std::path::Path::new(path)
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+fn link_info(click: &Click, pins: &[PinConfig], groups: &[GroupConfig]) -> Option<LinkInfo> {
+    match click {
+        Click::Start => None,
+        Click::Window { id, key } => {
+            let exe = exe_of(*id);
+            is_linkable_exe(&exe).then(|| LinkInfo {
+                target_name: file_stem_of(&exe),
+                target_exe: exe.clone(),
+                exes: vec![exe],
+                key: key.clone(),
+            })
+        }
+        Click::Header { key, windows, pin } => {
+            let pin_cfg = pin.and_then(|i| pins.get(i));
+            let mut exes = Vec::new();
+            let mut push_exe = |candidate: String| {
+                if is_linkable_exe(&candidate)
+                    && !exes
+                        .iter()
+                        .any(|e: &String| e.eq_ignore_ascii_case(&candidate))
+                {
+                    exes.push(candidate);
+                }
+            };
+            if let Some(p) = pin_cfg {
+                push_exe(p.path.clone());
+            }
+            for id in windows {
+                push_exe(exe_of(*id));
+            }
+            let group = group_for_key(groups, key);
+            if let Some(g) = group {
+                for e in &g.exes {
+                    push_exe(e.clone());
+                }
+            }
+            let target_exe = exes.first()?.clone();
+            let target_name = pin_cfg
+                .map(|p| p.name.trim().to_string())
+                .filter(|n| !n.is_empty())
+                .or_else(|| group.map(|g| g.name.clone()))
+                .unwrap_or_else(|| file_stem_of(&target_exe));
+            Some(LinkInfo {
+                exes,
+                target_exe,
+                target_name,
+                key: key.clone(),
+            })
+        }
+    }
+}
+
+fn group_for_key<'a>(groups: &'a [GroupConfig], key: &str) -> Option<&'a GroupConfig> {
+    groups
+        .iter()
+        .find(|g| format!("group:{}", g.name.to_lowercase()) == key)
+}
+
+/// Whether Ctrl+dragging button `from` onto button `to` can pair their executables.
+pub fn can_link(monitor: Option<RECT>, from: usize, to: usize) -> bool {
+    if from == to {
+        return false;
+    }
+    let config = current_config();
+    let pins = effective_pins(&config);
+    let groups = effective_groups(&config);
+    let bar = build_bar(monitor, &config, &pins);
+    let src = bar
+        .get(from)
+        .and_then(|(_, c)| link_info(c, &pins, &groups));
+    let dst = bar.get(to).and_then(|(_, c)| link_info(c, &pins, &groups));
+    matches!((src, dst), (Some(s), Some(d)) if s.key != d.key)
+}
+
+/// Pairs the executable(s) of button `from` into button `to`'s group in `jtb.state.json`.
+pub fn link(monitor: Option<RECT>, from: usize, to: usize) {
+    if from == to {
+        return;
+    }
+    let config = current_config();
+    let pins = effective_pins(&config);
+    let groups = effective_groups(&config);
+    let bar = build_bar(monitor, &config, &pins);
+    let (Some(src), Some(dst)) = (
+        bar.get(from)
+            .and_then(|(_, c)| link_info(c, &pins, &groups)),
+        bar.get(to).and_then(|(_, c)| link_info(c, &pins, &groups)),
+    ) else {
+        return;
+    };
+    if src.key == dst.key {
+        return;
+    }
+    let changed = UI_STATE.with_borrow_mut(|s| {
+        let Some(group_name) =
+            s.pair_exes(&config.groups, &src.exes, &dst.target_exe, &dst.target_name)
+        else {
+            return false;
+        };
+        let new_key = format!("group:{}", group_name.to_lowercase());
+        s.replace_key(&dst.key, &new_key);
+        log(&format!(
+            "link: paired {:?} with {:?} into group {group_name:?}",
+            src.exes, dst.target_exe
+        ));
+        true
+    });
+    if changed {
+        save_state();
+        bar::invalidate_all();
+    }
+}
+
 /// Files dropped on a bar become pins.
 pub fn pin_files(paths: Vec<String>) {
     let mut added = false;
@@ -1273,10 +1407,59 @@ fn logged_popup(hwnd: HWND, items: &[(&str, bool)]) -> Option<usize> {
     chosen
 }
 
+fn logged_popup_tree(hwnd: HWND, items: &[MenuItem<'_>]) -> Option<usize> {
+    let started = std::time::Instant::now();
+    let chosen = shell::popup_menu_tree(hwnd, items);
+    log(&format!(
+        "context menu: choice {chosen:?} after {:?}",
+        started.elapsed()
+    ));
+    chosen
+}
+
+fn unpair_exe_action(config: &Config, old_key: &str, keep_exe: Option<&str>, remove_exe: &str) {
+    let changed = UI_STATE.with_borrow_mut(|s| {
+        if !s.unpair_exe(&config.groups, remove_exe) {
+            return false;
+        }
+        if let Some(anchor) = keep_exe {
+            let next_groups = s.effective_groups(&config.groups);
+            let next_key = Rules::new(&next_groups).group_of_exe(anchor).key;
+            s.replace_key(old_key, &next_key);
+        }
+        log(&format!("unpair: removed {remove_exe:?} from {old_key}"));
+        true
+    });
+    if changed {
+        save_state();
+        bar::invalidate_all();
+    }
+}
+
+fn unpair_group_action(config: &Config, old_key: &str, group_name: &str, anchor_exe: Option<&str>) {
+    let changed = UI_STATE.with_borrow_mut(|s| {
+        if !s.unpair_group(&config.groups, group_name) {
+            return false;
+        }
+        if let Some(anchor) = anchor_exe {
+            let next_groups = s.effective_groups(&config.groups);
+            let next_key = Rules::new(&next_groups).group_of_exe(anchor).key;
+            s.replace_key(old_key, &next_key);
+        }
+        log(&format!("unpair: dissolved group {group_name:?}"));
+        true
+    });
+    if changed {
+        save_state();
+        bar::invalidate_all();
+    }
+}
+
 /// The right-click menu of the `index`th button of the bar on `monitor`.
 pub fn context_menu(monitor: Option<RECT>, index: usize, hwnd: HWND) {
     let config = current_config();
     let pins = effective_pins(&config);
+    let groups = effective_groups(&config);
     let Some((_, click)) = build_bar(monitor, &config, &pins).into_iter().nth(index) else {
         log(&format!("context menu: no button at index {index}"));
         return;
@@ -1286,14 +1469,50 @@ pub fn context_menu(monitor: Option<RECT>, index: usize, hwnd: HWND) {
         click.kind()
     ));
     match &click {
-        Click::Window { id, .. } => {
+        Click::Window { id, key } => {
             let exe = exe_of(*id);
-            let items = [
-                ("Pin this app", !exe.is_empty()),
-                ("Create notification rule...", true),
-                ("Close window", true),
+            let exe_label = std::path::Path::new(&exe)
+                .file_name()
+                .and_then(|f| f.to_str())
+                .unwrap_or(&exe);
+            let unpair_one = format!("Unpair {exe_label}");
+            let group = group_for_key(&groups, key).cloned();
+            let mut items = vec![
+                MenuItem::Action {
+                    label: "Pin this app",
+                    enabled: !exe.is_empty(),
+                    id: 0,
+                },
+                MenuItem::Action {
+                    label: "Create notification rule...",
+                    enabled: true,
+                    id: 1,
+                },
             ];
-            match logged_popup(hwnd, &items) {
+            if group.is_some() && !exe.is_empty() {
+                items.push(MenuItem::Submenu {
+                    label: "Unpair",
+                    enabled: true,
+                    items: vec![
+                        MenuItem::Action {
+                            label: &unpair_one,
+                            enabled: true,
+                            id: 100,
+                        },
+                        MenuItem::Action {
+                            label: "Unpair all",
+                            enabled: true,
+                            id: 101,
+                        },
+                    ],
+                });
+            }
+            items.push(MenuItem::Action {
+                label: "Close window",
+                enabled: true,
+                id: 2,
+            });
+            match logged_popup_tree(hwnd, &items) {
                 Some(0) => {
                     if pin_program(&exe, Vec::new()) {
                         save_state();
@@ -1304,17 +1523,66 @@ pub fn context_menu(monitor: Option<RECT>, index: usize, hwnd: HWND) {
                     create_notification_rule(hwnd, *id, &exe);
                 }
                 Some(2) => tasks::close(*id),
+                Some(100) => unpair_exe_action(&config, key, None, &exe),
+                Some(101) => {
+                    if let Some(g) = group {
+                        unpair_group_action(&config, key, &g.name, None);
+                    }
+                }
                 _ => {}
             }
         }
         Click::Start => start_context_menu(hwnd),
-        Click::Header { key, pin, .. } => {
-            let items = [
-                ("Launch new", true),
-                ("Fold or unfold", true),
-                ("Unpin", pin.is_some()),
+        Click::Header { key, pin, windows } => {
+            let group = group_for_key(&groups, key).cloned();
+            let anchor_exe = pin
+                .and_then(|i| pins.get(i))
+                .map(|p| p.path.clone())
+                .or_else(|| windows.first().map(|id| exe_of(*id)));
+            let labels: Vec<String> = group
+                .as_ref()
+                .map(|g| g.exes.iter().map(|e| format!("Unpair {e}")).collect())
+                .unwrap_or_default();
+            let mut items = vec![
+                MenuItem::Action {
+                    label: "Launch new",
+                    enabled: true,
+                    id: 0,
+                },
+                MenuItem::Action {
+                    label: "Fold or unfold",
+                    enabled: true,
+                    id: 1,
+                },
+                MenuItem::Action {
+                    label: "Unpin",
+                    enabled: pin.is_some(),
+                    id: 2,
+                },
             ];
-            match logged_popup(hwnd, &items) {
+            if !labels.is_empty() {
+                let mut sub: Vec<MenuItem<'_>> = labels
+                    .iter()
+                    .enumerate()
+                    .map(|(i, label)| MenuItem::Action {
+                        label,
+                        enabled: true,
+                        id: 100 + i,
+                    })
+                    .collect();
+                sub.push(MenuItem::Separator);
+                sub.push(MenuItem::Action {
+                    label: "Unpair all",
+                    enabled: true,
+                    id: 999,
+                });
+                items.push(MenuItem::Submenu {
+                    label: "Unpair",
+                    enabled: true,
+                    items: sub,
+                });
+            }
+            match logged_popup_tree(hwnd, &items) {
                 Some(0) => launch_click(&click, &pins),
                 Some(1) => toggle_fold(key),
                 Some(2) => {
@@ -1322,6 +1590,23 @@ pub fn context_menu(monitor: Option<RECT>, index: usize, hwnd: HWND) {
                         UI_STATE.with_borrow_mut(|s| s.remove_pin(&pin.path));
                         save_state();
                         bar::invalidate_all();
+                    }
+                }
+                Some(999) => {
+                    if let Some(g) = group {
+                        unpair_group_action(&config, key, &g.name, anchor_exe.as_deref());
+                    }
+                }
+                Some(id) if id >= 100 => {
+                    if let Some(entry) = group.as_ref().and_then(|g| g.exes.get(id - 100)) {
+                        let keep = anchor_exe.as_deref().filter(|a| {
+                            let name = std::path::Path::new(a)
+                                .file_name()
+                                .and_then(|f| f.to_str())
+                                .unwrap_or(a);
+                            !a.eq_ignore_ascii_case(entry) && !name.eq_ignore_ascii_case(entry)
+                        });
+                        unpair_exe_action(&config, key, keep, entry);
                     }
                 }
                 _ => {}
