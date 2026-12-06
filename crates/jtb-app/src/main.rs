@@ -593,6 +593,7 @@ enum Click {
     },
     Header {
         key: String,
+        name: String,
         windows: Vec<isize>,
         pin: Option<usize>,
     },
@@ -982,13 +983,14 @@ fn build_bar(
     pins: &[PinConfig],
 ) -> Vec<(ButtonView, Click)> {
     let groups = effective_groups(config);
-    let rules = Rules::new(&groups);
-    let (folded, order) = UI_STATE.with_borrow(|s| {
+    let (folded, order, names) = UI_STATE.with_borrow(|s| {
         (
             s.folded.iter().cloned().collect::<HashSet<String>>(),
             s.order.clone(),
+            s.names.clone(),
         )
     });
+    let rules = Rules::with_names(&groups, &names);
     let mut bar = TASKS.with_borrow(|tasks| {
         let visible: Vec<Task> = tasks
             .items()
@@ -1048,6 +1050,7 @@ fn build_bar(
                     folded,
                 } => {
                     let active = windows.iter().any(|id| tasks.active() == Some(*id));
+                    let header_name = name.clone();
                     let title = if windows.is_empty() {
                         name
                     } else {
@@ -1079,7 +1082,15 @@ fn build_bar(
                             .and_then(|p| exe_icon(&p.path))
                             .or_else(|| windows.first().and_then(|id| icon_of(*id))),
                     };
-                    (view, Click::Header { key, windows, pin })
+                    (
+                        view,
+                        Click::Header {
+                            key,
+                            name: header_name,
+                            windows,
+                            pin,
+                        },
+                    )
                 }
             })
             .collect::<Vec<_>>()
@@ -1259,7 +1270,9 @@ fn link_info(click: &Click, pins: &[PinConfig], groups: &[GroupConfig]) -> Optio
                 key: key.clone(),
             })
         }
-        Click::Header { key, windows, pin } => {
+        Click::Header {
+            key, windows, pin, ..
+        } => {
             let pin_cfg = pin.and_then(|i| pins.get(i));
             let mut exes = Vec::new();
             let mut push_exe = |candidate: String| {
@@ -1533,7 +1546,12 @@ pub fn context_menu(monitor: Option<RECT>, index: usize, hwnd: HWND) {
             }
         }
         Click::Start => start_context_menu(hwnd),
-        Click::Header { key, pin, windows } => {
+        Click::Header {
+            key,
+            name,
+            pin,
+            windows,
+        } => {
             let group = group_for_key(&groups, key).cloned();
             let anchor_exe = pin
                 .and_then(|i| pins.get(i))
@@ -1553,6 +1571,11 @@ pub fn context_menu(monitor: Option<RECT>, index: usize, hwnd: HWND) {
                     label: "Fold or unfold",
                     enabled: true,
                     id: 1,
+                },
+                MenuItem::Action {
+                    label: "Rename...",
+                    enabled: true,
+                    id: 3,
                 },
                 MenuItem::Action {
                     label: "Unpin",
@@ -1590,6 +1613,18 @@ pub fn context_menu(monitor: Option<RECT>, index: usize, hwnd: HWND) {
                         UI_STATE.with_borrow_mut(|s| s.remove_pin(&pin.path));
                         save_state();
                         bar::invalidate_all();
+                    }
+                }
+                Some(3) => {
+                    if let Some(new_name) =
+                        settings::input_box(hwnd, "Rename group (blank restores default):", name)
+                    {
+                        let changed = UI_STATE.with_borrow_mut(|s| s.rename_group(key, &new_name));
+                        if changed {
+                            log(&format!("rename: {key} -> {:?}", new_name.trim()));
+                            save_state();
+                            bar::invalidate_all();
+                        }
                     }
                 }
                 Some(999) => {

@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::activity::NotificationRule;
@@ -22,6 +24,8 @@ pub struct State {
     pub groups: Vec<GroupConfig>,
     /// Executable entries unpaired from config-defined groups.
     pub ungrouped: Vec<String>,
+    /// Custom display names for group headers, keyed by group key.
+    pub names: BTreeMap<String, String>,
 }
 
 impl State {
@@ -308,13 +312,29 @@ impl State {
         changed
     }
 
-    /// Updates `order` and `folded` when a button's group key changes (for instance on pair/unpair).
+    /// Sets or clears (when blank) a custom display name for a group key.
+    pub fn rename_group(&mut self, key: &str, name: &str) -> bool {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            self.names.remove(key).is_some()
+        } else if self.names.get(key).is_some_and(|cur| cur == trimmed) {
+            false
+        } else {
+            self.names.insert(key.to_string(), trimmed.to_string());
+            true
+        }
+    }
+
+    /// Updates `order`, `folded`, and `names` when a button's group key changes.
     pub fn replace_key(&mut self, old_key: &str, new_key: &str) {
         if old_key == new_key {
             return;
         }
         replace_vec_key(&mut self.order, old_key, new_key);
         replace_vec_key(&mut self.folded, old_key, new_key);
+        if let Some(name) = self.names.remove(old_key) {
+            self.names.entry(new_key.to_string()).or_insert(name);
+        }
     }
 }
 
@@ -575,8 +595,16 @@ mod tests {
             folded: keys(&["exe:a"]),
             ..State::default()
         };
+        assert!(state.rename_group("exe:a", "Custom A"));
+        assert!(!state.rename_group("exe:a", "  Custom A "));
         state.replace_key("exe:a", "group:g");
         assert_eq!(state.order, keys(&["start", "group:g", "exe:b"]));
         assert_eq!(state.folded, keys(&["group:g"]));
+        assert_eq!(
+            state.names.get("group:g").map(String::as_str),
+            Some("Custom A")
+        );
+        assert!(state.rename_group("group:g", "   "));
+        assert!(state.names.is_empty());
     }
 }
