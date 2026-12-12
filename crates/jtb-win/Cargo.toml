@@ -6,6 +6,8 @@ license.workspace = true
 
 [dependencies]
 jtb-core = { path = "../jtb-core" }
+# The `implement` macro of `windows` expands to paths in this crate.
+windows-core = "0.62"
 windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
@@ -24,9 +26,11 @@ windows = { workspace = true, features = [
     "Win32_System_Variant",
     "Win32_System_DataExchange",
     "Win32_System_LibraryLoader",
+    "Win32_System_Ole",
     "Win32_System_Power",
     "Win32_System_Registry",
     "Win32_System_SystemInformation",
+    "Win32_System_SystemServices",
     "Win32_System_Threading",
     "Win32_UI_Accessibility",
     "Win32_UI_Controls",

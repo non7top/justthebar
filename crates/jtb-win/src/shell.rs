@@ -13,34 +13,13 @@ use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, IPersistFile, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
     STGM_READ,
 };
-use windows::Win32::UI::Shell::{
-    DragAcceptFiles, DragFinish, DragQueryFileW, IShellLinkW, ShellLink, HDROP,
-};
+use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconIndirect, CreatePopupMenu, DestroyMenu, DrawIconEx, GetCursorPos,
     GetIconInfo, GetSystemMetrics, LoadCursorW, SetCursor, SetForegroundWindow, TrackPopupMenu,
     DI_NORMAL, HCURSOR, HICON, HMENU, ICONINFO, IDC_ARROW, IDC_NO, MF_ENABLED, MF_GRAYED, MF_POPUP,
     MF_SEPARATOR, MF_STRING, SM_CXCURSOR, SM_CYCURSOR, TPM_NONOTIFY, TPM_RETURNCMD,
 };
-
-/// Lets files be dropped on the window; they arrive as `WM_DROPFILES`.
-pub fn accept_drops(hwnd: HWND) {
-    unsafe { DragAcceptFiles(hwnd, true) };
-}
-
-/// Paths of the files in a `WM_DROPFILES` message (its `wParam`); releases the drop.
-pub fn dropped_files(wparam: usize) -> Vec<String> {
-    let drop = HDROP(wparam as *mut c_void);
-    let count = unsafe { DragQueryFileW(drop, u32::MAX, None) };
-    let mut files = Vec::new();
-    for index in 0..count {
-        let mut buf = [0u16; 1024];
-        let len = unsafe { DragQueryFileW(drop, index, Some(&mut buf)) } as usize;
-        files.push(String::from_utf16_lossy(&buf[..len.min(buf.len())]));
-    }
-    unsafe { DragFinish(drop) };
-    files
-}
 
 fn until_nul(buf: &[u16]) -> String {
     let end = buf.iter().position(|c| *c == 0).unwrap_or(buf.len());

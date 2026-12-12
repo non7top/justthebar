@@ -1,5 +1,6 @@
 pub mod appbar;
 pub mod calendar;
+pub mod dragdrop;
 pub mod explorer;
 pub mod flyout;
 pub mod fullscreen;

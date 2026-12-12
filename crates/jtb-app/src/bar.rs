@@ -12,9 +12,10 @@ use jtb_core::tray::{Mouse, Side};
 use jtb_core::Edge;
 use jtb_ui::{D2dRenderer, Renderer};
 use jtb_win::appbar::AppBar;
+use jtb_win::dragdrop::DropEvents;
 use windows::core::{w, Result};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{ClientToScreen, InvalidateRect, ValidateRect};
+use windows::Win32::Graphics::Gdi::{ClientToScreen, InvalidateRect, ScreenToClient, ValidateRect};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
@@ -26,13 +27,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetWindowRect, KillTimer,
     LoadCursorW, RegisterClassW, RegisterWindowMessageW, SetTimer, SetWindowPos, ShowWindow,
     HWND_TOPMOST, IDC_ARROW, MA_NOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SW_SHOWNOACTIVATE, WM_ACTIVATE, WM_CAPTURECHANGED, WM_DROPFILES, WM_ERASEBKGND, WM_KEYDOWN,
-    WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEACTIVATE,
-    WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SIZE, WM_TIMER, WM_WINDOWPOSCHANGED,
-    WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    SW_SHOWNOACTIVATE, WM_ACTIVATE, WM_CAPTURECHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
+    WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SIZE, WM_TIMER, WM_WINDOWPOSCHANGED, WNDCLASSW,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
-use crate::log;
+use crate::{log, reveal};
 
 const WM_MOUSELEAVE: u32 = 0x02A3;
 
@@ -49,6 +50,11 @@ const CLOSE_TICK_MS: u32 = 15;
 const CLOSE_STEP: f32 = 0.2;
 /// The close button takes clicks and highlights once this much of it has slid in.
 const CLOSE_ACTIVE_FROM: f32 = 0.5;
+/// Times a drag from another program resting on a button, and then the revealed window.
+const TIMER_DROP_HOVER: usize = 3;
+const TIMER_REVEAL_WATCH: usize = 4;
+/// How long a drag rests on a button before its window is brought up.
+const DROP_HOVER_MS: u32 = 500;
 
 struct BarWindow {
     hwnd: HWND,
@@ -67,6 +73,8 @@ struct BarWindow {
     press: Option<(usize, i32, i32)>,
     dragging: bool,
     link_drag: bool,
+    /// Button under a drag coming from another program.
+    drop_over: Option<usize>,
     /// How much of the Start button's hot frame is mixed in, 0 to 1.
     start_blend: f32,
     /// The button the close button is on (or sliding out of), and how far it has slid in, 0 to 1.
@@ -86,6 +94,8 @@ thread_local! {
     static LAST_FULLSCREEN: Cell<Option<std::time::Instant>> = const { Cell::new(None) };
     static RESERVE_TICKS: Cell<u32> = const { Cell::new(0) };
     static RESERVE_TRIES: Cell<u32> = const { Cell::new(0) };
+    /// The bar whose window polls a revealed window; one reveal runs at a time.
+    static WATCH: Cell<Option<HWND>> = const { Cell::new(None) };
 }
 
 /// A bar to create: its config, the monitor index it resolved to, and that monitor's rect.
@@ -174,6 +184,7 @@ pub fn build(planned: Vec<Planned>, flush: bool, config: &Config) {
                 press: None,
                 dragging: false,
                 link_drag: false,
+                drop_over: None,
                 start_blend: 0.0,
                 close_row: None,
                 close_slide: 0.0,
@@ -183,7 +194,14 @@ pub fn build(planned: Vec<Planned>, flush: bool, config: &Config) {
                 renderer,
             })
         });
-        jtb_win::shell::accept_drops(hwnd);
+        let events = DropEvents {
+            over: drag_over,
+            leave: drag_left,
+            dropped: files_dropped,
+        };
+        if let Err(e) = jtb_win::dragdrop::register(hwnd, events) {
+            log(&format!("drop target not registered: {e}"));
+        }
         unsafe {
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         }
@@ -216,6 +234,8 @@ pub fn any() -> bool {
 /// Unregisters every appbar and closes its window.
 pub fn destroy_all() {
     let bars = BARS.take();
+    WATCH.set(None);
+    reveal::forget();
     for BarWindow {
         hwnd,
         bar,
@@ -224,6 +244,7 @@ pub fn destroy_all() {
     } in bars
     {
         drop(renderer);
+        jtb_win::dragdrop::revoke(hwnd);
         bar.remove();
         unsafe {
             let _ = DestroyWindow(hwnd);
@@ -562,7 +583,7 @@ fn paint(hwnd: HWND, bar: AppBar) {
                 .find(|b| b.hwnd == hwnd)
                 .map(|b| {
                     (
-                        b.hover,
+                        b.hover.or(b.drop_over),
                         b.press.filter(|_| b.dragging).map(|(from, _, _)| from),
                         b.dragging && b.link_drag,
                         b.start_blend,
@@ -888,6 +909,83 @@ fn update_drag_cursor(hwnd: HWND, over: Option<usize>) {
     }
 }
 
+fn lparam_at(x: i32, y: i32) -> LPARAM {
+    LPARAM(((y as u16 as isize) << 16) | x as u16 as isize)
+}
+
+/// A drag from another program is at screen point `at`: marks the button under it, and arms the
+/// timer that brings that button's window up if the drag stays.
+fn drag_over(hwnd: HWND, at: POINT) {
+    let Some(bar) = bar_for(hwnd) else {
+        return;
+    };
+    let mut client = at;
+    unsafe {
+        let _ = ScreenToClient(hwnd, &mut client);
+    }
+    let over = button_at(hwnd, bar, lparam_at(client.x, client.y));
+    let changed = BARS.with_borrow_mut(|bars| {
+        bars.iter_mut()
+            .find(|b| b.hwnd == hwnd)
+            .is_some_and(|b| std::mem::replace(&mut b.drop_over, over) != over)
+    });
+    if !changed {
+        return;
+    }
+    unsafe {
+        let _ = InvalidateRect(Some(hwnd), None, false);
+        let _ = KillTimer(Some(hwnd), TIMER_DROP_HOVER);
+        if over.is_some() {
+            SetTimer(Some(hwnd), TIMER_DROP_HOVER, DROP_HOVER_MS, None);
+        }
+    }
+}
+
+/// The drag left the bar, was cancelled, or ended on it.
+fn drag_left(hwnd: HWND) {
+    let marked = BARS.with_borrow_mut(|bars| {
+        bars.iter_mut()
+            .find(|b| b.hwnd == hwnd)
+            .is_some_and(|b| b.drop_over.take().is_some())
+    });
+    unsafe {
+        let _ = KillTimer(Some(hwnd), TIMER_DROP_HOVER);
+        if marked {
+            let _ = InvalidateRect(Some(hwnd), None, false);
+        }
+    }
+}
+
+fn files_dropped(_hwnd: HWND, files: Vec<String>) {
+    crate::pin_files(files);
+}
+
+/// A drag has rested on a button: brings its window up and starts watching for the drag to end.
+fn drag_rested(hwnd: HWND) {
+    unsafe {
+        let _ = KillTimer(Some(hwnd), TIMER_DROP_HOVER);
+    }
+    let over = BARS.with_borrow(|bars| {
+        bars.iter()
+            .find(|b| b.hwnd == hwnd)
+            .and_then(|b| b.drop_over)
+    });
+    let Some(id) = over.and_then(|index| crate::row_window(task_monitor_of(hwnd), index)) else {
+        return;
+    };
+    if !reveal::begin(id) {
+        return;
+    }
+    if let Some(old) = WATCH.replace(Some(hwnd)).filter(|old| *old != hwnd) {
+        unsafe {
+            let _ = KillTimer(Some(old), TIMER_REVEAL_WATCH);
+        }
+    }
+    unsafe {
+        SetTimer(Some(hwnd), TIMER_REVEAL_WATCH, reveal::POLL_MS, None);
+    }
+}
+
 fn click(hwnd: HWND, bar: AppBar, lparam: LPARAM, button: Button) {
     if let Some(index) = button_at(hwnd, bar, lparam) {
         crate::click_row(task_monitor_of(hwnd), index, button);
@@ -1204,10 +1302,6 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                 }
                 LRESULT(0)
             }
-            WM_DROPFILES => {
-                crate::pin_files(jtb_win::shell::dropped_files(wparam.0));
-                LRESULT(0)
-            }
             WM_MBUTTONDOWN => {
                 if let Some(bar) = bar {
                     if let Hit::Tray(at) = hit_at(hwnd, bar, lparam) {
@@ -1285,6 +1379,17 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
             }
             WM_TIMER if wparam.0 == TIMER_CLOSE_SLIDE => {
                 close_step(hwnd);
+                LRESULT(0)
+            }
+            WM_TIMER if wparam.0 == TIMER_DROP_HOVER => {
+                drag_rested(hwnd);
+                LRESULT(0)
+            }
+            WM_TIMER if wparam.0 == TIMER_REVEAL_WATCH => {
+                if !reveal::tick() {
+                    let _ = KillTimer(Some(hwnd), TIMER_REVEAL_WATCH);
+                    WATCH.set(None);
+                }
                 LRESULT(0)
             }
             WM_ERASEBKGND => LRESULT(1),
