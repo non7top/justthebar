@@ -2,6 +2,7 @@
 
 mod about;
 mod bar;
+mod reveal;
 mod settings;
 mod widgets;
 
@@ -1192,6 +1193,17 @@ pub fn click_row(monitor: Option<RECT>, index: usize, button: Button) {
             Click::Header { windows, .. } if windows.is_empty() => launch_click(&click, &pins),
             _ => toggle_fold(click.key()),
         },
+    }
+}
+
+/// The window a click on the `index`th button of the bar on `monitor` would activate, if any.
+pub fn row_window(monitor: Option<RECT>, index: usize) -> Option<isize> {
+    let config = current_config();
+    let pins = effective_pins(&config);
+    match build_bar(monitor, &config, &pins).into_iter().nth(index)?.1 {
+        Click::Window { id, .. } => Some(id),
+        Click::Header { windows, .. } => windows.first().copied(),
+        Click::Start => None,
     }
 }
 
