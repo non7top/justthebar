@@ -8,7 +8,7 @@ edition = "2021"
 license = "Apache-2.0"
 
 [workspace.dependencies]
-windows = "0.62"
+windows = "0.101"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 png = "0.18"
