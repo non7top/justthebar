@@ -1,4 +1,5 @@
-use std::cell::Cell;
+use std::ffi::c_void;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use windows::core::{implement, Ref, Result};
 use windows::Win32::Foundation::{HWND, POINT, POINTL};
@@ -26,9 +27,10 @@ pub struct DropEvents {
 
 #[implement(IDropTarget)]
 struct DropTarget {
-    hwnd: HWND,
+    // IUnknownImpl requires Send + Sync, which a raw HWND is not.
+    hwnd: isize,
     events: DropEvents,
-    carries_files: Cell<bool>,
+    carries_files: AtomicBool,
 }
 
 fn file_format() -> FORMATETC {
@@ -62,8 +64,12 @@ fn files_of(data: &IDataObject) -> Vec<String> {
 }
 
 impl DropTarget {
+    fn window(&self) -> HWND {
+        HWND(self.hwnd as *mut c_void)
+    }
+
     fn effect(&self, allowed: DROPEFFECT) -> DROPEFFECT {
-        if self.carries_files.get() && allowed.0 & DROPEFFECT_COPY.0 != 0 {
+        if self.carries_files.load(Ordering::Relaxed) && allowed.0 & DROPEFFECT_COPY.0 != 0 {
             DROPEFFECT_COPY
         } else {
             DROPEFFECT_NONE
@@ -80,10 +86,10 @@ impl IDropTarget_Impl for DropTarget_Impl {
         effect: *mut DROPEFFECT,
     ) -> Result<()> {
         self.carries_files
-            .set(data.as_ref().is_some_and(holds_files));
+            .store(data.as_ref().is_some_and(holds_files), Ordering::Relaxed);
         unsafe { *effect = self.effect(*effect) };
         (self.events.over)(
-            self.hwnd,
+            self.window(),
             POINT {
                 x: point.x,
                 y: point.y,
@@ -100,7 +106,7 @@ impl IDropTarget_Impl for DropTarget_Impl {
     ) -> Result<()> {
         unsafe { *effect = self.effect(*effect) };
         (self.events.over)(
-            self.hwnd,
+            self.window(),
             POINT {
                 x: point.x,
                 y: point.y,
@@ -110,7 +116,7 @@ impl IDropTarget_Impl for DropTarget_Impl {
     }
 
     fn DragLeave(&self) -> Result<()> {
-        (self.events.leave)(self.hwnd);
+        (self.events.leave)(self.window());
         Ok(())
     }
 
@@ -123,9 +129,9 @@ impl IDropTarget_Impl for DropTarget_Impl {
     ) -> Result<()> {
         let files = data.as_ref().map(files_of).unwrap_or_default();
         unsafe { *effect = self.effect(*effect) };
-        (self.events.leave)(self.hwnd);
+        (self.events.leave)(self.window());
         if !files.is_empty() {
-            (self.events.dropped)(self.hwnd, files);
+            (self.events.dropped)(self.window(), files);
         }
         Ok(())
     }
@@ -137,9 +143,9 @@ pub fn register(hwnd: HWND, events: DropEvents) -> Result<()> {
     unsafe {
         OleInitialize(None)?;
         let target: IDropTarget = DropTarget {
-            hwnd,
+            hwnd: hwnd.0 as isize,
             events,
-            carries_files: Cell::new(false),
+            carries_files: AtomicBool::new(false),
         }
         .into();
         RegisterDragDrop(hwnd, &target)
