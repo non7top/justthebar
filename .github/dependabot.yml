@@ -7,6 +7,11 @@ updates:
     commit-message:
       prefix: "deps"
       prefix-development: "deps"
+    groups:
+      windows:
+        patterns:
+          - "windows"
+          - "windows-*"
 
   - package-ecosystem: "github-actions"
     directory: "/"
