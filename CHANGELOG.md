@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.7.0](https://github.com/non7top/justthebar/compare/v0.6.0...v0.7.0) (2026-12-16)
+
+
+### Features
+
+* **bar:** bring a window up while a drag rests on its button ([09b046e](https://github.com/non7top/justthebar/commit/09b046e42fca6a12874716e249f5780aaed925f9))
+* **bar:** bring a window up while a drag rests on its button ([f731c89](https://github.com/non7top/justthebar/commit/f731c89e6246ee934a43e37e7ed2669ca67a2115))
+
+
+### Bug Fixes
+
+* **win:** bump windows-core pin to 0.101 and group windows crates in Dependabot ([f072e0e](https://github.com/non7top/justthebar/commit/f072e0e596d19bcf4886693a6f1ac4ca13c4c390))
+* **win:** bump windows-core pin to 0.101 and make the drop target Send + Sync ([09fcd67](https://github.com/non7top/justthebar/commit/09fcd6726f16c639aa3c6d46eaa148a4f2ebc211))
+
+
+### Dependencies
+
+* bump serde from 1.0.229 to 1.0.230 ([94dbfb3](https://github.com/non7top/justthebar/commit/94dbfb3d08651614fdbd366eb1b2a096f30b2b38))
+* bump serde_json from 1.0.154 to 1.0.157 ([e70a91b](https://github.com/non7top/justthebar/commit/e70a91be2d70d33ad8a99f60305b23e3511abeb5))
+* bump windows from 0.62.2 to 0.101.0 ([a33e9df](https://github.com/non7top/justthebar/commit/a33e9dfdbe858c29e3e2eb6dfa2282321eb608f5))
+
 ## [0.6.0](https://github.com/non7top/justthebar/compare/v0.5.0...v0.6.0) (2026-12-06)
 
 
