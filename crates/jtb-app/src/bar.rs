@@ -1,7 +1,7 @@
 use std::cell::{Cell, RefCell};
 
 use jtb_core::buttons::{
-    bar_layout_with_plan, close_rect, hit_test, plan_widgets, tray_icon_rect, BarLayout,
+    bar_layout_with_plan, close_rect, hit_test, plan_widgets, row_rect, tray_icon_rect, BarLayout,
 };
 use jtb_core::config::{BarConfig, Button, Config, TitleScroll};
 use jtb_core::layout::{corner_insets, edge_offsets, Slot};
@@ -1104,8 +1104,12 @@ fn close_hit(hwnd: HWND, bar: AppBar, lparam: LPARAM) -> Option<usize> {
     if slide < CLOSE_ACTIVE_FROM {
         return None;
     }
+    let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
     let rect = *layout_of(hwnd, bar).rows.get(row)?;
-    let close = close_rect(bar.edge(), rect, slide);
+    let child = crate::bar_views(task_monitor_of(hwnd))
+        .get(row)
+        .is_some_and(|view| view.child);
+    let close = close_rect(bar.edge(), row_rect(bar.edge(), rect, child, scale), slide);
     let (x, y) = point_of(lparam);
     let (x, y) = (x as f32, y as f32);
     (x >= close.left && x < close.right && y >= close.top && y < close.bottom).then_some(row)
