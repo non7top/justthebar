@@ -8,8 +8,6 @@ const BUTTON_MAX_LONG: f32 = 180.0;
 const BUTTON_VERTICAL_LONG: f32 = 30.0;
 const PAD: f32 = 4.0;
 const GAP: f32 = 2.0;
-/// How far a window under a group header is indented on side bars.
-const CHILD_INDENT: f32 = 14.0;
 /// Side of one notification area cell, and of the icon in it.
 const TRAY_CELL: f32 = 24.0;
 const TRAY_ICON: f32 = 16.0;
@@ -510,6 +508,11 @@ pub fn title_left(button: Rect, scale: f32) -> f32 {
     button.left + (2.0 * ICON_INSET + ICON_SIZE) * scale
 }
 
+/// Where a title starts on a button that draws no icon.
+pub fn bare_title_left(button: Rect, scale: f32) -> f32 {
+    button.left + ICON_INSET * scale
+}
+
 /// Splits a button into a marker stripe on the side facing the screen edge the bar sits on, and
 /// the rest. Stripes on side bars are wide, on top and bottom bars thin.
 pub fn stripe_split(edge: Edge, button: Rect, scale: f32) -> (Rect, Rect) {
@@ -556,18 +559,6 @@ pub fn stripe_split(edge: Edge, button: Rect, scale: f32) -> (Rect, Rect) {
                 ..button
             },
         ),
-    }
-}
-
-/// A task button as drawn: a window under a group header is indented on side bars.
-pub fn row_rect(edge: Edge, rect: Rect, child: bool, scale: f32) -> Rect {
-    if child && !edge.is_horizontal() {
-        Rect {
-            left: rect.left + CHILD_INDENT * scale,
-            ..rect
-        }
-    } else {
-        rect
     }
 }
 
@@ -659,13 +650,6 @@ mod tests {
             ..button()
         };
         assert_eq!(close_width(tall), 180.0);
-    }
-
-    #[test]
-    fn children_are_indented_on_side_bars_only() {
-        assert_eq!(row_rect(Edge::Left, button(), true, 2.0).left, 38.0);
-        assert_eq!(row_rect(Edge::Left, button(), false, 2.0).left, 10.0);
-        assert_eq!(row_rect(Edge::Bottom, button(), true, 2.0).left, 10.0);
     }
 
     #[test]

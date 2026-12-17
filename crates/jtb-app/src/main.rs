@@ -1014,6 +1014,9 @@ fn build_bar(
             &order,
             config.grouping.mode,
         );
+        // The header shows the icon of a group whose windows all run one executable, so its
+        // windows leave theirs out.
+        let mut group_shares_exe = false;
         rows.into_iter()
             .map(|row| match row {
                 Row::Window { id, child } => {
@@ -1039,7 +1042,11 @@ fn build_bar(
                         close_hot: false,
                         drag: Drag::None,
                         start: None,
-                        icon: icon_of(id),
+                        icon: if child && group_shares_exe {
+                            None
+                        } else {
+                            icon_of(id)
+                        },
                     };
                     let key = rules.group_of(&task).key;
                     (view, Click::Window { id, key })
@@ -1052,6 +1059,13 @@ fn build_bar(
                     folded,
                 } => {
                     let active = windows.iter().any(|id| tasks.active() == Some(*id));
+                    let window_exe = |id: &isize| tasks.get(*id).map(|t| t.exe.as_str());
+                    group_shares_exe = windows.first().and_then(window_exe).is_some_and(|first| {
+                        !first.is_empty()
+                            && windows.iter().all(|id| {
+                                window_exe(id).is_some_and(|e| e.eq_ignore_ascii_case(first))
+                            })
+                    });
                     let header_name = name.clone();
                     let title = if windows.is_empty() {
                         name
