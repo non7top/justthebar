@@ -4,9 +4,30 @@ ARTIFACTS := dist/artifacts
 DEPLOY_DIR := /mnt/d/tmp/jtb
 VERSION ?= 0.0.0
 
-.PHONY: build deploy fmt fmt-image installer installer-image
+CACHE_LABELS := --label local.repo=non7top/justthebar --label local.lifecycle=cache
+# Same form CI uses for a build that is not a release: manifest version plus the short commit.
+BUILD_VERSION = $(shell jq -r '."."' .release-please-manifest.json)+$(shell git rev-parse --short=7 HEAD)
+
+.PHONY: build deploy deploy-local fmt fmt-image installer installer-image release-build winbuild-image
 build:
 	act pull_request -W .github/workflows/build.yml -P ubuntu-latest=$(ACT_IMAGE) --artifact-server-path $(ARTIFACTS)
+
+winbuild-image:
+	docker build -q -t jtb-winbuild -f tools/winbuild.Dockerfile tools
+
+# Builds dist/jtb-app.exe and dist/jtb_hook.dll from the committed or working tree, like the CI build
+# step but without act. The cargo registry and build output live in named cache volumes between runs.
+release-build: winbuild-image
+	docker volume create $(CACHE_LABELS) --label local.purpose="cargo registry for jtb-winbuild" justthebar_cargo-cache
+	docker volume create $(CACHE_LABELS) --label local.purpose="cargo build output for jtb-winbuild" justthebar_target-cache
+	mkdir -p dist
+	docker run --rm --name justthebar-winbuild --label local.repo=non7top/justthebar --label local.purpose="windows-gnu release build" --label local.lifecycle=disposable --user "$$(id -u):$$(id -g)" -v "$(CURDIR)":/w:ro -v "$(CURDIR)/dist":/out -v justthebar_cargo-cache:/cache/cargo -v justthebar_target-cache:/cache/target -w /w -e CARGO_HOME=/cache/cargo -e CARGO_TARGET_DIR=/cache/target -e RELEASE_VERSION="$(BUILD_VERSION)" jtb-winbuild sh -c "cargo build --locked --release --target x86_64-pc-windows-gnu && cp /cache/target/x86_64-pc-windows-gnu/release/jtb-app.exe /cache/target/x86_64-pc-windows-gnu/release/jtb_hook.dll /out/"
+
+# Like deploy, for the exe and DLL that release-build made; the scripts and jtb.json in DEPLOY_DIR stay as they are.
+deploy-local: release-build
+	mkdir -p $(DEPLOY_DIR)
+	cp dist/jtb-app.exe $(DEPLOY_DIR)/ 2>/dev/null || (mv -f $(DEPLOY_DIR)/jtb-app.exe $(DEPLOY_DIR)/jtb-app.exe.old.$$ && cp dist/jtb-app.exe $(DEPLOY_DIR)/)
+	cp dist/jtb_hook.dll $(DEPLOY_DIR)/ 2>/dev/null || (mv -f $(DEPLOY_DIR)/jtb_hook.dll $(DEPLOY_DIR)/jtb_hook.dll.old.$$ && cp dist/jtb_hook.dll $(DEPLOY_DIR)/)
 
 # Formats the workspace in a throwaway container, as the invoking user.
 fmt-image:
