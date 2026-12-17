@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.8.0](https://github.com/non7top/justthebar/compare/v0.7.0...v0.8.0) (2026-12-17)
+
+
+### Features
+
+* **tasks:** scroll long button titles on hover or always ([3025e74](https://github.com/non7top/justthebar/commit/3025e749adfec3f43ae84f6c200f5fcdad1a6639))
+* **tasks:** scroll long button titles on hover or always ([f8dae57](https://github.com/non7top/justthebar/commit/f8dae57cc3cace1615019fa82d8e78384deef715))
+
+
+### Bug Fixes
+
+* **tasks:** bring back a smaller indent for grouped windows ([0bfac19](https://github.com/non7top/justthebar/commit/0bfac19b629165de9b109516430f29783bde0dc1))
+* **tasks:** bring back a smaller indent for grouped windows ([0bb1469](https://github.com/non7top/justthebar/commit/0bb1469747a5cb922bf652b2e6359dd6702905a3))
+* **tasks:** drop the child indent and repeated icons in grouped windows ([5a8e868](https://github.com/non7top/justthebar/commit/5a8e8683df4ae625af5791f4a309547a3b1608f6))
+* **tasks:** drop the child indent and repeated icons in grouped windows ([ef98bf1](https://github.com/non7top/justthebar/commit/ef98bf1b5a7fb6d5fa883090342279df5b2199eb))
+* **tasks:** keep the window order across a restart ([2050cf0](https://github.com/non7top/justthebar/commit/2050cf0f442d73be323a7e0661ae17b227eb7c71))
+* **tasks:** keep the window order across a restart ([6072b80](https://github.com/non7top/justthebar/commit/6072b806bef615ea9dbe084a824125255dc3f95c))
+
 ## [0.7.0](https://github.com/non7top/justthebar/compare/v0.6.0...v0.7.0) (2026-12-16)
 
 
