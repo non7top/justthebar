@@ -1,4 +1,66 @@
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
 use crate::activity::ActivityState;
+
+/// A window's place in the saved order. The handle alone is not trusted: handles are reused
+/// after a reboot, so the executable has to match as well.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedWindow {
+    pub id: isize,
+    pub exe: String,
+}
+
+/// Reads a saved order. Entries that are not a window are skipped; text that is not a JSON list
+/// (empty, truncated, another shape) is an error.
+pub fn parse_order(text: &str) -> Result<Vec<SavedWindow>, String> {
+    let value: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let serde_json::Value::Array(entries) = value else {
+        return Err("not a list".to_string());
+    };
+    Ok(entries
+        .into_iter()
+        .filter_map(|entry| serde_json::from_value(entry).ok())
+        .collect())
+}
+
+pub fn order_to_json(order: &[SavedWindow]) -> String {
+    serde_json::to_string(order).unwrap_or_default()
+}
+
+const MAX_ORDER_BYTES: u64 = 1 << 20;
+
+/// The saved order in `path`; empty when the file does not exist. A file that cannot be used
+/// (unreadable, too large, not a list) is deleted so it is not read again, and reported as `Err`.
+pub fn load_order_file(path: &Path) -> Result<Vec<SavedWindow>, String> {
+    let read = std::fs::metadata(path).and_then(|meta| {
+        if meta.len() > MAX_ORDER_BYTES {
+            Err(std::io::Error::other("file is too large"))
+        } else {
+            std::fs::read_to_string(path)
+        }
+    });
+    let parsed = match read {
+        Ok(text) => parse_order(&text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => Err(e.to_string()),
+    };
+    if parsed.is_err() {
+        let _ = std::fs::remove_file(path);
+    }
+    parsed
+}
+
+/// Writes through a temp file so a crash mid-write cannot leave a torn file at `path`.
+pub fn write_order_file(path: &Path, json: &str) -> std::io::Result<()> {
+    let temp = path.with_extension("json.tmp");
+    let result = std::fs::write(&temp, json).and_then(|()| std::fs::rename(&temp, path));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    result
+}
 
 /// One window shown on the bar. `id` is the window handle value.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -125,6 +187,28 @@ impl Tasks {
         self.items.insert(to_at, task);
     }
 
+    /// The windows in their current order, for saving.
+    pub fn order(&self) -> Vec<SavedWindow> {
+        self.items
+            .iter()
+            .map(|t| SavedWindow {
+                id: t.id,
+                exe: t.exe.clone(),
+            })
+            .collect()
+    }
+
+    /// Puts the windows found in `saved` first, in that order. Others keep their order after them.
+    pub fn apply_order(&mut self, saved: &[SavedWindow]) {
+        let rank = |t: &Task| {
+            saved
+                .iter()
+                .position(|s| s.id == t.id && s.exe == t.exe)
+                .unwrap_or(saved.len())
+        };
+        self.items.sort_by_key(rank);
+    }
+
     pub fn contains(&self, id: isize) -> bool {
         self.items.iter().any(|t| t.id == id)
     }
@@ -249,6 +333,172 @@ mod tests {
         assert_eq!(ids, vec![2, 3, 1]);
         tasks.move_to(1, 99);
         assert_eq!(tasks.items().len(), 3);
+    }
+
+    fn ids(tasks: &Tasks) -> Vec<isize> {
+        tasks.items().iter().map(|t| t.id).collect()
+    }
+
+    #[test]
+    fn saved_order_is_applied_to_matching_windows_first() {
+        let mut tasks = Tasks::default();
+        for id in 1..=4 {
+            tasks.upsert(id, format!("w{id}"));
+            tasks.set_exe(id, format!("c:\\app{id}.exe"));
+        }
+        let saved = vec![
+            SavedWindow {
+                id: 3,
+                exe: "c:\\app3.exe".into(),
+            },
+            SavedWindow {
+                id: 99,
+                exe: "c:\\gone.exe".into(),
+            },
+            SavedWindow {
+                id: 1,
+                exe: "c:\\app1.exe".into(),
+            },
+        ];
+        tasks.apply_order(&saved);
+        assert_eq!(ids(&tasks), vec![3, 1, 2, 4]);
+    }
+
+    #[test]
+    fn a_reused_handle_with_another_exe_is_not_reordered() {
+        let mut tasks = Tasks::default();
+        tasks.upsert(1, "one".into());
+        tasks.set_exe(1, "c:\\a.exe".into());
+        tasks.upsert(2, "two".into());
+        tasks.set_exe(2, "c:\\b.exe".into());
+        tasks.apply_order(&[SavedWindow {
+            id: 2,
+            exe: "c:\\other.exe".into(),
+        }]);
+        assert_eq!(ids(&tasks), vec![1, 2]);
+    }
+
+    #[test]
+    fn order_round_trips_and_bad_text_is_an_error() {
+        let mut tasks = Tasks::default();
+        tasks.upsert(7, "seven".into());
+        tasks.set_exe(7, "c:\\a.exe".into());
+        let order = tasks.order();
+        assert_eq!(parse_order(&order_to_json(&order)), Ok(order));
+        assert!(parse_order("not json").is_err());
+    }
+
+    #[test]
+    fn bad_entries_are_skipped_and_bad_files_are_errors() {
+        let good = r#"{"id":5,"exe":"c:\\a.exe"}"#;
+        let mixed = format!(r#"[{good}, 3, {{"id":"x"}}, null, {{"exe":"c:\\b.exe"}}]"#);
+        assert_eq!(
+            parse_order(&mixed),
+            Ok(vec![SavedWindow {
+                id: 5,
+                exe: "c:\\a.exe".into()
+            }])
+        );
+        assert_eq!(parse_order("[]"), Ok(vec![]));
+        for bad in ["", "   ", "{}", "null", "42", &format!("[{good}")] {
+            assert!(parse_order(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    struct TempDir(std::path::PathBuf);
+
+    impl TempDir {
+        fn new(name: &str) -> TempDir {
+            let dir = std::env::temp_dir().join(format!("jtb-test-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            TempDir(dir)
+        }
+
+        fn file(&self) -> std::path::PathBuf {
+            self.0.join("jtb.windows.json")
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn saved(id: isize, exe: &str) -> SavedWindow {
+        SavedWindow {
+            id,
+            exe: exe.into(),
+        }
+    }
+
+    #[test]
+    fn a_missing_order_file_is_an_empty_order() {
+        let dir = TempDir::new("missing");
+        assert_eq!(load_order_file(&dir.file()), Ok(vec![]));
+    }
+
+    #[test]
+    fn a_written_order_file_loads_back_and_leaves_no_temp_file() {
+        let dir = TempDir::new("roundtrip");
+        let order = vec![saved(2, "c:\\b.exe"), saved(1, "c:\\a.exe")];
+        write_order_file(&dir.file(), &order_to_json(&order)).unwrap();
+        write_order_file(&dir.file(), &order_to_json(&order[..1])).unwrap();
+        assert_eq!(load_order_file(&dir.file()), Ok(order[..1].to_vec()));
+        let names: Vec<_> = std::fs::read_dir(&dir.0).unwrap().collect();
+        assert_eq!(names.len(), 1);
+    }
+
+    #[test]
+    fn unusable_order_files_are_reported_and_deleted() {
+        let dir = TempDir::new("corrupt");
+        let oversized = format!("[{}]", " ".repeat(MAX_ORDER_BYTES as usize));
+        let cases: [(&str, &[u8]); 6] = [
+            ("empty", b""),
+            ("truncated", br#"[{"id":1,"exe":"c:\\a.exe"}"#),
+            ("not a list", br#"{"id":1}"#),
+            ("garbage", b"\x00\x01\x02 not json"),
+            ("not utf-8", b"[\xff\xfe]"),
+            ("too large", oversized.as_bytes()),
+        ];
+        for (name, bytes) in cases {
+            std::fs::write(dir.file(), bytes).unwrap();
+            assert!(load_order_file(&dir.file()).is_err(), "{name}");
+            assert!(!dir.file().exists(), "{name} was not deleted");
+        }
+    }
+
+    #[test]
+    fn an_order_file_with_some_bad_entries_keeps_the_good_ones() {
+        let dir = TempDir::new("partial");
+        std::fs::write(dir.file(), r#"[{"id":1,"exe":"a"}, 7, {"id":2}]"#).unwrap();
+        assert_eq!(load_order_file(&dir.file()), Ok(vec![saved(1, "a")]));
+        assert!(dir.file().exists());
+    }
+
+    #[test]
+    fn a_directory_where_the_file_should_be_is_reported() {
+        let dir = TempDir::new("directory");
+        std::fs::create_dir(dir.file()).unwrap();
+        assert!(load_order_file(&dir.file()).is_err());
+        assert!(write_order_file(&dir.file(), "[]").is_err());
+        assert!(!dir.file().with_extension("json.tmp").exists());
+    }
+
+    #[test]
+    fn duplicate_saved_entries_do_not_break_the_order() {
+        let mut tasks = Tasks::default();
+        for id in 1..=2 {
+            tasks.upsert(id, format!("w{id}"));
+            tasks.set_exe(id, "c:\\a.exe".into());
+        }
+        let entry = |id| SavedWindow {
+            id,
+            exe: "c:\\a.exe".into(),
+        };
+        tasks.apply_order(&[entry(2), entry(2), entry(1)]);
+        assert_eq!(ids(&tasks), vec![2, 1]);
     }
 
     #[test]

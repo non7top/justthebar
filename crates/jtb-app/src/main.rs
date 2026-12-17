@@ -9,7 +9,7 @@ mod widgets;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{mpsc, Arc, OnceLock};
 use std::time::SystemTime;
 
 use jtb_core::activity::{self, ActivityState, NotificationRule};
@@ -21,7 +21,7 @@ use jtb_core::icon::Icon;
 use jtb_core::scene::{ButtonView, Drag, StartView, TrayView, WidgetView};
 use jtb_core::startart;
 use jtb_core::state::{is_linkable_exe, State as UiState};
-use jtb_core::tasks::{Task, Tasks};
+use jtb_core::tasks::{load_order_file, order_to_json, write_order_file, SavedWindow, Task, Tasks};
 use jtb_core::tray::{Mouse, Side, TrayIcon, TrayIcons, TrayKey};
 use jtb_core::traypacket;
 use jtb_core::Edge;
@@ -30,6 +30,9 @@ use jtb_win::{explorer, menuhost, monitors, shell, startmenu, stockmenu, tasks, 
 use windows::core::{w, Result, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::{
+    GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN,
+};
 use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
@@ -74,6 +77,7 @@ thread_local! {
     static ICONS: RefCell<HashMap<isize, Option<Arc<Icon>>>> = RefCell::new(HashMap::new());
     static EXE_ICONS: RefCell<HashMap<String, Option<Arc<Icon>>>> = RefCell::new(HashMap::new());
     static UI_STATE: RefCell<UiState> = RefCell::new(UiState::default());
+    static QUEUED_ORDER: RefCell<Vec<SavedWindow>> = const { RefCell::new(Vec::new()) };
     static TRAY_ICONS: RefCell<TrayIcons> = RefCell::new(TrayIcons::default());
     /// Program and icon id of icons an app deleted, until it adds one with that id again. A new
     /// instance of the app has a new window, so the model's own record of deletions misses it.
@@ -653,6 +657,74 @@ fn save_state() {
     let json = UI_STATE.with_borrow(|s| s.to_json());
     if let Err(e) = std::fs::write(&path, json) {
         log(&format!("state file not written: {e}"));
+    }
+}
+
+fn order_file() -> Option<PathBuf> {
+    exe_sibling("jtb.windows.json")
+}
+
+fn load_order() -> Vec<SavedWindow> {
+    let Some(path) = order_file() else {
+        return Vec::new();
+    };
+    load_order_file(&path).unwrap_or_else(|e| {
+        log(&format!("window order ignored and removed: {e}"));
+        Vec::new()
+    })
+}
+
+fn write_order(json: &str) {
+    let Some(path) = order_file() else { return };
+    if let Err(e) = write_order_file(&path, json) {
+        log(&format!("window order not written: {e}"));
+    }
+}
+
+/// `None` when the thread could not be started; saving is then skipped.
+fn order_writer() -> Option<&'static mpsc::Sender<String>> {
+    static WRITER: OnceLock<Option<mpsc::Sender<String>>> = OnceLock::new();
+    WRITER
+        .get_or_init(|| {
+            let (sender, receiver) = mpsc::channel::<String>();
+            let spawned = std::thread::Builder::new()
+                .name("window-order-writer".into())
+                .spawn(move || {
+                    // Background mode also lowers this thread's disk I/O priority.
+                    unsafe {
+                        let _ = SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
+                    }
+                    while let Ok(mut json) = receiver.recv() {
+                        while let Ok(newer) = receiver.try_recv() {
+                            json = newer;
+                        }
+                        let _ = std::panic::catch_unwind(|| write_order(&json));
+                    }
+                });
+            match spawned {
+                Ok(_) => Some(sender),
+                Err(e) => {
+                    log(&format!("window order writer not started: {e}"));
+                    None
+                }
+            }
+        })
+        .as_ref()
+}
+
+/// Hands the window order to the writer thread when it changed since the last call. The UI thread
+/// never waits for the disk, and a failed write only reaches the log.
+fn queue_order_save() {
+    let order = TASKS.with_borrow(|list| list.order());
+    let changed = QUEUED_ORDER.with_borrow_mut(|queued| {
+        let changed = *queued != order;
+        if changed {
+            queued.clone_from(&order);
+        }
+        changed
+    });
+    if let (true, Some(writer)) = (changed, order_writer()) {
+        let _ = writer.send(order_to_json(&order));
     }
 }
 
@@ -1251,6 +1323,7 @@ pub fn reorder(monitor: Option<RECT>, from: usize, to: usize) {
             if from_key == to_key && from_id != to_id {
                 log(&format!("window {from_id} moved to window {to_id}"));
                 TASKS.with_borrow_mut(|t| t.move_to(*from_id, *to_id));
+                queue_order_save();
                 bar::invalidate_all();
             }
         }
@@ -1827,6 +1900,7 @@ fn on_shell_hook(code: usize, id: isize) {
         load_icon(id);
     }
     refresh_icons();
+    queue_order_save();
     bar::invalidate_all();
 }
 
@@ -2047,6 +2121,9 @@ fn main() -> Result<()> {
         let _guard = ExplorerGuard;
         SHELLHOOK_MESSAGE.set(tasks::register_shell_hook(control));
         sync_tasks();
+        let saved_order = load_order();
+        TASKS.with_borrow_mut(|list| list.apply_order(&saved_order));
+        queue_order_save();
         TASKS.with_borrow_mut(|list| {
             let active = tasks::foreground().filter(|id| list.contains(*id));
             list.set_active(active);
@@ -2089,6 +2166,7 @@ extern "system" fn control_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
                     drop_stale_microphone_icon();
                     widgets::refresh();
                     sync_tasks();
+                    queue_order_save();
                     bar::invalidate_all();
                     let now = explorer::snapshot();
                     LAST_SNAPSHOT.with_borrow_mut(|last| {
