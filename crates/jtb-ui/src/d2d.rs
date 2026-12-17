@@ -10,7 +10,7 @@ use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_U,
 };
 use windows::Win32::Graphics::Direct2D::{
-    D2D1CreateFactory, ID2D1Bitmap, ID2D1Factory, ID2D1HwndRenderTarget,
+    D2D1CreateFactory, ID2D1Bitmap, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1RenderTarget,
     D2D1_ANTIALIAS_MODE_ALIASED, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_PROPERTIES,
     D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_FACTORY_TYPE_SINGLE_THREADED,
     D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_PRESENT_OPTIONS_NONE, D2D1_RENDER_TARGET_PROPERTIES,
@@ -29,45 +29,47 @@ use crate::Renderer;
 const MAX_LAYOUT_WIDTH: f32 = 100_000.0;
 const MAX_WIDTH_CACHE: usize = 512;
 
-pub struct D2dRenderer {
-    target: ID2D1HwndRenderTarget,
+/// Shared Direct2D / DirectWrite scene painter used by both 2D and 3D backends.
+pub(crate) struct ScenePainter {
     text: IDWriteFactory,
     /// Uploaded icon images by `Icon::id` and the pixel size they were prepared for.
     bitmaps: HashMap<(u64, u32, u32), ID2D1Bitmap>,
     formats: HashMap<(u32, u8, bool), IDWriteTextFormat>,
     text_widths: HashMap<(u32, String), f32>,
+    supersample: f32,
 }
 
 /// The whole-pixel size an icon is shrunk to before upload, when it is drawn smaller than it is.
-fn shrunk_size(draw: &IconDraw) -> Option<(u32, u32)> {
-    let w = (draw.rect.right - draw.rect.left).round();
-    let h = (draw.rect.bottom - draw.rect.top).round();
+fn shrunk_size(draw: &IconDraw, supersample: f32) -> Option<(u32, u32)> {
+    let w = ((draw.rect.right - draw.rect.left) * supersample).round();
+    let h = ((draw.rect.bottom - draw.rect.top) * supersample).round();
     (w >= 1.0 && h >= 1.0 && (w as u32) < draw.icon.width && (h as u32) < draw.icon.height)
         .then_some((w as u32, h as u32))
 }
 
-fn bitmap_key(draw: &IconDraw) -> (u64, u32, u32) {
-    let (w, h) = shrunk_size(draw).unwrap_or((draw.icon.width, draw.icon.height));
+fn bitmap_key(draw: &IconDraw, supersample: f32) -> (u64, u32, u32) {
+    let (w, h) = shrunk_size(draw, supersample).unwrap_or((draw.icon.width, draw.icon.height));
     (draw.icon.id, w, h)
 }
 
 /// Where a shrunk icon lands: its size is kept and its corner snapped, so it is not resampled.
-fn snapped(draw: &IconDraw) -> jtb_core::scene::Rect {
-    match shrunk_size(draw) {
+fn snapped(draw: &IconDraw, supersample: f32) -> jtb_core::scene::Rect {
+    match shrunk_size(draw, supersample) {
         Some((w, h)) => {
-            let (left, top) = (draw.rect.left.round(), draw.rect.top.round());
+            let left = (draw.rect.left * supersample).round() / supersample;
+            let top = (draw.rect.top * supersample).round() / supersample;
             jtb_core::scene::Rect {
                 left,
                 top,
-                right: left + w as f32,
-                bottom: top + h as f32,
+                right: left + w as f32 / supersample,
+                bottom: top + h as f32 / supersample,
             }
         }
         None => draw.rect,
     }
 }
 
-fn color(c: Color) -> D2D1_COLOR_F {
+pub(crate) fn color(c: Color) -> D2D1_COLOR_F {
     D2D1_COLOR_F {
         r: c.r,
         g: c.g,
@@ -145,76 +147,19 @@ fn cached_format<'a>(
     Ok(&formats[&key])
 }
 
-impl D2dRenderer {
-    /// Uploads the scene's icons that are not cached yet and drops cached ones no longer shown.
-    fn sync_bitmaps(&mut self, scene: &Scene) -> Result<()> {
-        self.bitmaps
-            .retain(|key, _| scene.icons.iter().any(|draw| bitmap_key(draw) == *key));
-        for draw in &scene.icons {
-            let icon = &draw.icon;
-            let key = bitmap_key(draw);
-            if self.bitmaps.contains_key(&key) {
-                continue;
-            }
-            let shrunk = shrunk_size(draw).and_then(|(w, h)| {
-                downscale(&icon.bgra, icon.width, icon.height, w, h).map(|p| (w, h, p))
-            });
-            let (width, height, pixels) = match &shrunk {
-                Some((w, h, pixels)) => (*w, *h, pixels.as_slice()),
-                None => (icon.width, icon.height, icon.bgra.as_slice()),
-            };
-            let props = D2D1_BITMAP_PROPERTIES {
-                pixelFormat: D2D1_PIXEL_FORMAT {
-                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
-                },
-                dpiX: 96.0,
-                dpiY: 96.0,
-            };
-            let bitmap = unsafe {
-                self.target.CreateBitmap(
-                    D2D_SIZE_U { width, height },
-                    Some(pixels.as_ptr() as *const c_void),
-                    width * 4,
-                    &props,
-                )?
-            };
-            self.bitmaps.insert(key, bitmap);
-        }
-        Ok(())
+impl ScenePainter {
+    pub(crate) fn new(supersample: f32) -> Result<Self> {
+        let text: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
+        Ok(Self {
+            text,
+            bitmaps: HashMap::new(),
+            formats: HashMap::new(),
+            text_widths: HashMap::new(),
+            supersample,
+        })
     }
 
-    pub fn new(hwnd: HWND, width: u32, height: u32) -> Result<D2dRenderer> {
-        unsafe {
-            let factory: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
-            let text: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
-            let target = factory.CreateHwndRenderTarget(
-                &D2D1_RENDER_TARGET_PROPERTIES::default(),
-                &D2D1_HWND_RENDER_TARGET_PROPERTIES {
-                    hwnd,
-                    pixelSize: D2D_SIZE_U { width, height },
-                    presentOptions: D2D1_PRESENT_OPTIONS_NONE,
-                },
-            )?;
-            // Scene coordinates are physical pixels, so make one DIP equal one pixel.
-            target.SetDpi(96.0, 96.0);
-            Ok(D2dRenderer {
-                target,
-                text,
-                bitmaps: HashMap::new(),
-                formats: HashMap::new(),
-                text_widths: HashMap::new(),
-            })
-        }
-    }
-}
-
-impl Renderer for D2dRenderer {
-    fn resize(&mut self, width: u32, height: u32) -> Result<()> {
-        unsafe { self.target.Resize(&D2D_SIZE_U { width, height }) }
-    }
-
-    fn measure_text_width(&mut self, font_px: f32, text: &str) -> Result<f32> {
+    pub(crate) fn measure_text_width(&mut self, font_px: f32, text: &str) -> Result<f32> {
         if text.is_empty() {
             return Ok(0.0);
         }
@@ -239,22 +184,60 @@ impl Renderer for D2dRenderer {
         Ok(width)
     }
 
-    fn draw(&mut self, scene: &Scene) -> Result<()> {
-        self.sync_bitmaps(scene)?;
+    /// Uploads the scene's icons that are not cached yet and drops cached ones no longer shown.
+    fn sync_bitmaps(&mut self, target: &ID2D1RenderTarget, scene: &Scene) -> Result<()> {
+        let ss = self.supersample;
+        self.bitmaps
+            .retain(|key, _| scene.icons.iter().any(|draw| bitmap_key(draw, ss) == *key));
+        for draw in &scene.icons {
+            let icon = &draw.icon;
+            let key = bitmap_key(draw, ss);
+            if self.bitmaps.contains_key(&key) {
+                continue;
+            }
+            let shrunk = shrunk_size(draw, ss).and_then(|(w, h)| {
+                downscale(&icon.bgra, icon.width, icon.height, w, h).map(|p| (w, h, p))
+            });
+            let (width, height, pixels) = match &shrunk {
+                Some((w, h, pixels)) => (*w, *h, pixels.as_slice()),
+                None => (icon.width, icon.height, icon.bgra.as_slice()),
+            };
+            let props = D2D1_BITMAP_PROPERTIES {
+                pixelFormat: D2D1_PIXEL_FORMAT {
+                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                },
+                dpiX: 96.0,
+                dpiY: 96.0,
+            };
+            let bitmap = unsafe {
+                target.CreateBitmap(
+                    D2D_SIZE_U { width, height },
+                    Some(pixels.as_ptr() as *const c_void),
+                    width * 4,
+                    &props,
+                )?
+            };
+            self.bitmaps.insert(key, bitmap);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn draw_onto(&mut self, target: &ID2D1RenderTarget, scene: &Scene) -> Result<()> {
+        self.sync_bitmaps(target, scene)?;
+        let ss = self.supersample;
         unsafe {
-            self.target.BeginDraw();
-            self.target.Clear(Some(&color(scene.background)));
+            target.BeginDraw();
+            target.Clear(Some(&color(scene.background)));
             for fill in &scene.fills {
-                let brush = self
-                    .target
-                    .CreateSolidColorBrush(&color(fill.color), None)?;
-                self.target.FillRectangle(&rect(fill.rect), &brush);
+                let brush = target.CreateSolidColorBrush(&color(fill.color), None)?;
+                target.FillRectangle(&rect(fill.rect), &brush);
             }
             for draw in &scene.icons {
-                if let Some(bitmap) = self.bitmaps.get(&bitmap_key(draw)) {
-                    self.target.DrawBitmap(
+                if let Some(bitmap) = self.bitmaps.get(&bitmap_key(draw, ss)) {
+                    target.DrawBitmap(
                         bitmap,
-                        Some(&rect(snapped(draw))),
+                        Some(&rect(snapped(draw, ss))),
                         draw.opacity,
                         D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
                         None,
@@ -262,9 +245,7 @@ impl Renderer for D2dRenderer {
                 }
             }
             for label in &scene.labels {
-                let brush = self
-                    .target
-                    .CreateSolidColorBrush(&color(label.color), None)?;
+                let brush = target.CreateSolidColorBrush(&color(label.color), None)?;
                 let wide: Vec<u16> = label.text.encode_utf16().collect();
                 let px = scene.font_px * label.font_scale;
                 if label.scroll_x > 0.0 {
@@ -277,9 +258,8 @@ impl Renderer for D2dRenderer {
                         right: left + MAX_LAYOUT_WIDTH,
                         bottom: label.rect.bottom,
                     };
-                    self.target
-                        .PushAxisAlignedClip(&rect(label.rect), D2D1_ANTIALIAS_MODE_ALIASED);
-                    self.target.DrawText(
+                    target.PushAxisAlignedClip(&rect(label.rect), D2D1_ANTIALIAS_MODE_ALIASED);
+                    target.DrawText(
                         &wide,
                         format,
                         &shifted,
@@ -287,11 +267,11 @@ impl Renderer for D2dRenderer {
                         D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
                         DWRITE_MEASURING_MODE_NATURAL,
                     );
-                    self.target.PopAxisAlignedClip();
+                    target.PopAxisAlignedClip();
                 } else {
                     let format =
                         cached_format(&self.text, &mut self.formats, px, label.align, true)?;
-                    self.target.DrawText(
+                    target.DrawText(
                         &wide,
                         format,
                         &rect(label.rect),
@@ -301,7 +281,48 @@ impl Renderer for D2dRenderer {
                     );
                 }
             }
-            self.target.EndDraw(None, None)
+            target.EndDraw(None, None)
         }
+    }
+}
+
+pub struct D2dRenderer {
+    target: ID2D1HwndRenderTarget,
+    painter: ScenePainter,
+}
+
+impl D2dRenderer {
+    pub fn new(hwnd: HWND, width: u32, height: u32) -> Result<D2dRenderer> {
+        unsafe {
+            let factory: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
+            let target = factory.CreateHwndRenderTarget(
+                &D2D1_RENDER_TARGET_PROPERTIES::default(),
+                &D2D1_HWND_RENDER_TARGET_PROPERTIES {
+                    hwnd,
+                    pixelSize: D2D_SIZE_U { width, height },
+                    presentOptions: D2D1_PRESENT_OPTIONS_NONE,
+                },
+            )?;
+            // Scene coordinates are physical pixels, so make one DIP equal one pixel.
+            target.SetDpi(96.0, 96.0);
+            Ok(D2dRenderer {
+                target,
+                painter: ScenePainter::new(1.0)?,
+            })
+        }
+    }
+}
+
+impl Renderer for D2dRenderer {
+    fn resize(&mut self, width: u32, height: u32) -> Result<()> {
+        unsafe { self.target.Resize(&D2D_SIZE_U { width, height }) }
+    }
+
+    fn measure_text_width(&mut self, font_px: f32, text: &str) -> Result<f32> {
+        self.painter.measure_text_width(font_px, text)
+    }
+
+    fn draw(&mut self, scene: &Scene) -> Result<()> {
+        self.painter.draw_onto(&self.target, scene)
     }
 }

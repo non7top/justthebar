@@ -1,6 +1,8 @@
 mod d2d;
+mod d3d;
 
 pub use d2d::D2dRenderer;
+pub use d3d::D3dRenderer;
 
 use jtb_core::scene::Scene;
 use windows::core::Result;
