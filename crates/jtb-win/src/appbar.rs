@@ -19,6 +19,7 @@ pub struct AppBar {
     hwnd: HWND,
     edge: Edge,
     thickness: i32,
+    overhang: i32,
     monitor: RECT,
     insets: Insets,
     /// `Some(distance from the screen edge)` places the bar flush at the monitor edge and ignores
@@ -46,10 +47,13 @@ fn data(hwnd: HWND) -> APPBARDATA {
 
 impl AppBar {
     /// Registers `hwnd` as an appbar and reserves `thickness` pixels on `monitor`'s `edge`.
+    /// When `overhang` is non-zero, the window itself extends that many extra pixels inward over
+    /// the desktop while still reserving only `thickness`.
     pub fn register(
         hwnd: HWND,
         edge: Edge,
         thickness: i32,
+        overhang: i32,
         monitor: RECT,
         insets: Insets,
         flush_offset: Option<i32>,
@@ -62,6 +66,7 @@ impl AppBar {
             hwnd,
             edge,
             thickness,
+            overhang: overhang.max(0),
             monitor,
             insets,
             flush_offset,
@@ -69,6 +74,55 @@ impl AppBar {
         };
         let info = bar.set_pos();
         (bar, info)
+    }
+
+    fn window_rect(&self, reserved: RECT) -> RECT {
+        if self.overhang == 0 {
+            return reserved;
+        }
+        match self.edge {
+            Edge::Top => RECT {
+                bottom: reserved.bottom + self.overhang,
+                ..reserved
+            },
+            Edge::Bottom => RECT {
+                top: reserved.top - self.overhang,
+                ..reserved
+            },
+            Edge::Left => RECT {
+                right: reserved.right + self.overhang,
+                ..reserved
+            },
+            Edge::Right => RECT {
+                left: reserved.left - self.overhang,
+                ..reserved
+            },
+        }
+    }
+
+    /// Strips the inner-edge overhang back off `window` to yield the reserved strip.
+    pub fn reserved_rect(&self, window: RECT) -> RECT {
+        if self.overhang == 0 {
+            return window;
+        }
+        match self.edge {
+            Edge::Top => RECT {
+                bottom: window.bottom - self.overhang,
+                ..window
+            },
+            Edge::Bottom => RECT {
+                top: window.top + self.overhang,
+                ..window
+            },
+            Edge::Left => RECT {
+                right: window.right - self.overhang,
+                ..window
+            },
+            Edge::Right => RECT {
+                left: window.left + self.overhang,
+                ..window
+            },
+        }
     }
 
     pub fn edge(&self) -> Edge {
@@ -130,14 +184,15 @@ impl AppBar {
         // SETPOS trims the long side again, so widen the window itself afterwards.
         let mut rc = abd.rc;
         self.set_span(&mut rc);
+        let win_rc = self.window_rect(rc);
         unsafe {
             let _ = SetWindowPos(
                 self.hwnd,
                 Some(HWND_TOPMOST),
-                rc.left,
-                rc.top,
-                rc.right - rc.left,
-                rc.bottom - rc.top,
+                win_rc.left,
+                win_rc.top,
+                win_rc.right - win_rc.left,
+                win_rc.bottom - win_rc.top,
                 SWP_NOACTIVATE,
             );
         }
@@ -173,11 +228,12 @@ impl AppBar {
             }
         }
         // SETPOS notifies every other appbar; repeating an unchanged one would ping-pong forever.
+        let win_rc = self.window_rect(rc);
         let mut current = RECT::default();
         unsafe {
             let _ = GetWindowRect(self.hwnd, &mut current);
         }
-        if current == rc {
+        if current == win_rc {
             return format!("flush monitor={:?} unchanged={:?}", self.monitor, rc);
         }
         let mut abd = data(self.hwnd);
@@ -188,10 +244,10 @@ impl AppBar {
             let _ = SetWindowPos(
                 self.hwnd,
                 Some(HWND_TOPMOST),
-                rc.left,
-                rc.top,
-                rc.right - rc.left,
-                rc.bottom - rc.top,
+                win_rc.left,
+                win_rc.top,
+                win_rc.right - win_rc.left,
+                win_rc.bottom - win_rc.top,
                 SWP_NOACTIVATE,
             );
         }

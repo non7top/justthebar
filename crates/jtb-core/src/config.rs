@@ -71,16 +71,31 @@ impl<'de> Deserialize<'de> for HexColor {
     }
 }
 
+/// Rendering backend for the bars.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RendererKind {
+    /// Flat Direct2D rendering.
+    #[default]
+    #[serde(rename = "2d")]
+    D2d,
+    /// Direct3D 11 + DirectComposition rendering with 3D spherical zoom effects.
+    #[serde(rename = "3d")]
+    D3d,
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Appearance {
     pub bar_color: HexColor,
+    pub renderer: RendererKind,
 }
 
 impl Default for Appearance {
     fn default() -> Self {
         Appearance {
             bar_color: HexColor(Color::rgb(23.0 / 255.0, 26.0 / 255.0, 31.0 / 255.0)),
+            renderer: RendererKind::D2d,
         }
     }
 }
@@ -507,7 +522,7 @@ mod tests {
     fn appearance_and_reserved_sections_parse() {
         let config = Config::parse(
             r##"{
-                "appearance": {"bar_color": "#102030"},
+                "appearance": {"bar_color": "#102030", "renderer": "3d"},
                 "tasks": {"per_monitor": false, "title_scroll": "always"},
                 "grouping": {"mode": "off"},
                 "pins": [{"name": "Putty", "path": "C:\\putty.exe", "args": ["-load", "x"]}],
@@ -516,6 +531,8 @@ mod tests {
         )
         .unwrap();
         assert!(!config.tasks.per_monitor);
+        assert_eq!(config.appearance.renderer, RendererKind::D3d);
+        assert!(Config::parse(r#"{"appearance": {"renderer": "opengl"}}"#).is_err());
         assert_eq!(config.tasks.title_scroll, TitleScroll::Always);
         assert_eq!(
             Config::parse(r#"{"tasks": {"title_scroll": "off"}}"#)
