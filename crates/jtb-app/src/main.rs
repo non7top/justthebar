@@ -14,7 +14,7 @@ use std::time::SystemTime;
 
 use jtb_core::activity::{self, ActivityState, NotificationRule};
 use jtb_core::config::{
-    Action, Button, Config, GroupConfig, PinConfig, StartConfig, StartMenu, Target,
+    Action, Button, Config, GroupConfig, PinConfig, RendererKind, StartConfig, StartMenu, Target,
 };
 use jtb_core::grouping::{build_rows, Row, Rules};
 use jtb_core::icon::Icon;
@@ -810,6 +810,9 @@ fn start_row(config: &StartConfig) -> (ButtonView, Click) {
         close_slide: 0.0,
         close_hot: false,
         drag: Drag::None,
+        offset_x: 0.0,
+        offset_y: 0.0,
+        lifted: false,
         start: Some(StartView {
             frames: start_frames(&config.image),
             blend: 0.0,
@@ -1077,7 +1080,7 @@ fn build_bar(
             .cloned()
             .collect();
         let icon_of = |id: isize| ICONS.with_borrow(|icons| icons.get(&id).cloned().flatten());
-        let blink_dimmed = BLINK_PHASE.get();
+        let blink_dimmed = config.appearance.renderer == RendererKind::D2d && BLINK_PHASE.get();
         let rows = build_rows(
             &visible,
             pins,
@@ -1113,6 +1116,9 @@ fn build_bar(
                         close_slide: 0.0,
                         close_hot: false,
                         drag: Drag::None,
+                        offset_x: 0.0,
+                        offset_y: 0.0,
+                        lifted: false,
                         start: None,
                         icon: if child && group_shares_exe {
                             None
@@ -1164,6 +1170,9 @@ fn build_bar(
                         close_slide: 0.0,
                         close_hot: false,
                         drag: Drag::None,
+                        offset_x: 0.0,
+                        offset_y: 0.0,
+                        lifted: false,
                         start: None,
                         icon: pin
                             .and_then(|i| pins.get(i))
@@ -1840,6 +1849,10 @@ fn on_shell_hook(code: usize, id: isize) {
             if tasks::is_taskbar_window(id) {
                 list.upsert(id, tasks::title(id));
                 fill_exe(list, id);
+                if !list.is_flashing(id) {
+                    let exe = list.get(id).map(|t| t.exe.as_str()).unwrap_or("");
+                    log(&format!("flash: window {id} ({exe:?}) raised alert"));
+                }
                 list.set_flashing(id, true);
             }
         }
@@ -1866,16 +1879,23 @@ fn on_shell_hook(code: usize, id: isize) {
                             list.set_status_changed(id, true);
                         }
                         if new_state == ActivityState::Prompt {
-                            log(&format!("activity: window {id} ({exe:?}) entered Prompt (triggering blink)"));
-                            list.set_flashing(id, true);
-                        } else if list.is_flashing(id) && new_state != ActivityState::Prompt && code == tasks::HSHELL_REDRAW {
+                            if !list.is_flashing(id) {
+                                log(&format!(
+                                    "activity: window {id} ({exe:?}) entered Prompt (alert raised)"
+                                ));
+                                list.set_flashing(id, true);
+                            }
+                        } else if list.is_flashing(id)
+                            && old_state == ActivityState::Prompt
+                            && code == tasks::HSHELL_REDRAW
+                        {
                             list.set_flashing(id, false);
                         }
                         list.set_activity_state(id, new_state);
-                    } else if code == tasks::HSHELL_REDRAW {
+                    } else if old_state == ActivityState::Prompt && code == tasks::HSHELL_REDRAW {
                         list.set_flashing(id, false);
                     }
-                } else if code == tasks::HSHELL_REDRAW {
+                } else if old_state == ActivityState::Prompt && code == tasks::HSHELL_REDRAW {
                     list.set_flashing(id, false);
                 }
 
@@ -2167,6 +2187,7 @@ extern "system" fn control_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
                     widgets::refresh();
                     sync_tasks();
                     queue_order_save();
+                    bar::tick_ripples(1.0);
                     bar::invalidate_all();
                     let now = explorer::snapshot();
                     LAST_SNAPSHOT.with_borrow_mut(|last| {
@@ -2180,17 +2201,26 @@ extern "system" fn control_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
                     if widgets::refresh_quick() {
                         bar::invalidate_all();
                     }
-                    BLINK_COUNTER.set((BLINK_COUNTER.get() + 1) % 5);
-                    if BLINK_COUNTER.get() == 0 {
-                        let has_flashing = TASKS
-                            .with_borrow(|t| t.items().iter().any(|item| t.is_flashing(item.id)));
-                        if has_flashing {
-                            BLINK_PHASE.set(!BLINK_PHASE.get());
-                            bar::invalidate_all();
-                        } else if BLINK_PHASE.get() {
-                            BLINK_PHASE.set(false);
-                            bar::invalidate_all();
+                    let blink_2d = STATE.with_borrow(|s| {
+                        s.as_ref()
+                            .is_some_and(|st| st.config.appearance.renderer == RendererKind::D2d)
+                    });
+                    if blink_2d {
+                        BLINK_COUNTER.set((BLINK_COUNTER.get() + 1) % 5);
+                        if BLINK_COUNTER.get() == 0 {
+                            let has_flashing = TASKS.with_borrow(|t| {
+                                t.items().iter().any(|item| t.is_flashing(item.id))
+                            });
+                            if has_flashing {
+                                BLINK_PHASE.set(!BLINK_PHASE.get());
+                                bar::invalidate_all();
+                            } else if BLINK_PHASE.get() {
+                                BLINK_PHASE.set(false);
+                                bar::invalidate_all();
+                            }
                         }
+                    } else if BLINK_PHASE.get() {
+                        BLINK_PHASE.set(false);
                     }
                     if let Some(line) = jtb_win::flyout::tick() {
                         log(&line);
