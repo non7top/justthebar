@@ -83,6 +83,12 @@ pub const SCHEMA: &[OptionSpec] = &[
         default: "true",
     },
     OptionSpec {
+        path: "tasks.title_scroll",
+        kind: Kind::Choice(&["off", "hover", "always"]),
+        description: "Scroll long button titles: off, on hover, or always (5s delay).",
+        default: "hover",
+    },
+    OptionSpec {
         path: "grouping.mode",
         kind: Kind::Choice(&["off", "accordion"]),
         description: "off: one button per window; accordion: windows of one app fold under a header.",

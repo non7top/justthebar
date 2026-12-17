@@ -7,6 +7,7 @@ pub mod grouping;
 pub mod icon;
 pub mod layout;
 pub mod scene;
+pub mod scroll;
 pub mod settings;
 pub mod startart;
 pub mod state;

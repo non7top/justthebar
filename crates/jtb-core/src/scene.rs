@@ -57,6 +57,10 @@ pub struct Label {
     pub align: Align,
     /// Factor on the scene's font size; below 1.0 for text on widgets scaled down to fit.
     pub font_scale: f32,
+    /// Horizontal scroll offset in physical pixels when the text overflows `rect`.
+    pub scroll_x: f32,
+    /// Button index for task/header labels eligible for title scrolling.
+    pub button: Option<usize>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -308,6 +312,8 @@ pub fn build_scene_with_widgets(
             color: white,
             align: line.align,
             font_scale: 1.0,
+            scroll_x: 0.0,
+            button: None,
         })
         .collect();
     let sizes: Vec<[f32; 3]> = widgets.iter().map(|w| w.sizes.array()).collect();
@@ -361,6 +367,8 @@ pub fn build_scene_with_widgets(
                     color: white,
                     align: Align::Center,
                     font_scale: factor,
+                    scroll_x: 0.0,
+                    button: None,
                 });
             }
             continue;
@@ -418,6 +426,8 @@ pub fn build_scene_with_widgets(
                     color: outline,
                     align: Align::Center,
                     font_scale: OVERLAY_FONT * factor,
+                    scroll_x: 0.0,
+                    button: None,
                 });
             }
             labels.push(Label {
@@ -426,6 +436,8 @@ pub fn build_scene_with_widgets(
                 color: white,
                 align: Align::Center,
                 font_scale: OVERLAY_FONT * factor,
+                scroll_x: 0.0,
+                button: None,
             });
             continue;
         }
@@ -439,6 +451,8 @@ pub fn build_scene_with_widgets(
                 color: white,
                 align: Align::Left,
                 font_scale: factor,
+                scroll_x: 0.0,
+                button: None,
             }),
             WidgetTier::Stacked => labels.push(Label {
                 rect: Rect {
@@ -449,11 +463,13 @@ pub fn build_scene_with_widgets(
                 color: white,
                 align: Align::Center,
                 font_scale: 1.0,
+                scroll_x: 0.0,
+                button: None,
             }),
             WidgetTier::GlyphOnly => {}
         }
     }
-    for (rect, button) in layout.rows.into_iter().zip(buttons) {
+    for (i, (rect, button)) in layout.rows.into_iter().zip(buttons).enumerate() {
         if let Some(frames) = button.start.as_ref().and_then(|s| s.frames.as_ref()) {
             let start = button.start.as_ref().expect("checked above");
             let mut draw = |frame: &Arc<Icon>, opacity: f32| {
@@ -625,6 +641,8 @@ pub fn build_scene_with_widgets(
             },
             align: Align::Left,
             font_scale: 1.0,
+            scroll_x: 0.0,
+            button: button.start.is_none().then_some(i),
         });
         if let Some(close) = close {
             fills.push(Fill {
@@ -643,6 +661,8 @@ pub fn build_scene_with_widgets(
                     color: white,
                     align: Align::Center,
                     font_scale: 1.0,
+                    scroll_x: 0.0,
+                    button: None,
                 });
             }
         }
