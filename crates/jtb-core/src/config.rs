@@ -85,16 +85,34 @@ impl Default for Appearance {
     }
 }
 
+/// When a long task button title scrolls across its button.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TitleScroll {
+    /// Never scroll; trim with an ellipsis.
+    Off,
+    /// Scroll while the pointer is over a button whose title does not fit.
+    #[default]
+    Hover,
+    /// Always scroll titles that do not fit, pausing 5 seconds before each cycle.
+    Always,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct TasksConfig {
     /// Each bar lists only the windows on its own monitor.
     pub per_monitor: bool,
+    /// How long button titles behave when they do not fit.
+    pub title_scroll: TitleScroll,
 }
 
 impl Default for TasksConfig {
     fn default() -> Self {
-        TasksConfig { per_monitor: true }
+        TasksConfig {
+            per_monitor: true,
+            title_scroll: TitleScroll::Hover,
+        }
     }
 }
 
@@ -478,6 +496,7 @@ mod tests {
         assert_eq!(config.start, StartConfig::default());
         assert_eq!(config.tray, TrayConfig::default());
         assert_eq!(config.tasks, TasksConfig::default());
+        assert_eq!(config.tasks.title_scroll, TitleScroll::Hover);
         assert_eq!(config.grouping, GroupingConfig::default());
         assert_eq!(config.mouse, MouseConfig::default());
         assert_eq!(config.clock, ClockConfig::default());
@@ -489,7 +508,7 @@ mod tests {
         let config = Config::parse(
             r##"{
                 "appearance": {"bar_color": "#102030"},
-                "tasks": {"per_monitor": false},
+                "tasks": {"per_monitor": false, "title_scroll": "always"},
                 "grouping": {"mode": "off"},
                 "pins": [{"name": "Putty", "path": "C:\\putty.exe", "args": ["-load", "x"]}],
                 "groups": [{"name": "Putty", "exes": ["putty.exe", "PuTTYPortable.exe"]}]
@@ -497,6 +516,15 @@ mod tests {
         )
         .unwrap();
         assert!(!config.tasks.per_monitor);
+        assert_eq!(config.tasks.title_scroll, TitleScroll::Always);
+        assert_eq!(
+            Config::parse(r#"{"tasks": {"title_scroll": "off"}}"#)
+                .unwrap()
+                .tasks
+                .title_scroll,
+            TitleScroll::Off
+        );
+        assert!(Config::parse(r#"{"tasks": {"title_scroll": "marquee"}}"#).is_err());
         assert_eq!(
             config.appearance.bar_color.0,
             Color::from_hex("#102030").unwrap()

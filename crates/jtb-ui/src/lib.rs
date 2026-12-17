@@ -9,4 +9,5 @@ use windows::core::Result;
 pub trait Renderer {
     fn resize(&mut self, width: u32, height: u32) -> Result<()>;
     fn draw(&mut self, scene: &Scene) -> Result<()>;
+    fn measure_text_width(&mut self, font_px: f32, text: &str) -> Result<f32>;
 }

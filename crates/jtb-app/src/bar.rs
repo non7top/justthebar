@@ -3,11 +3,12 @@ use std::cell::{Cell, RefCell};
 use jtb_core::buttons::{
     bar_layout_with_plan, close_rect, hit_test, plan_widgets, row_rect, tray_icon_rect, BarLayout,
 };
-use jtb_core::config::{BarConfig, Button, Config};
+use jtb_core::config::{BarConfig, Button, Config, TitleScroll};
 use jtb_core::layout::{corner_insets, edge_offsets, Slot};
 use jtb_core::scene::{
     build_scene_with_widgets, start_art_size, ButtonView, Color, Drag, StartView,
 };
+use jtb_core::scroll::TitleScroller;
 use jtb_core::tray::{Mouse, Side};
 use jtb_core::Edge;
 use jtb_ui::{D2dRenderer, Renderer};
@@ -55,6 +56,9 @@ const TIMER_DROP_HOVER: usize = 3;
 const TIMER_REVEAL_WATCH: usize = 4;
 /// How long a drag rests on a button before its window is brought up.
 const DROP_HOVER_MS: u32 = 500;
+/// Advances scrolling titles on task buttons.
+const TIMER_TITLE_SCROLL: usize = 5;
+const SCROLL_TICK_MS: u32 = 30;
 
 struct BarWindow {
     hwnd: HWND,
@@ -85,6 +89,10 @@ struct BarWindow {
     close_hot: bool,
     /// The button whose close button the left button went down on.
     close_press: Option<usize>,
+    title_scroll: TitleScroll,
+    scroller: TitleScroller,
+    scroll_timer: bool,
+    scroll_last_tick: Option<std::time::Instant>,
     renderer: Option<D2dRenderer>,
 }
 
@@ -191,6 +199,10 @@ pub fn build(planned: Vec<Planned>, flush: bool, config: &Config) {
                 close_want: None,
                 close_hot: false,
                 close_press: None,
+                title_scroll: config.tasks.title_scroll,
+                scroller: TitleScroller::default(),
+                scroll_timer: false,
+                scroll_last_tick: None,
                 renderer,
             })
         });
@@ -601,7 +613,39 @@ fn paint(hwnd: HWND, bar: AppBar) {
         .and_then(|from| hover.filter(|to| crate::can_link(monitor, from, *to)));
     let tray_views = crate::tray_views(index, tray_hover);
     let widget_views = crate::widget_views(index, tray_views.len(), tray_hover);
-    let scene = build_scene_with_widgets(
+    let views: Vec<ButtonView> = crate::bar_views(monitor)
+        .into_iter()
+        .enumerate()
+        .map(|(i, view)| {
+            let is_start = view.start.is_some();
+            let on_close = close.0 == Some(i);
+            ButtonView {
+                close_slide: if on_close { close.1 } else { 0.0 },
+                close_hot: on_close && close.2,
+                hovered: hover == Some(i),
+                active: view.active || (is_start && pressed),
+                drag: if is_start && !link_drag {
+                    Drag::None
+                } else if let Some(from) = dragged_from {
+                    if link_drag {
+                        Drag::of_link(i, from, link_target)
+                    } else {
+                        Drag::of(i, from, hover)
+                    }
+                } else {
+                    Drag::None
+                },
+                start: view.start.map(|s| StartView {
+                    blend,
+                    pressed,
+                    ..s
+                }),
+                ..view
+            }
+        })
+        .collect();
+    let button_count = views.len();
+    let mut scene = build_scene_with_widgets(
         bar.edge(),
         width as f32,
         height as f32,
@@ -609,41 +653,91 @@ fn paint(hwnd: HWND, bar: AppBar) {
         background_of(hwnd),
         &clock_lines,
         clock_extent,
-        &crate::bar_views(monitor)
-            .into_iter()
-            .enumerate()
-            .map(|(i, view)| {
-                let is_start = view.start.is_some();
-                let on_close = close.0 == Some(i);
-                ButtonView {
-                    close_slide: if on_close { close.1 } else { 0.0 },
-                    close_hot: on_close && close.2,
-                    hovered: hover == Some(i),
-                    active: view.active || (is_start && pressed),
-                    drag: if is_start && !link_drag {
-                        Drag::None
-                    } else if let Some(from) = dragged_from {
-                        if link_drag {
-                            Drag::of_link(i, from, link_target)
-                        } else {
-                            Drag::of(i, from, hover)
-                        }
-                    } else {
-                        Drag::None
-                    },
-                    start: view.start.map(|s| StartView {
-                        blend,
-                        pressed,
-                        ..s
-                    }),
-                    ..view
-                }
-            })
-            .collect::<Vec<_>>(),
+        &views,
         &tray_views,
         &widget_views,
     );
-    with_renderer(hwnd, |r| r.draw(&scene));
+    let mut timer_edge = None;
+    with_renderer(hwnd, |r| {
+        let mut overflows = Vec::new();
+        for (label_idx, label) in scene.labels.iter().enumerate() {
+            let Some(button_idx) = label.button else {
+                continue;
+            };
+            let text_w = r.measure_text_width(scene.font_px * label.font_scale, &label.text)?;
+            let box_w = (label.rect.right - label.rect.left).max(0.0);
+            overflows.push((label_idx, button_idx, (text_w - box_w).max(0.0)));
+        }
+        timer_edge = BARS.with_borrow_mut(|bars| {
+            let bar = bars.iter_mut().find(|b| b.hwnd == hwnd)?;
+            bar.scroller.truncate(button_count);
+            for (label_idx, button_idx, overflow) in overflows {
+                let offset = bar.scroller.sync_button(
+                    button_idx,
+                    &scene.labels[label_idx].text,
+                    overflow,
+                    bar.hover == Some(button_idx),
+                    bar.title_scroll,
+                );
+                scene.labels[label_idx].scroll_x = offset;
+            }
+            let want = bar.scroller.needs_timer(bar.title_scroll, bar.hover);
+            if want && !bar.scroll_timer {
+                bar.scroll_timer = true;
+                bar.scroll_last_tick = Some(std::time::Instant::now());
+                Some(true)
+            } else if !want && bar.scroll_timer {
+                bar.scroll_timer = false;
+                bar.scroll_last_tick = None;
+                Some(false)
+            } else {
+                None
+            }
+        });
+        r.draw(&scene)
+    });
+    match timer_edge {
+        Some(true) => unsafe {
+            SetTimer(Some(hwnd), TIMER_TITLE_SCROLL, SCROLL_TICK_MS, None);
+        },
+        Some(false) => unsafe {
+            let _ = KillTimer(Some(hwnd), TIMER_TITLE_SCROLL);
+        },
+        None => {}
+    }
+}
+
+/// Advances scrolling button titles one tick and triggers a repaint when an offset moves.
+fn scroll_tick(hwnd: HWND) {
+    let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
+    let (changed, stop_timer) = BARS.with_borrow_mut(|bars| {
+        let Some(bar) = bars.iter_mut().find(|b| b.hwnd == hwnd) else {
+            return (false, true);
+        };
+        if !bar.scroll_timer {
+            return (false, false);
+        }
+        let now = std::time::Instant::now();
+        let dt = bar
+            .scroll_last_tick
+            .replace(now)
+            .map_or(0.0, |prev| now.duration_since(prev).as_secs_f32().min(0.25));
+        let changed = bar.scroller.tick(dt, bar.title_scroll, bar.hover, scale);
+        let stop = !bar.scroller.needs_timer(bar.title_scroll, bar.hover);
+        if stop {
+            bar.scroll_timer = false;
+            bar.scroll_last_tick = None;
+        }
+        (changed, stop)
+    });
+    unsafe {
+        if stop_timer {
+            let _ = KillTimer(Some(hwnd), TIMER_TITLE_SCROLL);
+        }
+        if changed {
+            let _ = InvalidateRect(Some(hwnd), None, false);
+        }
+    }
 }
 
 /// Moves the Start button's blend one tick toward hot (pointer on it) or normal, and stops the
@@ -1099,28 +1193,43 @@ fn hover_to(hwnd: HWND, hover: Option<usize>, tray: Option<usize>) -> Option<usi
             .is_some_and(|b| b.hover != hover)
     });
     let closable = moved.then(|| hover.is_some_and(|i| row_is_closable(hwnd, i)));
-    let (changed, start_tracking, hot_changed, before, slide) = BARS.with_borrow_mut(|bars| {
-        let Some(bar) = bars.iter_mut().find(|b| b.hwnd == hwnd) else {
-            return (false, false, false, None, false);
-        };
-        let start = (hover.is_some() || tray.is_some()) && !bar.tracking;
-        bar.tracking |= start;
-        let changed = bar.hover != hover || bar.tray_hover != tray;
-        let hot_changed = (bar.hover == Some(0)) != (hover == Some(0));
-        let before = bar.tray_hover;
-        bar.hover = hover;
-        bar.tray_hover = tray;
-        let mut slide = false;
-        if let Some(closable) = closable {
-            bar.close_want = hover.filter(|_| closable);
-            if let Some(want) = bar.close_want.filter(|w| bar.close_row != Some(*w)) {
-                bar.close_row = Some(want);
-                bar.close_slide = 0.0;
+    let (changed, start_tracking, hot_changed, before, slide, stop_scroll) =
+        BARS.with_borrow_mut(|bars| {
+            let Some(bar) = bars.iter_mut().find(|b| b.hwnd == hwnd) else {
+                return (false, false, false, None, false, false);
+            };
+            let start = (hover.is_some() || tray.is_some()) && !bar.tracking;
+            bar.tracking |= start;
+            let changed = bar.hover != hover || bar.tray_hover != tray;
+            let hot_changed = (bar.hover == Some(0)) != (hover == Some(0));
+            let before = bar.tray_hover;
+            bar.hover = hover;
+            bar.tray_hover = tray;
+            let mut slide = false;
+            if let Some(closable) = closable {
+                bar.close_want = hover.filter(|_| closable);
+                if let Some(want) = bar.close_want.filter(|w| bar.close_row != Some(*w)) {
+                    bar.close_row = Some(want);
+                    bar.close_slide = 0.0;
+                }
+                slide = bar.close_row.is_some();
             }
-            slide = bar.close_row.is_some();
+            let mut stop_scroll = false;
+            if moved {
+                bar.scroller.on_hover(hover, bar.title_scroll);
+                if bar.scroll_timer && !bar.scroller.needs_timer(bar.title_scroll, hover) {
+                    bar.scroll_timer = false;
+                    bar.scroll_last_tick = None;
+                    stop_scroll = true;
+                }
+            }
+            (changed, start, hot_changed, before, slide, stop_scroll)
+        });
+    if stop_scroll {
+        unsafe {
+            let _ = KillTimer(Some(hwnd), TIMER_TITLE_SCROLL);
         }
-        (changed, start, hot_changed, before, slide)
-    });
+    }
     if slide {
         unsafe {
             SetTimer(Some(hwnd), TIMER_CLOSE_SLIDE, CLOSE_TICK_MS, None);
@@ -1390,6 +1499,10 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                     let _ = KillTimer(Some(hwnd), TIMER_REVEAL_WATCH);
                     WATCH.set(None);
                 }
+                LRESULT(0)
+            }
+            WM_TIMER if wparam.0 == TIMER_TITLE_SCROLL => {
+                scroll_tick(hwnd);
                 LRESULT(0)
             }
             WM_ERASEBKGND => LRESULT(1),
