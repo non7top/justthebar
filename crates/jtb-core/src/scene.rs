@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use crate::activity::ActivityState;
 use crate::buttons::{
-    bar_layout_with_plan, clock_rect_sized, close_rect, default_clock_extent, icon_rect,
-    plan_widgets, row_rect, stripe_split, title_left, tray_icon_rect, without_close, WidgetTier,
+    bar_layout_with_plan, bare_title_left, clock_rect_sized, close_rect, default_clock_extent,
+    icon_rect, plan_widgets, stripe_split, title_left, tray_icon_rect, without_close, WidgetTier,
 };
 use crate::clock::{self, Align, Line, Time};
 use crate::icon::Icon;
@@ -163,7 +163,7 @@ pub struct ButtonView {
     pub status_changed: bool,
     /// Current activity state of the window.
     pub activity: ActivityState,
-    /// A window under a group header; indented on side bars.
+    /// A window under a group header.
     pub child: bool,
     /// A group or pin header.
     pub header: bool,
@@ -489,7 +489,6 @@ pub fn build_scene_with_widgets(
             }
             continue;
         }
-        let rect = row_rect(edge, rect, button.child, scale);
         fills.push(Fill {
             rect,
             color: match (button.active, button.flashing, button.hovered) {
@@ -627,7 +626,12 @@ pub fn build_scene_with_widgets(
                 opacity,
             });
         }
-        let left = title_left(content, scale).min(content.right);
+        let left = if button.child && button.icon.is_none() {
+            bare_title_left(content, scale)
+        } else {
+            title_left(content, scale)
+        }
+        .min(content.right);
         labels.push(Label {
             rect: Rect {
                 left,
@@ -911,6 +915,30 @@ mod tests {
         let close = left.fills.last().unwrap().rect;
         assert_eq!(close.left, left.fills[0].rect.left);
         assert!(title_of(&left).left > title_of(&scene(Edge::Left, 0.0)).left);
+    }
+
+    #[test]
+    fn a_child_without_an_icon_fills_its_row_and_starts_its_title_near_the_edge() {
+        let bg = Color::rgb(0.0, 0.0, 0.0);
+        let scene = |button: ButtonView| {
+            build_scene(Edge::Left, 200.0, 600.0, 1.0, bg, (1, 1), &[button], &[])
+        };
+        let plain = |child: bool, icon: Option<Arc<Icon>>| ButtonView {
+            child,
+            icon,
+            ..window_button(0.0)
+        };
+        let bare_child = scene(plain(true, None));
+        let row = bare_child.fills[0].rect;
+        assert_eq!(title_of(&bare_child).left, row.left + 6.0);
+        assert!(bare_child.icons.is_empty());
+        let top_level = scene(plain(false, None));
+        assert_eq!(top_level.fills[0].rect, row);
+        assert_eq!(title_of(&top_level).left, row.left + 28.0);
+        let icon_child = scene(plain(true, Some(frame(1))));
+        assert_eq!(icon_child.fills[0].rect, row);
+        assert_eq!(title_of(&icon_child).left, row.left + 28.0);
+        assert_eq!(icon_child.icons.len(), 1);
     }
 
     #[test]
