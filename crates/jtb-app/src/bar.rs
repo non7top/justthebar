@@ -64,6 +64,9 @@ const SCROLL_TICK_MS: u32 = 30;
 /// Drives the push-aside wobble-rebounce springs during button drag-and-drop.
 const TIMER_DRAG_SPRING: usize = 7;
 const DRAG_TICK_MS: u32 = 16;
+/// How long the pointer rests on a button before its window previews open.
+const TIMER_PREVIEW: usize = 6;
+const PREVIEW_DELAY_MS: u32 = 400;
 
 struct BarWindow {
     hwnd: HWND,
@@ -1465,6 +1468,53 @@ fn close_step(hwnd: HWND) {
     }
 }
 
+/// Opens the previews of the hovered button, or closes them when it has no windows.
+fn show_preview(hwnd: HWND, bar: AppBar) {
+    let at = BARS.with_borrow(|bars| {
+        bars.iter()
+            .find(|b| b.hwnd == hwnd && b.press.is_none())
+            .and_then(|b| b.hover)
+    });
+    let Some(at) = at else { return };
+    let windows = crate::row_windows(task_monitor_of(hwnd), at);
+    let Some(row) = layout_of(hwnd, bar).rows.get(at).copied() else {
+        return;
+    };
+    let origin = bar_screen_origin(hwnd);
+    let anchor = RECT {
+        left: origin.x + row.left as i32,
+        top: origin.y + row.top as i32,
+        right: origin.x + row.right as i32,
+        bottom: origin.y + row.bottom as i32,
+    };
+    let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
+    jtb_win::preview::show(&windows, anchor, bar.edge(), scale, crate::pick_window);
+}
+
+/// Restarts the wait for previews; open ones move to the new button at once.
+fn follow_preview(hwnd: HWND, bar: AppBar, button: Option<usize>) {
+    unsafe {
+        let _ = KillTimer(Some(hwnd), TIMER_PREVIEW);
+    }
+    if button.is_none() {
+        return;
+    }
+    if jtb_win::preview::visible() {
+        show_preview(hwnd, bar);
+    } else {
+        unsafe {
+            SetTimer(Some(hwnd), TIMER_PREVIEW, PREVIEW_DELAY_MS, None);
+        }
+    }
+}
+
+fn drop_preview(hwnd: HWND) {
+    unsafe {
+        let _ = KillTimer(Some(hwnd), TIMER_PREVIEW);
+    }
+    jtb_win::preview::hide();
+}
+
 /// Moves the hover highlight, and asks for `WM_MOUSELEAVE` once per entry into the window.
 fn hover_to(hwnd: HWND, hover: Option<usize>, tray: Option<usize>) -> Option<usize> {
     let moved = BARS.with_borrow(|bars| {
@@ -1583,6 +1633,7 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                 DefWindowProcW(hwnd, msg, wparam, lparam)
             }
             WM_LBUTTONDOWN => {
+                drop_preview(hwnd);
                 if let Some(bar) = bar {
                     if let Hit::Tray(at) = hit_at(hwnd, bar, lparam) {
                         jtb_win::tooltip::hide();
@@ -1675,6 +1726,7 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                 LRESULT(0)
             }
             WM_RBUTTONDOWN => {
+                drop_preview(hwnd);
                 if let Some(bar) = bar {
                     if let Hit::Tray(at) = hit_at(hwnd, bar, lparam) {
                         jtb_win::tooltip::hide();
@@ -1704,6 +1756,7 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                 LRESULT(0)
             }
             WM_MBUTTONDOWN => {
+                drop_preview(hwnd);
                 if let Some(bar) = bar {
                     if let Hit::Tray(at) = hit_at(hwnd, bar, lparam) {
                         crate::tray_press(at, Side::Middle);
@@ -1735,7 +1788,15 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                         }
                     };
                     update_drag_cursor(hwnd, button);
+                    let moved = BARS.with_borrow(|bars| {
+                        bars.iter().any(|b| b.hwnd == hwnd && b.hover != button)
+                    });
                     let before = hover_to(hwnd, button, tray);
+                    if is_dragging {
+                        drop_preview(hwnd);
+                    } else if moved {
+                        follow_preview(hwnd, bar, button);
+                    }
                     follow_pointer(hwnd, button, lparam);
                     set_close_hot(hwnd, close_hit(hwnd, bar, lparam).is_some());
                     crate::tray_hover_events(before, tray);
@@ -1783,6 +1844,7 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                         bar.tracking = false;
                     }
                 });
+                let _ = KillTimer(Some(hwnd), TIMER_PREVIEW);
                 let before = hover_to(hwnd, None, None);
                 crate::tray_hover_events(before, None);
                 jtb_win::tooltip::hide();
@@ -1809,6 +1871,13 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
             }
             WM_TIMER if wparam.0 == TIMER_TITLE_SCROLL => {
                 scroll_tick(hwnd);
+                LRESULT(0)
+            }
+            WM_TIMER if wparam.0 == TIMER_PREVIEW => {
+                let _ = KillTimer(Some(hwnd), TIMER_PREVIEW);
+                if let Some(bar) = bar.filter(|_| !fullscreen_active()) {
+                    show_preview(hwnd, bar);
+                }
                 LRESULT(0)
             }
             WM_TIMER if wparam.0 == TIMER_DRAG_SPRING => {
