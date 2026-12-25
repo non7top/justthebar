@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.9.0](https://github.com/non7top/justthebar/compare/v0.8.0...v0.9.0) (2026-12-25)
+
+
+### Features
+
+* **bar:** wire 3d lens effects, group dragging, alert ripples, and overhang click-through ([464d22b](https://github.com/non7top/justthebar/commit/464d22b1ab84b613e941718ba06f61e576ca54ec))
+* **lens:** add spherical zoom, rubber state alerts, water ripples, and drag springs ([adb3a92](https://github.com/non7top/justthebar/commit/adb3a92da48b938166666e83c71435177ce272f7))
+* **ui:** add 3d DirectComposition renderer option with inner overhang ([033dd72](https://github.com/non7top/justthebar/commit/033dd7298f05a948556dcc065dc6c949dd7956b1))
+* **ui:** add 3d renderer with spherical zoom, wobbles, and drag effects ([bdf888f](https://github.com/non7top/justthebar/commit/bdf888f76b3809250dc486119500bd946c61c676))
+
+
+### Bug Fixes
+
+* **alerts:** stop a flashing window toggling after its title leaves the prompt state ([06fa7c1](https://github.com/non7top/justthebar/commit/06fa7c1b7bff73667fe407250543d7b881e166c8))
+* **alerts:** stop flashing buttons from blinking instead of rippling ([cd7a389](https://github.com/non7top/justthebar/commit/cd7a389d5194e70b51b5fb66fe2bee4968f0acef))
+
 ## [0.8.0](https://github.com/non7top/justthebar/compare/v0.7.0...v0.8.0) (2026-12-17)
 
 
