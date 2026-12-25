@@ -89,6 +89,12 @@ pub const SCHEMA: &[OptionSpec] = &[
         default: "false",
     },
     OptionSpec {
+        path: "appearance.glass",
+        kind: Kind::Choice(&["clear", "system"]),
+        description: "Aero glass: clear see-through, or system blur (needs DWMBlurGlass).",
+        default: "clear",
+    },
+    OptionSpec {
         path: "tasks.per_monitor",
         kind: Kind::Bool,
         description: "Each bar lists only the windows on its own monitor.",

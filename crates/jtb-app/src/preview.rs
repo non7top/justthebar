@@ -1,6 +1,7 @@
 //! Paints the preview popup the way the panel is painted.
 use std::cell::{Cell, RefCell};
 
+use jtb_core::config::GlassKind;
 use jtb_core::preview::preview_scene;
 use jtb_core::scene::Color;
 use jtb_core::Edge;
@@ -13,8 +14,8 @@ use crate::log;
 
 thread_local! {
     /// Color and glass of the panel the popup was opened from.
-    static STYLE: Cell<Option<(Color, bool)>> = const { Cell::new(None) };
-    static RENDERER: RefCell<Option<(bool, D2dRenderer)>> = const { RefCell::new(None) };
+    static STYLE: Cell<Option<(Color, Option<GlassKind>)>> = const { Cell::new(None) };
+    static RENDERER: RefCell<Option<(Option<GlassKind>, D2dRenderer)>> = const { RefCell::new(None) };
 }
 
 pub fn show(
@@ -23,9 +24,9 @@ pub fn show(
     edge: Edge,
     scale: f32,
     background: Color,
-    aero: bool,
+    glass: Option<GlassKind>,
 ) {
-    STYLE.set(Some((background, aero)));
+    STYLE.set(Some((background, glass)));
     let events = jtb_win::preview::Events {
         picked: crate::pick_window,
         paint,
@@ -34,7 +35,7 @@ pub fn show(
 }
 
 fn paint(window: HWND) {
-    let (Some((background, aero)), Some(content)) = (STYLE.get(), jtb_win::preview::content())
+    let (Some((background, glass)), Some(content)) = (STYLE.get(), jtb_win::preview::content())
     else {
         return;
     };
@@ -49,26 +50,26 @@ fn paint(window: HWND) {
         &content.titles,
         content.hot,
         background,
-        aero,
+        glass.is_some(),
         scale,
     );
     // Taken out while drawing: a paint may arrive from inside another one.
-    let kept = RENDERER.take().filter(|(glass, _)| *glass == aero);
+    let kept = RENDERER.take().filter(|(made, _)| *made == glass);
     let renderer = match kept {
         Some((_, renderer)) => Ok(renderer),
         None => {
-            if aero {
-                if let Err(e) = jtb_win::glass::clear_behind(window) {
+            if let Some(kind) = glass {
+                if let Err(e) = crate::glass_behind(window, kind) {
                     log(&format!("preview: aero: {e}"));
                 }
             }
-            D2dRenderer::new(window, width, height, aero)
+            D2dRenderer::new(window, width, height, glass.is_some())
         }
     };
     let drawn = renderer.and_then(|mut renderer| {
         renderer.resize(width, height)?;
         renderer.draw(&scene)?;
-        RENDERER.set(Some((aero, renderer)));
+        RENDERER.set(Some((glass, renderer)));
         Ok(())
     });
     if let Err(e) = drawn {
