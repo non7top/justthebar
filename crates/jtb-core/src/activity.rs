@@ -91,6 +91,25 @@ pub fn classify_title(rules: &[NotificationRule], exe: &str, title: &str) -> Opt
     None
 }
 
+/// New state and alert change (`None` leaves it) after a window reports a title.
+pub fn title_update(
+    old: ActivityState,
+    classified: Option<ActivityState>,
+    redraw: bool,
+) -> (ActivityState, Option<bool>) {
+    if classified == Some(ActivityState::Prompt) {
+        return (ActivityState::Prompt, Some(true));
+    }
+    // Leaving Prompt must drop the state too, or every later redraw cancels a flashing window.
+    let left_prompt = old == ActivityState::Prompt && redraw;
+    let fallback = if left_prompt {
+        ActivityState::Unknown
+    } else {
+        old
+    };
+    (classified.unwrap_or(fallback), left_prompt.then_some(false))
+}
+
 /// Built-in notification rules targeting common coding agent titles.
 pub fn default_rules() -> Vec<NotificationRule> {
     vec![NotificationRule {
@@ -170,6 +189,22 @@ mod tests {
         assert_eq!(
             classify_title(&rules, "notepad.exe", "Untitled - Notepad"),
             None
+        );
+    }
+
+    #[test]
+    fn leaving_a_prompt_cancels_the_alert_only_once() {
+        use ActivityState::{Prompt, Unknown, Working};
+        assert_eq!(title_update(Prompt, None, true), (Unknown, Some(false)));
+        assert_eq!(title_update(Unknown, None, true), (Unknown, None));
+        assert_eq!(
+            title_update(Prompt, Some(Working), true),
+            (Working, Some(false))
+        );
+        assert_eq!(title_update(Prompt, None, false), (Prompt, None));
+        assert_eq!(
+            title_update(Working, Some(Prompt), true),
+            (Prompt, Some(true))
         );
     }
 
