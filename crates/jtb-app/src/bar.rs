@@ -7,7 +7,8 @@ use jtb_core::config::{BarConfig, Button, Config, RendererKind, TitleScroll};
 use jtb_core::layout::{corner_insets, edge_offsets, Slot};
 use jtb_core::lens::{drag_block_range, overhang_px, DragSprings, SphericalLens};
 use jtb_core::scene::{
-    build_scene_with_widgets, start_art_size, ButtonView, Color, Drag, StartView,
+    build_scene_with_widgets, hot_tint, start_art_size, ButtonView, Color, Drag, StartView,
+    HOT_PLAIN,
 };
 use jtb_core::scroll::TitleScroller;
 use jtb_core::tray::{Mouse, Side};
@@ -80,6 +81,8 @@ struct BarWindow {
     aero: bool,
     /// The blurred window under an Aero bar that is larger than the bar itself.
     backdrop: Option<HWND>,
+    /// The pointer over the bar, in bar pixels; the hot-track glow follows it.
+    pointer: Option<(f32, f32)>,
     /// Show only the windows on this monitor; `None` shows all.
     task_monitor: Option<RECT>,
     /// Button under the mouse, and whether a `WM_MOUSELEAVE` is already requested.
@@ -234,6 +237,7 @@ pub fn build(planned: Vec<Planned>, flush: bool, config: &Config) {
                 background: config.appearance.bar_color.0,
                 aero,
                 backdrop,
+                pointer: None,
                 task_monitor: config.tasks.per_monitor.then_some(plan.monitor_rect),
                 hover: None,
                 tray_hover: None,
@@ -959,6 +963,20 @@ fn paint(hwnd: HWND, bar: AppBar) {
     if BARS.with_borrow(|bars| bars.iter().any(|b| b.hwnd == hwnd && b.aero)) {
         scene.apply_aero(bar.edge(), width as f32, height as f32, scale);
     }
+    let lit = hover.filter(|_| !dragging).and_then(|i| {
+        let view = views.get(i).filter(|v| v.start.is_none())?;
+        Some((view, row_rects.get(i)?))
+    });
+    if let Some((view, row)) = lit {
+        let at = BARS.with_borrow(|bars| {
+            // A drag from another program hovers a button without a pointer of ours.
+            let entry = bars.iter().find(|b| b.hwnd == hwnd && b.hover.is_some());
+            entry.and_then(|b| b.pointer)
+        });
+        let tint = view.icon.as_deref().map(hot_tint);
+        let bounds = row_rect(bar.edge(), *row, view.child, scale);
+        scene.hot_track(bounds, at, tint.unwrap_or(HOT_PLAIN), scale);
+    }
     let mut timer_edge = None;
     let mut start_lens = start_lens_from_drag;
     with_renderer(hwnd, |r| {
@@ -1023,6 +1041,21 @@ fn paint(hwnd: HWND, bar: AppBar) {
         }
     }
     sync_window_region(hwnd, bar);
+}
+
+/// Repaints as the pointer moves over a button, so that its glow keeps up.
+fn follow_pointer(hwnd: HWND, bar: AppBar, button: Option<usize>, lparam: LPARAM) {
+    let (x, y) = bar_point_of(hwnd, bar.edge(), lparam);
+    let at = Some((x as f32, y as f32));
+    let moved = BARS.with_borrow_mut(|bars| {
+        let entry = bars.iter_mut().find(|b| b.hwnd == hwnd)?;
+        Some(std::mem::replace(&mut entry.pointer, at) != at)
+    });
+    if button.is_some() && moved == Some(true) {
+        unsafe {
+            let _ = InvalidateRect(Some(hwnd), None, false);
+        }
+    }
 }
 
 /// Updates the 3D spherical lens target on hover change/move and arms its 60fps timer.
@@ -2077,6 +2110,7 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                     };
                     update_drag_cursor(hwnd, button);
                     let before = hover_to(hwnd, button, tray);
+                    follow_pointer(hwnd, bar, button, lparam);
                     update_lens_hover(hwnd, bar, button, lparam);
                     set_close_hot(hwnd, close_hit(hwnd, bar, lparam).is_some());
                     crate::tray_hover_events(before, tray);

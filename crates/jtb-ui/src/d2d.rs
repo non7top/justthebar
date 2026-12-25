@@ -3,19 +3,22 @@ use std::ffi::c_void;
 
 use jtb_core::clock::Align;
 use jtb_core::icon::downscale;
-use jtb_core::scene::{Color, IconDraw, Scene};
+use jtb_core::scene::{Color, HotTrack, IconDraw, Scene};
 use windows::core::{w, Result};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_U,
+    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_GRADIENT_STOP, D2D1_PIXEL_FORMAT, D2D_RECT_F,
+    D2D_SIZE_U,
 };
 use windows::Win32::Graphics::Direct2D::{
     D2D1CreateFactory, ID2D1Bitmap, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1RenderTarget,
     D2D1_ANTIALIAS_MODE_ALIASED, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
     D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_PROPERTIES,
-    D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_FACTORY_TYPE_SINGLE_THREADED,
-    D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_PRESENT_OPTIONS_NONE, D2D1_RENDER_TARGET_PROPERTIES,
-    D2D1_ROUNDED_RECT, D2D1_TEXT_ANTIALIAS_MODE_DEFAULT, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+    D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_EXTEND_MODE_CLAMP,
+    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_GAMMA_2_2, D2D1_HWND_RENDER_TARGET_PROPERTIES,
+    D2D1_PRESENT_OPTIONS_NONE, D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES,
+    D2D1_RENDER_TARGET_PROPERTIES, D2D1_ROUNDED_RECT, D2D1_TEXT_ANTIALIAS_MODE_DEFAULT,
+    D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED,
@@ -69,6 +72,72 @@ fn snapped(draw: &IconDraw, supersample: f32) -> jtb_core::scene::Rect {
         }
         None => draw.rect,
     }
+}
+
+unsafe fn draw_hot_track(target: &ID2D1RenderTarget, hot: &HotTrack) -> Result<()> {
+    let white = |a| {
+        color(Color {
+            r: 1.0,
+            g: 1.0,
+            b: 1.0,
+            a,
+        })
+    };
+    let shape = |inset: f32| D2D1_ROUNDED_RECT {
+        rect: D2D_RECT_F {
+            left: hot.bounds.left + inset,
+            top: hot.bounds.top + inset,
+            right: hot.bounds.right - inset,
+            bottom: hot.bounds.bottom - inset,
+        },
+        radiusX: (hot.radius - inset).max(0.0),
+        radiusY: (hot.radius - inset).max(0.0),
+    };
+    unsafe {
+        // Near white under the pointer, the icon's color around it, gone at the edge.
+        let lift = |v: f32| v + (1.0 - v) * 0.6;
+        let tint = hot.tint;
+        let core = Color {
+            r: lift(tint.r),
+            g: lift(tint.g),
+            b: lift(tint.b),
+            a: 0.85,
+        };
+        let stops = [
+            (0.0, core),
+            (0.45, Color { a: 0.55, ..tint }),
+            (1.0, Color { a: 0.0, ..tint }),
+        ]
+        .map(|(position, c)| D2D1_GRADIENT_STOP {
+            position,
+            color: color(c),
+        });
+        let stops =
+            target.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)?;
+        let height = hot.bounds.bottom - hot.bounds.top;
+        let width = hot.bounds.right - hot.bounds.left;
+        let mut glow = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES::default();
+        glow.center.x = hot.at.0;
+        // The light comes from the lower edge of the button, level with the pointer.
+        glow.center.y = hot.bounds.bottom;
+        glow.radiusX = (width * 0.6).max(height);
+        glow.radiusY = height * 1.2;
+        let brush = target.CreateRadialGradientBrush(&glow, None, &stops)?;
+        target.FillRoundedRectangle(&shape(0.0), &brush);
+
+        let gloss = target.CreateSolidColorBrush(&white(0.14), None)?;
+        let half = D2D_RECT_F {
+            bottom: hot.bounds.top + (height / 2.0).round(),
+            ..rect(hot.bounds)
+        };
+        target.PushAxisAlignedClip(&half, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        target.FillRoundedRectangle(&shape(0.0), &gloss);
+        target.PopAxisAlignedClip();
+
+        let rim = target.CreateSolidColorBrush(&white(0.55), None)?;
+        target.DrawRoundedRectangle(&shape(hot.line / 2.0), &rim, hot.line, None);
+    }
+    Ok(())
 }
 
 pub(crate) fn color(c: Color) -> D2D1_COLOR_F {
@@ -237,7 +306,7 @@ impl ScenePainter {
                 D2D1_TEXT_ANTIALIAS_MODE_DEFAULT
             });
             target.Clear(Some(&color(scene.background)));
-            for fill in &scene.fills {
+            for (index, fill) in scene.fills.iter().enumerate() {
                 let brush = target.CreateSolidColorBrush(&color(fill.color), None)?;
                 match fill.round {
                     Some(round) => {
@@ -254,6 +323,9 @@ impl ScenePainter {
                         target.PopAxisAlignedClip();
                     }
                     None => target.FillRectangle(&rect(fill.rect), &brush),
+                }
+                if let Some(hot) = scene.hot.filter(|hot| hot.after == index) {
+                    draw_hot_track(target, &hot)?;
                 }
             }
             for draw in &scene.icons {

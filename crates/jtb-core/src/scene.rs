@@ -215,6 +215,45 @@ pub struct Scene {
     pub labels: Vec<Label>,
     /// Active 3D spherical zoom and passed-by wobble lenses, in bar-local physical pixels.
     pub lenses: Vec<LensParams>,
+    pub hot: Option<HotTrack>,
+}
+
+/// The Win7 light on the button under the pointer: a glow that follows it, a gloss and a rim.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HotTrack {
+    /// Drawn right after this fill, the button's own, so that stripes and text stay on top.
+    pub after: usize,
+    pub bounds: Rect,
+    pub radius: f32,
+    /// Center of the glow.
+    pub at: (f32, f32),
+    pub tint: Color,
+    /// Width of the rim.
+    pub line: f32,
+}
+
+/// The glow of an icon that has no color of its own.
+pub const HOT_PLAIN: Color = Color::rgb(0.60, 0.80, 1.0);
+
+/// The color of an icon, weighted toward its saturated pixels and brightened to full.
+pub fn hot_tint(icon: &Icon) -> Color {
+    let mut sum = [0u64; 3];
+    let mut weights = 0u64;
+    for px in icon.bgra.as_chunks::<4>().0 {
+        let (b, g, r) = (u64::from(px[0]), u64::from(px[1]), u64::from(px[2]));
+        let weight = r.max(g).max(b) - r.min(g).min(b);
+        sum[0] += r * weight;
+        sum[1] += g * weight;
+        sum[2] += b * weight;
+        weights += weight;
+    }
+    let top = sum.into_iter().max().unwrap_or(0);
+    // Under this average saturation the icon is grey.
+    if top == 0 || weights < 8 * u64::from(icon.width) * u64::from(icon.height) {
+        return HOT_PLAIN;
+    }
+    let channel = |v: u64| v as f32 / top as f32;
+    Color::rgb(channel(sum[0]), channel(sum[1]), channel(sum[2]))
 }
 
 /// How much of the bar color covers the blurred desktop on an Aero bar.
@@ -224,6 +263,26 @@ const AERO_TINT: f32 = 0.55;
 const AERO_STRIPS: u32 = 32;
 
 impl Scene {
+    /// Lights the button filling `bounds`, around the pointer at `at` or else its middle.
+    pub fn hot_track(&mut self, bounds: Rect, at: Option<(f32, f32)>, tint: Color, scale: f32) {
+        let own = |f: &Fill| f.rect == bounds && f.round.is_some_and(|r| r.bounds == bounds);
+        let Some(after) = self.fills.iter().position(own) else {
+            return;
+        };
+        let middle = (
+            (bounds.left + bounds.right) / 2.0,
+            (bounds.top + bounds.bottom) / 2.0,
+        );
+        self.hot = Some(HotTrack {
+            after,
+            bounds,
+            radius: BUTTON_RADIUS * scale,
+            at: at.unwrap_or(middle),
+            tint,
+            line: scale.round().max(1.0),
+        });
+    }
+
     /// Turns the flat background into glass: tinted, a gloss on the upper half (a sheen fading
     /// from the left on a side bar) and a bright line on the edge that faces the desktop. The blur itself is the window's.
     pub fn apply_aero(&mut self, edge: Edge, width: f32, height: f32, scale: f32) {
@@ -863,6 +922,7 @@ pub fn build_scene_with_widgets(
         icons,
         labels,
         lenses: Vec::new(),
+        hot: None,
     }
 }
 
@@ -1445,5 +1505,17 @@ mod tests {
                 })
             );
         }
+    }
+
+    #[test]
+    fn an_icon_glows_in_its_own_color_and_a_grey_one_in_plain_blue() {
+        let icon = |bgra: [u8; 4]| Icon {
+            id: 0,
+            width: 2,
+            height: 2,
+            bgra: bgra.repeat(4),
+        };
+        assert_eq!(hot_tint(&icon([0, 0, 200, 255])), Color::rgb(1.0, 0.0, 0.0));
+        assert_eq!(hot_tint(&icon([90, 90, 90, 255])), HOT_PLAIN);
     }
 }
