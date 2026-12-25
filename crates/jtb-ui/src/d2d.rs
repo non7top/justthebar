@@ -11,10 +11,11 @@ use windows::Win32::Graphics::Direct2D::Common::{
 };
 use windows::Win32::Graphics::Direct2D::{
     D2D1CreateFactory, ID2D1Bitmap, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1RenderTarget,
-    D2D1_ANTIALIAS_MODE_ALIASED, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_PROPERTIES,
+    D2D1_ANTIALIAS_MODE_ALIASED, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_PROPERTIES,
     D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_FACTORY_TYPE_SINGLE_THREADED,
     D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_PRESENT_OPTIONS_NONE, D2D1_RENDER_TARGET_PROPERTIES,
-    D2D1_TEXT_ANTIALIAS_MODE_DEFAULT, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+    D2D1_ROUNDED_RECT, D2D1_TEXT_ANTIALIAS_MODE_DEFAULT, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED,
@@ -238,7 +239,22 @@ impl ScenePainter {
             target.Clear(Some(&color(scene.background)));
             for fill in &scene.fills {
                 let brush = target.CreateSolidColorBrush(&color(fill.color), None)?;
-                target.FillRectangle(&rect(fill.rect), &brush);
+                match fill.round {
+                    Some(round) => {
+                        let shape = D2D1_ROUNDED_RECT {
+                            rect: rect(round.bounds),
+                            radiusX: round.radius,
+                            radiusY: round.radius,
+                        };
+                        target.PushAxisAlignedClip(
+                            &rect(fill.rect),
+                            D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                        );
+                        target.FillRoundedRectangle(&shape, &brush);
+                        target.PopAxisAlignedClip();
+                    }
+                    None => target.FillRectangle(&rect(fill.rect), &brush),
+                }
             }
             for draw in &scene.icons {
                 if let Some(bitmap) = self.bitmaps.get(&bitmap_key(draw, ss)) {

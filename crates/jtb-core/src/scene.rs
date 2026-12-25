@@ -15,6 +15,9 @@ use crate::Edge;
 /// Font size of a label drawn on an icon, as a factor of the bar's.
 const OVERLAY_FONT: f32 = 0.8;
 
+/// Corner radius of a task button in pixels at 100% scale.
+const BUTTON_RADIUS: f32 = 4.0;
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Color {
     pub r: f32,
@@ -69,6 +72,14 @@ pub struct Label {
 pub struct Fill {
     pub rect: Rect,
     pub color: Color,
+    /// Cuts the fill to a rounded rectangle, which may be larger than `rect`.
+    pub round: Option<Round>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Round {
+    pub bounds: Rect,
+    pub radius: f32,
 }
 
 /// The part a button plays in a drag in progress.
@@ -252,6 +263,7 @@ impl Scene {
                     ..bar
                 },
                 color: white(0.10),
+                round: None,
             }]
         } else {
             // Whole-pixel borders, so that neighbouring strips leave no seam.
@@ -264,12 +276,14 @@ impl Scene {
                         ..bar
                     },
                     color: white(0.10 * (1.0 - i as f32 / AERO_STRIPS as f32)),
+                    round: None,
                 })
                 .collect()
         };
         glass.push(Fill {
             rect: shine,
             color: white(0.35),
+            round: None,
         });
         // First, so that buttons and icons are drawn over the glass.
         self.fills.splice(0..0, glass);
@@ -413,6 +427,7 @@ pub fn build_scene_with_widgets(
             fills.push(Fill {
                 rect: *cell,
                 color: Color { a: 0.22, ..white },
+                round: None,
             });
         }
         icons.push(IconDraw {
@@ -427,6 +442,7 @@ pub fn build_scene_with_widgets(
             fills.push(Fill {
                 rect: *cell,
                 color: Color { a: 0.22, ..white },
+                round: None,
             });
         }
         let has_label = !view.label.is_empty();
@@ -564,7 +580,7 @@ pub fn build_scene_with_widgets(
         .filter(|(_, _, b)| b.lifted && b.start.is_none())
     {
         let base_rect = row_rect(edge, *rect, button.child, scale);
-        fills.push(Fill {
+        let mut shadow = Fill {
             rect: Rect {
                 left: base_rect.left + button.offset_x - pad,
                 top: base_rect.top + button.offset_y - pad,
@@ -577,7 +593,13 @@ pub fn build_scene_with_widgets(
                 b: 0.0,
                 a: 0.48,
             },
+            round: None,
+        };
+        shadow.round = Some(Round {
+            bounds: shadow.rect,
+            radius: BUTTON_RADIUS * scale + pad,
         });
+        fills.push(shadow);
     }
     for (i, rect, button) in order {
         if let Some(frames) = button.start.as_ref().and_then(|s| s.frames.as_ref()) {
@@ -606,6 +628,7 @@ pub fn build_scene_with_widgets(
             right: base_rect.right + button.offset_x,
             bottom: base_rect.bottom + button.offset_y,
         };
+        let first_fill = fills.len();
         fills.push(Fill {
             rect,
             color: match (button.active, button.flashing, button.hovered) {
@@ -627,6 +650,7 @@ pub fn build_scene_with_widgets(
                     ..white
                 },
             },
+            round: None,
         });
         if button.lifted {
             let thick = 1.5 * scale;
@@ -655,6 +679,7 @@ pub fn build_scene_with_widgets(
                 fills.push(Fill {
                     rect: edge_rect,
                     color: DROP_LINE,
+                    round: None,
                 });
             }
         }
@@ -673,6 +698,7 @@ pub fn build_scene_with_widgets(
                         bottom: top + half - gap / 2.0,
                     },
                     color: START_MARK,
+                    round: None,
                 });
             }
         }
@@ -709,6 +735,7 @@ pub fn build_scene_with_widgets(
                 fills.push(Fill {
                     rect: edge_rect,
                     color: DROP_LINE,
+                    round: None,
                 });
             }
         } else if let Some(after) = match button.drag {
@@ -737,6 +764,7 @@ pub fn build_scene_with_widgets(
                     },
                 },
                 color: DROP_LINE,
+                round: None,
             });
         }
         let close = (button.closable && button.close_slide > 0.0)
@@ -747,6 +775,7 @@ pub fn build_scene_with_widgets(
             fills.push(Fill {
                 rect: stripe,
                 color: Color::rgb(0.20, 0.82, 0.38),
+                round: None,
             });
             rest
         } else if button.title_changed {
@@ -754,6 +783,7 @@ pub fn build_scene_with_widgets(
             fills.push(Fill {
                 rect: stripe,
                 color: Color::rgb(1.0, 0.35, 0.0),
+                round: None,
             });
             rest
         } else {
@@ -803,6 +833,7 @@ pub fn build_scene_with_widgets(
                 } else {
                     CLOSE_NORMAL
                 },
+                round: None,
             });
             // Narrower than this the letter would spill over the edge of the sliding button.
             if button.close_slide >= 0.6 {
@@ -816,6 +847,13 @@ pub fn build_scene_with_widgets(
                     button: None,
                 });
             }
+        }
+        // Highlights, stripes and the close button all stay inside the button's corners.
+        for fill in &mut fills[first_fill..] {
+            fill.round = Some(Round {
+                bounds: rect,
+                radius: BUTTON_RADIUS * scale,
+            });
         }
     }
     Scene {
@@ -1368,6 +1406,44 @@ mod tests {
                     assert!(pair[0].color.a > pair[1].color.a);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn everything_on_a_task_button_is_cut_to_its_rounded_corners() {
+        let button = ButtonView {
+            title: "a".into(),
+            active: false,
+            hovered: false,
+            minimized: false,
+            flashing: false,
+            title_changed: true,
+            status_changed: false,
+            activity: ActivityState::default(),
+            child: false,
+            header: false,
+            closable: true,
+            close_slide: 1.0,
+            close_hot: false,
+            drag: Drag::None,
+            offset_x: 0.0,
+            offset_y: 0.0,
+            lifted: false,
+            start: None,
+            icon: None,
+        };
+        let bg = Color::rgb(0.0, 0.0, 0.0);
+        let scene = build_scene(Edge::Left, 200.0, 400.0, 2.0, bg, (1, 2), &[button], &[]);
+        let bounds = scene.fills[0].rect;
+        assert_eq!(scene.fills.len(), 3);
+        for fill in &scene.fills {
+            assert_eq!(
+                fill.round,
+                Some(Round {
+                    bounds,
+                    radius: 8.0
+                })
+            );
         }
     }
 }
