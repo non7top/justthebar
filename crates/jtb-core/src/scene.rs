@@ -8,7 +8,6 @@ use crate::buttons::{
 };
 use crate::clock::{self, Align, Line, Time};
 use crate::icon::Icon;
-use crate::lens::LensParams;
 use crate::widget::{self, WidgetSizes};
 use crate::Edge;
 
@@ -213,8 +212,6 @@ pub struct Scene {
     pub fills: Vec<Fill>,
     pub icons: Vec<IconDraw>,
     pub labels: Vec<Label>,
-    /// Active 3D spherical zoom and passed-by wobble lenses, in bar-local physical pixels.
-    pub lenses: Vec<LensParams>,
     pub hot: Option<HotTrack>,
 }
 
@@ -921,7 +918,6 @@ pub fn build_scene_with_widgets(
         fills,
         icons,
         labels,
-        lenses: Vec::new(),
         hot: None,
     }
 }

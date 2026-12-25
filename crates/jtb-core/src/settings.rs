@@ -79,7 +79,7 @@ pub const SCHEMA: &[OptionSpec] = &[
     OptionSpec {
         path: "appearance.renderer",
         kind: Kind::Choice(&["2d", "3d"]),
-        description: "Bar renderer: 2d (flat Direct2D) or 3d (GPU spherical zoom with effects).",
+        description: "Bar renderer: 2d (Direct2D) or 3d (Direct3D with DirectComposition).",
         default: "2d",
     },
     OptionSpec {
