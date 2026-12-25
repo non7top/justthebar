@@ -4,10 +4,11 @@ use jtb_core::buttons::{
     bar_layout_with_plan, close_rect, hit_test, plan_widgets, row_rect, tray_icon_rect, BarLayout,
 };
 use jtb_core::config::{BarConfig, Button, Config, RendererKind, TitleScroll};
+use jtb_core::drag::{drag_block_range, DragSprings};
 use jtb_core::layout::{corner_insets, edge_offsets, Slot};
-use jtb_core::lens::{drag_block_range, overhang_px, DragSprings, SphericalLens};
 use jtb_core::scene::{
-    build_scene_with_widgets, start_art_size, ButtonView, Color, Drag, StartView,
+    build_scene_with_widgets, hot_tint, start_art_size, ButtonView, Color, Drag, StartView,
+    HOT_PLAIN,
 };
 use jtb_core::scroll::TitleScroller;
 use jtb_core::tray::{Mouse, Side};
@@ -17,10 +18,7 @@ use jtb_win::appbar::AppBar;
 use jtb_win::dragdrop::DropEvents;
 use windows::core::{w, Result};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{
-    ClientToScreen, CombineRgn, CreateRectRgn, DeleteObject, InvalidateRect, ScreenToClient,
-    SetWindowRgn, ValidateRect, RGN_OR,
-};
+use windows::Win32::Graphics::Gdi::{ClientToScreen, InvalidateRect, ScreenToClient, ValidateRect};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
@@ -31,12 +29,11 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetWindowRect, KillTimer,
     LoadCursorW, RegisterClassW, RegisterWindowMessageW, SetTimer, SetWindowPos, ShowWindow,
-    HTCLIENT, HTNOWHERE, HWND_TOPMOST, IDC_ARROW, MA_NOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, SW_SHOWNOACTIVATE, WM_ACTIVATE, WM_CAPTURECHANGED, WM_ERASEBKGND, WM_KEYDOWN,
-    WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEACTIVATE,
-    WM_MOUSEMOVE, WM_NCHITTEST, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SIZE, WM_TIMER,
-    WM_WINDOWPOSCHANGED, WNDCLASSW, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_POPUP,
+    HWND_TOPMOST, IDC_ARROW, MA_NOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SW_SHOWNOACTIVATE, WM_ACTIVATE, WM_CAPTURECHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
+    WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SIZE, WM_TIMER, WM_WINDOWPOSCHANGED, WNDCLASSW,
+    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 use crate::{log, reveal};
@@ -64,9 +61,6 @@ const DROP_HOVER_MS: u32 = 500;
 /// Advances scrolling titles on task buttons.
 const TIMER_TITLE_SCROLL: usize = 5;
 const SCROLL_TICK_MS: u32 = 30;
-/// Drives the 3D spherical zoom and sticky rebounce spring.
-const TIMER_LENS: usize = 6;
-const LENS_TICK_MS: u32 = 16;
 /// Drives the push-aside wobble-rebounce springs during button drag-and-drop.
 const TIMER_DRAG_SPRING: usize = 7;
 const DRAG_TICK_MS: u32 = 16;
@@ -78,6 +72,8 @@ struct BarWindow {
     bar: AppBar,
     background: Color,
     aero: bool,
+    /// The pointer over the bar, in bar pixels; the hot-track glow follows it.
+    pointer: Option<(f32, f32)>,
     /// Show only the windows on this monitor; `None` shows all.
     task_monitor: Option<RECT>,
     /// Button under the mouse, and whether a `WM_MOUSELEAVE` is already requested.
@@ -106,12 +102,6 @@ struct BarWindow {
     scroller: TitleScroller,
     scroll_timer: bool,
     scroll_last_tick: Option<std::time::Instant>,
-    overhang: i32,
-    region_rects: Vec<(i32, i32, i32, i32)>,
-    renderer_kind: RendererKind,
-    lens: SphericalLens,
-    lens_timer: bool,
-    lens_last_tick: Option<std::time::Instant>,
     drag_springs: DragSprings,
     drag_timer: bool,
     drag_last_tick: Option<std::time::Instant>,
@@ -163,18 +153,14 @@ pub fn build(planned: Vec<Planned>, flush: bool, config: &Config) {
             Ok(hwnd) => {
                 let dpi = unsafe { GetDpiForWindow(hwnd) } as i32;
                 let thickness = plan.config.size as i32 * dpi / 96;
-                let overhang = match renderer_kind {
-                    RendererKind::D2d => 0,
-                    RendererKind::D3d => overhang_px(dpi as f32 / 96.0),
-                };
-                windows.push((hwnd, plan, thickness, overhang));
+                windows.push((hwnd, plan, thickness));
             }
             Err(e) => log(&format!("create bar window failed: {e}")),
         }
     }
     let slots: Vec<Slot> = windows
         .iter()
-        .map(|(_, plan, thickness, _)| Slot {
+        .map(|(_, plan, thickness)| Slot {
             monitor: plan.monitor_index,
             edge: plan.config.edge,
             thickness: *thickness,
@@ -182,20 +168,18 @@ pub fn build(planned: Vec<Planned>, flush: bool, config: &Config) {
         .collect();
     let insets = corner_insets(&slots);
     let offsets = edge_offsets(&slots);
-    for (((hwnd, plan, thickness, overhang), insets), offset) in
-        windows.into_iter().zip(insets).zip(offsets)
+    for (((hwnd, plan, thickness), insets), offset) in windows.into_iter().zip(insets).zip(offsets)
     {
         let (bar, info) = AppBar::register(
             hwnd,
             plan.config.edge,
             thickness,
-            overhang,
             plan.monitor_rect,
             insets,
             flush.then_some(offset),
         );
         log(&format!(
-            "bar monitor={} edge={:?} thickness={thickness} overhang={overhang} {info} work={:?}",
+            "bar monitor={} edge={:?} thickness={thickness} {info} work={:?}",
             plan.monitor_index,
             plan.config.edge,
             jtb_win::explorer::work_area()
@@ -209,8 +193,9 @@ pub fn build(planned: Vec<Planned>, flush: bool, config: &Config) {
         let created: Result<Box<dyn Renderer>> = match renderer_kind {
             RendererKind::D2d => D2dRenderer::new(hwnd, width, height, aero)
                 .map(|r| Box::new(r) as Box<dyn Renderer>),
-            RendererKind::D3d => D3dRenderer::new(hwnd, width, height, plan.config.edge, overhang)
-                .map(|r| Box::new(r) as Box<dyn Renderer>),
+            RendererKind::D3d => {
+                D3dRenderer::new(hwnd, width, height).map(|r| Box::new(r) as Box<dyn Renderer>)
+            }
         };
         let renderer = match created {
             Ok(renderer) => Some(renderer),
@@ -226,6 +211,7 @@ pub fn build(planned: Vec<Planned>, flush: bool, config: &Config) {
                 bar,
                 background: config.appearance.bar_color.0,
                 aero,
+                pointer: None,
                 task_monitor: config.tasks.per_monitor.then_some(plan.monitor_rect),
                 hover: None,
                 tray_hover: None,
@@ -245,12 +231,6 @@ pub fn build(planned: Vec<Planned>, flush: bool, config: &Config) {
                 scroller: TitleScroller::default(),
                 scroll_timer: false,
                 scroll_last_tick: None,
-                overhang,
-                region_rects: Vec::new(),
-                renderer_kind,
-                lens: SphericalLens::default(),
-                lens_timer: false,
-                lens_last_tick: None,
                 drag_springs: DragSprings::default(),
                 drag_timer: false,
                 drag_last_tick: None,
@@ -265,7 +245,6 @@ pub fn build(planned: Vec<Planned>, flush: bool, config: &Config) {
         if let Err(e) = jtb_win::dragdrop::register(hwnd, events) {
             log(&format!("drop target not registered: {e}"));
         }
-        sync_window_region(hwnd, bar);
         unsafe {
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         }
@@ -462,7 +441,6 @@ pub fn ensure_reserved() -> Option<String> {
         {
             continue;
         }
-        let rect = bar.reserved_rect(rect);
         let work = info.rcWork;
         let overlap_x = rect.right.min(work.right) - rect.left.max(work.left);
         let overlap_y = rect.bottom.min(work.bottom) - rect.top.max(work.top);
@@ -528,7 +506,6 @@ pub fn flyout_anchor() -> Option<jtb_win::flyout::Anchor> {
         bars.iter().find_map(|b| {
             let mut bar = RECT::default();
             unsafe { GetWindowRect(b.hwnd, &mut bar) }.ok()?;
-            let bar = b.bar.reserved_rect(bar);
             let inside = click.x >= bar.left
                 && click.x < bar.right
                 && click.y >= bar.top
@@ -609,100 +586,12 @@ fn client_size(hwnd: HWND) -> (u32, u32) {
     )
 }
 
-fn overhang_of(hwnd: HWND) -> i32 {
-    BARS.with_borrow(|bars| {
-        bars.iter()
-            .find(|b| b.hwnd == hwnd)
-            .map_or(0, |b| b.overhang)
-    })
-}
-
-fn bar_origin(edge: Edge, overhang: i32) -> (i32, i32) {
-    match edge {
-        Edge::Bottom => (0, overhang),
-        Edge::Right => (overhang, 0),
-        Edge::Top | Edge::Left => (0, 0),
-    }
-}
-
-fn apply_window_region(hwnd: HWND, rects: &[(i32, i32, i32, i32)]) {
-    let Some(&(x1, y1, x2, y2)) = rects.first() else {
-        return;
-    };
-    unsafe {
-        let total = CreateRectRgn(x1, y1, x2, y2);
-        if total.is_invalid() {
-            return;
-        }
-        for &(rx1, ry1, rx2, ry2) in &rects[1..] {
-            let part = CreateRectRgn(rx1, ry1, rx2, ry2);
-            if !part.is_invalid() {
-                let _ = CombineRgn(Some(total), Some(total), Some(part), RGN_OR);
-                let _ = DeleteObject(part.into());
-            }
-        }
-        // On success SetWindowRgn transfers ownership of `total` to the system.
-        if SetWindowRgn(hwnd, Some(total), false) == 0 {
-            let _ = DeleteObject(total.into());
-        }
-    }
-}
-
-fn sync_window_region(hwnd: HWND, bar: AppBar) {
-    let overhang = overhang_of(hwnd);
-    if overhang <= 0 {
-        return;
-    }
-    let (bar_w, bar_h) = bar_client_size(hwnd, bar.edge(), overhang);
-    let (ox, oy) = bar_origin(bar.edge(), overhang);
-    let next = BARS.with_borrow_mut(|bars| {
-        let entry = bars.iter_mut().find(|b| b.hwnd == hwnd)?;
-        let rects = entry.lens.window_region_rects(
-            bar.edge(),
-            bar_w as f32,
-            bar_h as f32,
-            overhang as f32,
-            ox,
-            oy,
-        );
-        if rects == entry.region_rects {
-            None
-        } else {
-            entry.region_rects = rects.clone();
-            Some(rects)
-        }
-    });
-    if let Some(rects) = next {
-        apply_window_region(hwnd, &rects);
-    }
-}
-
-fn bar_client_size(hwnd: HWND, edge: Edge, overhang: i32) -> (u32, u32) {
-    let (w, h) = client_size(hwnd);
-    let over = overhang.max(0) as u32;
-    if edge.is_horizontal() {
-        (w, h.saturating_sub(over).max(1))
-    } else {
-        (w.saturating_sub(over).max(1), h)
-    }
-}
-
-fn bar_screen_origin(hwnd: HWND, edge: Edge) -> POINT {
+fn bar_screen_origin(hwnd: HWND) -> POINT {
     let mut origin = POINT { x: 0, y: 0 };
     unsafe {
         let _ = ClientToScreen(hwnd, &mut origin);
     }
-    let (ox, oy) = bar_origin(edge, overhang_of(hwnd));
-    POINT {
-        x: origin.x + ox,
-        y: origin.y + oy,
-    }
-}
-
-fn bar_point_of(hwnd: HWND, edge: Edge, lparam: LPARAM) -> (i32, i32) {
-    let (x, y) = point_of(lparam);
-    let (ox, oy) = bar_origin(edge, overhang_of(hwnd));
-    (x - ox, y - oy)
+    origin
 }
 
 /// Runs `f` on the bar's renderer. The renderer is taken out of `BARS` meanwhile, because drawing
@@ -728,8 +617,7 @@ fn with_renderer(hwnd: HWND, f: impl FnOnce(&mut dyn Renderer) -> Result<()>) {
 }
 
 fn paint(hwnd: HWND, bar: AppBar) {
-    let overhang = overhang_of(hwnd);
-    let (width, height) = bar_client_size(hwnd, bar.edge(), overhang);
+    let (width, height) = client_size(hwnd);
     let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
     let time = unsafe { GetLocalTime() };
     let clock_time = jtb_core::clock::Time {
@@ -788,11 +676,11 @@ fn paint(hwnd: HWND, bar: AppBar) {
         .filter(|_| !link_drag)
         .map(|from| drag_block_range(&raw_views, from))
         .unwrap_or(0..0);
-    let (start_drag_timer, start_lens_from_drag, drag_offsets) = BARS.with_borrow_mut(|bars| {
+    let (start_drag_timer, drag_offsets) = BARS.with_borrow_mut(|bars| {
         let Some(entry) = bars.iter_mut().find(|b| b.hwnd == hwnd) else {
-            return (false, false, Vec::new());
+            return (false, Vec::new());
         };
-        let nudged = entry.drag_springs.sync(
+        entry.drag_springs.sync(
             &raw_views,
             &row_rects,
             bar.edge(),
@@ -800,34 +688,11 @@ fn paint(hwnd: HWND, bar: AppBar) {
             hover,
             link_drag,
         );
-        let mut kick_lens = false;
-        if entry.renderer_kind == RendererKind::D3d {
-            for (idx, delta) in nudged {
-                if raw_views.get(idx).is_some_and(|v| v.header) {
-                    continue;
-                }
-                if let Some(rect) = row_rects.get(idx) {
-                    let (dx, dy) = if bar.edge().is_horizontal() {
-                        (delta.signum(), 0.0)
-                    } else {
-                        (0.0, delta.signum())
-                    };
-                    entry.lens.nudge_button(idx, *rect, dx, dy, 0.85, scale);
-                    kick_lens = true;
-                }
-            }
-        }
         let mut arm_drag = false;
         if entry.drag_springs.needs_tick() && !entry.drag_timer {
             entry.drag_timer = true;
             entry.drag_last_tick = Some(std::time::Instant::now());
             arm_drag = true;
-        }
-        let mut arm_lens = false;
-        if kick_lens && entry.lens.needs_tick() && !entry.lens_timer {
-            entry.lens_timer = true;
-            entry.lens_last_tick = Some(std::time::Instant::now());
-            arm_lens = true;
         }
         let offsets: Vec<(f32, f32, bool)> = (0..row_rects.len())
             .map(|i| {
@@ -865,7 +730,7 @@ fn paint(hwnd: HWND, bar: AppBar) {
                 }
             })
             .collect();
-        (arm_drag, arm_lens, offsets)
+        (arm_drag, offsets)
     });
     if start_drag_timer {
         unsafe {
@@ -926,8 +791,21 @@ fn paint(hwnd: HWND, bar: AppBar) {
     if BARS.with_borrow(|bars| bars.iter().any(|b| b.hwnd == hwnd && b.aero)) {
         scene.apply_aero(bar.edge(), width as f32, height as f32, scale);
     }
+    let lit = hover.filter(|_| !dragging).and_then(|i| {
+        let view = views.get(i).filter(|v| v.start.is_none())?;
+        Some((view, row_rects.get(i)?))
+    });
+    if let Some((view, row)) = lit {
+        let at = BARS.with_borrow(|bars| {
+            // A drag from another program hovers a button without a pointer of ours.
+            let entry = bars.iter().find(|b| b.hwnd == hwnd && b.hover.is_some());
+            entry.and_then(|b| b.pointer)
+        });
+        let tint = view.icon.as_deref().map(hot_tint);
+        let bounds = row_rect(bar.edge(), *row, view.child, scale);
+        scene.hot_track(bounds, at, tint.unwrap_or(HOT_PLAIN), scale);
+    }
     let mut timer_edge = None;
-    let mut start_lens = start_lens_from_drag;
     with_renderer(hwnd, |r| {
         let mut overflows = Vec::new();
         for (label_idx, label) in scene.labels.iter().enumerate() {
@@ -952,15 +830,6 @@ fn paint(hwnd: HWND, bar: AppBar) {
                 scene.labels[label_idx].scroll_x = offset;
             }
             let want = bar.scroller.needs_timer(bar.title_scroll, bar.hover);
-            if bar.renderer_kind == RendererKind::D3d {
-                bar.lens.sync_states(&views, &row_rects, scale);
-                if bar.lens.needs_tick() && !bar.lens_timer {
-                    bar.lens_timer = true;
-                    bar.lens_last_tick = Some(std::time::Instant::now());
-                    start_lens = true;
-                }
-                scene.lenses = bar.lens.snapshots();
-            }
             if want && !bar.scroll_timer {
                 bar.scroll_timer = true;
                 bar.scroll_last_tick = Some(std::time::Instant::now());
@@ -984,45 +853,19 @@ fn paint(hwnd: HWND, bar: AppBar) {
         },
         None => {}
     }
-    if start_lens {
-        unsafe {
-            SetTimer(Some(hwnd), TIMER_LENS, LENS_TICK_MS, None);
-        }
-    }
-    sync_window_region(hwnd, bar);
 }
 
-/// Updates the 3D spherical lens target on hover change/move and arms its 60fps timer.
-fn update_lens_hover(hwnd: HWND, bar: AppBar, button: Option<usize>, lparam: LPARAM) {
-    let button = button.filter(|&i| {
-        !crate::bar_views(task_monitor_of(hwnd))
-            .get(i)
-            .is_some_and(|v| v.header)
+/// Repaints as the pointer moves over a button, so that its glow keeps up.
+fn follow_pointer(hwnd: HWND, button: Option<usize>, lparam: LPARAM) {
+    let (x, y) = point_of(lparam);
+    let at = Some((x as f32, y as f32));
+    let moved = BARS.with_borrow_mut(|bars| {
+        let entry = bars.iter_mut().find(|b| b.hwnd == hwnd)?;
+        Some(std::mem::replace(&mut entry.pointer, at) != at)
     });
-    let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
-    let (bx, by) = bar_point_of(hwnd, bar.edge(), lparam);
-    let button_rect = button.and_then(|i| layout_of(hwnd, bar).rows.get(i).copied());
-    let start_timer = BARS.with_borrow_mut(|bars| {
-        let Some(entry) = bars.iter_mut().find(|b| b.hwnd == hwnd) else {
-            return false;
-        };
-        if entry.renderer_kind != RendererKind::D3d {
-            return false;
-        }
-        entry
-            .lens
-            .set_hover(button, button_rect, bx as f32, by as f32, scale);
-        if entry.lens.needs_tick() && !entry.lens_timer {
-            entry.lens_timer = true;
-            entry.lens_last_tick = Some(std::time::Instant::now());
-            true
-        } else {
-            false
-        }
-    });
-    if start_timer {
+    if button.is_some() && moved == Some(true) {
         unsafe {
-            SetTimer(Some(hwnd), TIMER_LENS, LENS_TICK_MS, None);
+            let _ = InvalidateRect(Some(hwnd), None, false);
         }
     }
 }
@@ -1053,63 +896,6 @@ fn drag_spring_tick(hwnd: HWND) {
             let _ = KillTimer(Some(hwnd), TIMER_DRAG_SPRING);
         }
         if repaint {
-            let _ = InvalidateRect(Some(hwnd), None, false);
-        }
-    }
-}
-
-/// Advances the 3D spherical lens spring physics and repaints until settled.
-fn lens_tick(hwnd: HWND) {
-    let (repaint, stop_timer) = BARS.with_borrow_mut(|bars| {
-        let Some(bar) = bars.iter_mut().find(|b| b.hwnd == hwnd) else {
-            return (false, true);
-        };
-        if !bar.lens_timer {
-            return (false, false);
-        }
-        let now = std::time::Instant::now();
-        let dt = bar
-            .lens_last_tick
-            .replace(now)
-            .map_or(0.0, |prev| now.duration_since(prev).as_secs_f32().min(0.25));
-        let active = bar.lens.step(dt);
-        if !active {
-            bar.lens_timer = false;
-            bar.lens_last_tick = None;
-        }
-        (true, !active)
-    });
-    if let Some(bar) = bar_for(hwnd) {
-        sync_window_region(hwnd, bar);
-    }
-    unsafe {
-        if stop_timer {
-            let _ = KillTimer(Some(hwnd), TIMER_LENS);
-        }
-        if repaint {
-            let _ = InvalidateRect(Some(hwnd), None, false);
-        }
-    }
-}
-
-/// Advances idle 15s ripple cooldowns on 3D bars and arms the lens timer when a stone ripple starts.
-pub fn tick_ripples(dt_secs: f32) {
-    let mut to_wake = Vec::new();
-    BARS.with_borrow_mut(|bars| {
-        for entry in bars.iter_mut() {
-            if entry.renderer_kind == RendererKind::D3d
-                && !entry.lens_timer
-                && entry.lens.advance_ripples(dt_secs)
-            {
-                entry.lens_timer = true;
-                entry.lens_last_tick = Some(std::time::Instant::now());
-                to_wake.push(entry.hwnd);
-            }
-        }
-    });
-    for hwnd in to_wake {
-        unsafe {
-            SetTimer(Some(hwnd), TIMER_LENS, LENS_TICK_MS, None);
             let _ = InvalidateRect(Some(hwnd), None, false);
         }
     }
@@ -1189,7 +975,7 @@ enum Hit {
 }
 
 fn layout_of(hwnd: HWND, bar: AppBar) -> BarLayout {
-    let (width, height) = bar_client_size(hwnd, bar.edge(), overhang_of(hwnd));
+    let (width, height) = client_size(hwnd);
     let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
     let views = crate::bar_views(task_monitor_of(hwnd));
     let index = bar_index(hwnd);
@@ -1222,7 +1008,6 @@ fn clock_anchor(hwnd: HWND, bar: AppBar) -> Option<jtb_win::flyout::Anchor> {
     flyout_anchor().or_else(|| {
         let mut bar_rect = RECT::default();
         unsafe { GetWindowRect(hwnd, &mut bar_rect) }.ok()?;
-        let bar_rect = bar.reserved_rect(bar_rect);
         let mut click = POINT::default();
         unsafe { GetCursorPos(&mut click) }.ok()?;
         let mut info = MONITORINFO {
@@ -1251,7 +1036,7 @@ pub fn tray_icon_screen_rect(index: usize, at: usize) -> Option<RECT> {
     })?;
     let cell = layout_of(hwnd, bar).tray.get(at).copied()?;
     let icon = tray_icon_rect(cell, unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0);
-    let origin = bar_screen_origin(hwnd, bar.edge());
+    let origin = bar_screen_origin(hwnd);
     Some(RECT {
         left: origin.x + icon.left as i32,
         top: origin.y + icon.top as i32,
@@ -1265,12 +1050,12 @@ fn note_start_rect(hwnd: HWND, bar: AppBar) {
     let Some(rect) = layout_of(hwnd, bar).rows.first().copied() else {
         return;
     };
-    let origin = bar_screen_origin(hwnd, bar.edge());
+    let origin = bar_screen_origin(hwnd);
     let mut window = RECT::default();
     unsafe {
         let _ = GetWindowRect(hwnd, &mut window);
     }
-    crate::note_start_bar(bar.edge(), bar.reserved_rect(window), hwnd);
+    crate::note_start_bar(bar.edge(), window, hwnd);
     crate::note_start_rect(RECT {
         left: origin.x + rect.left as i32,
         top: origin.y + rect.top as i32,
@@ -1280,22 +1065,10 @@ fn note_start_rect(hwnd: HWND, bar: AppBar) {
 }
 
 fn hit_at(hwnd: HWND, bar: AppBar, lparam: LPARAM) -> Hit {
-    let overhang = overhang_of(hwnd);
-    let (width, height) = bar_client_size(hwnd, bar.edge(), overhang);
-    let (bx, by) = bar_point_of(hwnd, bar.edge(), lparam);
+    let (width, height) = client_size(hwnd);
+    let (bx, by) = point_of(lparam);
+    let (x, y) = (bx as f32, by as f32);
     let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
-    let in_overhang =
-        overhang > 0 && (bx < 0 || by < 0 || bx >= width as i32 || by >= height as i32);
-    let (x, y) = if in_overhang {
-        // Points inside the active inner-edge bulge still belong to the adjacent button.
-        let inset = 5.0 * scale;
-        (
-            (bx as f32).clamp(inset, (width as f32 - inset).max(inset)),
-            (by as f32).clamp(inset, (height as f32 - inset).max(inset)),
-        )
-    } else {
-        (bx as f32, by as f32)
-    };
     let layout = layout_of(hwnd, bar);
     if let Some(at) = hit_test(&layout.tray, x, y) {
         Hit::Tray(at)
@@ -1328,7 +1101,7 @@ fn show_tray_tip(hwnd: HWND, bar: AppBar, at: usize) {
     let Some(cell) = layout_of(hwnd, bar).tray.get(at).copied() else {
         return;
     };
-    let origin = bar_screen_origin(hwnd, bar.edge());
+    let origin = bar_screen_origin(hwnd);
     let (left, right) = (origin.x + cell.left as i32, origin.x + cell.right as i32);
     let (top, bottom) = (origin.y + cell.top as i32, origin.y + cell.bottom as i32);
     const GAP: i32 = 6;
@@ -1359,9 +1132,8 @@ fn drag_target_at(
     press: Option<(usize, i32, i32)>,
     link_drag: bool,
 ) -> Option<usize> {
-    let overhang = overhang_of(hwnd);
-    let (width, height) = bar_client_size(hwnd, bar.edge(), overhang);
-    let (bx, by) = bar_point_of(hwnd, bar.edge(), lparam);
+    let (width, height) = client_size(hwnd);
+    let (bx, by) = point_of(lparam);
     let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
     let margin = 64.0 * scale;
     let (px, py) = (bx as f32, by as f32);
@@ -1618,7 +1390,7 @@ fn close_hit(hwnd: HWND, bar: AppBar, lparam: LPARAM) -> Option<usize> {
         .get(row)
         .is_some_and(|view| view.child);
     let close = close_rect(bar.edge(), row_rect(bar.edge(), rect, child, scale), slide);
-    let (x, y) = bar_point_of(hwnd, bar.edge(), lparam);
+    let (x, y) = point_of(lparam);
     let (x, y) = (x as f32, y as f32);
     (x >= close.left && x < close.right && y >= close.top && y < close.bottom).then_some(row)
 }
@@ -1795,37 +1567,6 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                 }
                 LRESULT(0)
             }
-            WM_NCHITTEST => {
-                if let Some(bar) = bar {
-                    let overhang = overhang_of(hwnd);
-                    if overhang > 0 {
-                        let (sx, sy) = point_of(lparam);
-                        let mut pt = POINT { x: sx, y: sy };
-                        let _ = ScreenToClient(hwnd, &mut pt);
-                        let (ox, oy) = bar_origin(bar.edge(), overhang);
-                        let (bx, by) = (pt.x - ox, pt.y - oy);
-                        let (bw, bh) = bar_client_size(hwnd, bar.edge(), overhang);
-                        let inside = BARS.with_borrow(|bars| {
-                            bars.iter().find(|b| b.hwnd == hwnd).is_some_and(|b| {
-                                b.lens.contains_point(
-                                    bx as f32,
-                                    by as f32,
-                                    bar.edge(),
-                                    bw as f32,
-                                    bh as f32,
-                                    overhang as f32,
-                                )
-                            })
-                        });
-                        return LRESULT(if inside {
-                            HTCLIENT as isize
-                        } else {
-                            HTNOWHERE as isize
-                        });
-                    }
-                }
-                DefWindowProcW(hwnd, msg, wparam, lparam)
-            }
             // A click must not take the foreground from the window the button stands for, or
             // clicking the active window's button could never minimize it.
             WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
@@ -1903,7 +1644,7 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                     let monitor = task_monitor_of(hwnd);
                     match press {
                         Some((from, _, _)) if dragging => {
-                            let (bx, by) = bar_point_of(hwnd, bar.edge(), lparam);
+                            let (bx, by) = point_of(lparam);
                             log(&format!(
                                 "drag from button {from} to {target:?} at ({bx}, {by}) (link={linking})"
                             ));
@@ -1918,55 +1659,7 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                                             entry.drag_springs.reset();
                                         }
                                     });
-                                    let block_len =
-                                        drag_block_range(&crate::bar_views(monitor), from)
-                                            .len()
-                                            .max(1);
                                     crate::reorder(monitor, from, to);
-                                    let nudge_idx = if from < to {
-                                        to.saturating_sub(block_len - 1)
-                                    } else {
-                                        to
-                                    };
-                                    let scale = GetDpiForWindow(hwnd) as f32 / 96.0;
-                                    let nudge_is_header = crate::bar_views(monitor)
-                                        .get(nudge_idx)
-                                        .is_some_and(|v| v.header);
-                                    if !nudge_is_header {
-                                        if let Some(rect) =
-                                            layout_of(hwnd, bar).rows.get(nudge_idx).copied()
-                                        {
-                                            let start_lens = BARS.with_borrow_mut(|bars| {
-                                                let Some(entry) =
-                                                    bars.iter_mut().find(|b| b.hwnd == hwnd)
-                                                else {
-                                                    return false;
-                                                };
-                                                if entry.renderer_kind != RendererKind::D3d {
-                                                    return false;
-                                                }
-                                                entry.lens.nudge_button(
-                                                    nudge_idx, rect, 0.0, 0.0, 1.1, scale,
-                                                );
-                                                if entry.lens.needs_tick() && !entry.lens_timer {
-                                                    entry.lens_timer = true;
-                                                    entry.lens_last_tick =
-                                                        Some(std::time::Instant::now());
-                                                    true
-                                                } else {
-                                                    false
-                                                }
-                                            });
-                                            if start_lens {
-                                                SetTimer(
-                                                    Some(hwnd),
-                                                    TIMER_LENS,
-                                                    LENS_TICK_MS,
-                                                    None,
-                                                );
-                                            }
-                                        }
-                                    }
                                 }
                             }
                         }
@@ -2043,7 +1736,7 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                     };
                     update_drag_cursor(hwnd, button);
                     let before = hover_to(hwnd, button, tray);
-                    update_lens_hover(hwnd, bar, button, lparam);
+                    follow_pointer(hwnd, button, lparam);
                     set_close_hot(hwnd, close_hit(hwnd, bar, lparam).is_some());
                     crate::tray_hover_events(before, tray);
                     if before != tray {
@@ -2091,9 +1784,6 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                     }
                 });
                 let before = hover_to(hwnd, None, None);
-                if let Some(bar) = bar {
-                    update_lens_hover(hwnd, bar, None, LPARAM(0));
-                }
                 crate::tray_hover_events(before, None);
                 jtb_win::tooltip::hide();
                 LRESULT(0)
@@ -2121,10 +1811,6 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                 scroll_tick(hwnd);
                 LRESULT(0)
             }
-            WM_TIMER if wparam.0 == TIMER_LENS => {
-                lens_tick(hwnd);
-                LRESULT(0)
-            }
             WM_TIMER if wparam.0 == TIMER_DRAG_SPRING => {
                 drag_spring_tick(hwnd);
                 LRESULT(0)
@@ -2133,9 +1819,6 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
             WM_SIZE => {
                 let (width, height) = client_size(hwnd);
                 with_renderer(hwnd, |r| r.resize(width, height));
-                if let Some(bar) = bar {
-                    sync_window_region(hwnd, bar);
-                }
                 LRESULT(0)
             }
             WM_PAINT => {

@@ -79,7 +79,7 @@ pub enum RendererKind {
     #[default]
     #[serde(rename = "2d")]
     D2d,
-    /// Direct3D 11 + DirectComposition rendering with 3D spherical zoom effects.
+    /// The same drawing, presented through Direct3D 11 and DirectComposition.
     #[serde(rename = "3d")]
     D3d,
 }

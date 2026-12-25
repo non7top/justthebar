@@ -8,12 +8,14 @@ use crate::buttons::{
 };
 use crate::clock::{self, Align, Line, Time};
 use crate::icon::Icon;
-use crate::lens::LensParams;
 use crate::widget::{self, WidgetSizes};
 use crate::Edge;
 
 /// Font size of a label drawn on an icon, as a factor of the bar's.
 const OVERLAY_FONT: f32 = 0.8;
+
+/// Corner radius of a task button in pixels at 100% scale.
+const BUTTON_RADIUS: f32 = 4.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Color {
@@ -69,6 +71,14 @@ pub struct Label {
 pub struct Fill {
     pub rect: Rect,
     pub color: Color,
+    /// Cuts the fill to a rounded rectangle, which may be larger than `rect`.
+    pub round: Option<Round>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Round {
+    pub bounds: Rect,
+    pub radius: f32,
 }
 
 /// The part a button plays in a drag in progress.
@@ -202,8 +212,45 @@ pub struct Scene {
     pub fills: Vec<Fill>,
     pub icons: Vec<IconDraw>,
     pub labels: Vec<Label>,
-    /// Active 3D spherical zoom and passed-by wobble lenses, in bar-local physical pixels.
-    pub lenses: Vec<LensParams>,
+    pub hot: Option<HotTrack>,
+}
+
+/// The Win7 light on the button under the pointer: a glow that follows it, a gloss and a rim.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HotTrack {
+    /// Drawn right after this fill, the button's own, so that stripes and text stay on top.
+    pub after: usize,
+    pub bounds: Rect,
+    pub radius: f32,
+    /// Center of the glow.
+    pub at: (f32, f32),
+    pub tint: Color,
+    /// Width of the rim.
+    pub line: f32,
+}
+
+/// The glow of an icon that has no color of its own.
+pub const HOT_PLAIN: Color = Color::rgb(0.60, 0.80, 1.0);
+
+/// The color of an icon, weighted toward its saturated pixels and brightened to full.
+pub fn hot_tint(icon: &Icon) -> Color {
+    let mut sum = [0u64; 3];
+    let mut weights = 0u64;
+    for px in icon.bgra.as_chunks::<4>().0 {
+        let (b, g, r) = (u64::from(px[0]), u64::from(px[1]), u64::from(px[2]));
+        let weight = r.max(g).max(b) - r.min(g).min(b);
+        sum[0] += r * weight;
+        sum[1] += g * weight;
+        sum[2] += b * weight;
+        weights += weight;
+    }
+    let top = sum.into_iter().max().unwrap_or(0);
+    // Under this average saturation the icon is grey.
+    if top == 0 || weights < 8 * u64::from(icon.width) * u64::from(icon.height) {
+        return HOT_PLAIN;
+    }
+    let channel = |v: u64| v as f32 / top as f32;
+    Color::rgb(channel(sum[0]), channel(sum[1]), channel(sum[2]))
 }
 
 /// How much of the bar color covers the blurred desktop on an Aero bar.
@@ -213,6 +260,26 @@ const AERO_TINT: f32 = 0.55;
 const AERO_STRIPS: u32 = 32;
 
 impl Scene {
+    /// Lights the button filling `bounds`, around the pointer at `at` or else its middle.
+    pub fn hot_track(&mut self, bounds: Rect, at: Option<(f32, f32)>, tint: Color, scale: f32) {
+        let own = |f: &Fill| f.rect == bounds && f.round.is_some_and(|r| r.bounds == bounds);
+        let Some(after) = self.fills.iter().position(own) else {
+            return;
+        };
+        let middle = (
+            (bounds.left + bounds.right) / 2.0,
+            (bounds.top + bounds.bottom) / 2.0,
+        );
+        self.hot = Some(HotTrack {
+            after,
+            bounds,
+            radius: BUTTON_RADIUS * scale,
+            at: at.unwrap_or(middle),
+            tint,
+            line: scale.round().max(1.0),
+        });
+    }
+
     /// Turns the flat background into glass: tinted, a gloss on the upper half (a sheen fading
     /// from the left on a side bar) and a bright line on the edge that faces the desktop. The blur itself is the window's.
     pub fn apply_aero(&mut self, edge: Edge, width: f32, height: f32, scale: f32) {
@@ -252,6 +319,7 @@ impl Scene {
                     ..bar
                 },
                 color: white(0.10),
+                round: None,
             }]
         } else {
             // Whole-pixel borders, so that neighbouring strips leave no seam.
@@ -264,12 +332,14 @@ impl Scene {
                         ..bar
                     },
                     color: white(0.10 * (1.0 - i as f32 / AERO_STRIPS as f32)),
+                    round: None,
                 })
                 .collect()
         };
         glass.push(Fill {
             rect: shine,
             color: white(0.35),
+            round: None,
         });
         // First, so that buttons and icons are drawn over the glass.
         self.fills.splice(0..0, glass);
@@ -413,6 +483,7 @@ pub fn build_scene_with_widgets(
             fills.push(Fill {
                 rect: *cell,
                 color: Color { a: 0.22, ..white },
+                round: None,
             });
         }
         icons.push(IconDraw {
@@ -427,6 +498,7 @@ pub fn build_scene_with_widgets(
             fills.push(Fill {
                 rect: *cell,
                 color: Color { a: 0.22, ..white },
+                round: None,
             });
         }
         let has_label = !view.label.is_empty();
@@ -564,7 +636,7 @@ pub fn build_scene_with_widgets(
         .filter(|(_, _, b)| b.lifted && b.start.is_none())
     {
         let base_rect = row_rect(edge, *rect, button.child, scale);
-        fills.push(Fill {
+        let mut shadow = Fill {
             rect: Rect {
                 left: base_rect.left + button.offset_x - pad,
                 top: base_rect.top + button.offset_y - pad,
@@ -577,7 +649,13 @@ pub fn build_scene_with_widgets(
                 b: 0.0,
                 a: 0.48,
             },
+            round: None,
+        };
+        shadow.round = Some(Round {
+            bounds: shadow.rect,
+            radius: BUTTON_RADIUS * scale + pad,
         });
+        fills.push(shadow);
     }
     for (i, rect, button) in order {
         if let Some(frames) = button.start.as_ref().and_then(|s| s.frames.as_ref()) {
@@ -606,6 +684,7 @@ pub fn build_scene_with_widgets(
             right: base_rect.right + button.offset_x,
             bottom: base_rect.bottom + button.offset_y,
         };
+        let first_fill = fills.len();
         fills.push(Fill {
             rect,
             color: match (button.active, button.flashing, button.hovered) {
@@ -627,6 +706,7 @@ pub fn build_scene_with_widgets(
                     ..white
                 },
             },
+            round: None,
         });
         if button.lifted {
             let thick = 1.5 * scale;
@@ -655,6 +735,7 @@ pub fn build_scene_with_widgets(
                 fills.push(Fill {
                     rect: edge_rect,
                     color: DROP_LINE,
+                    round: None,
                 });
             }
         }
@@ -673,6 +754,7 @@ pub fn build_scene_with_widgets(
                         bottom: top + half - gap / 2.0,
                     },
                     color: START_MARK,
+                    round: None,
                 });
             }
         }
@@ -709,6 +791,7 @@ pub fn build_scene_with_widgets(
                 fills.push(Fill {
                     rect: edge_rect,
                     color: DROP_LINE,
+                    round: None,
                 });
             }
         } else if let Some(after) = match button.drag {
@@ -737,6 +820,7 @@ pub fn build_scene_with_widgets(
                     },
                 },
                 color: DROP_LINE,
+                round: None,
             });
         }
         let close = (button.closable && button.close_slide > 0.0)
@@ -747,6 +831,7 @@ pub fn build_scene_with_widgets(
             fills.push(Fill {
                 rect: stripe,
                 color: Color::rgb(0.20, 0.82, 0.38),
+                round: None,
             });
             rest
         } else if button.title_changed {
@@ -754,6 +839,7 @@ pub fn build_scene_with_widgets(
             fills.push(Fill {
                 rect: stripe,
                 color: Color::rgb(1.0, 0.35, 0.0),
+                round: None,
             });
             rest
         } else {
@@ -803,6 +889,7 @@ pub fn build_scene_with_widgets(
                 } else {
                     CLOSE_NORMAL
                 },
+                round: None,
             });
             // Narrower than this the letter would spill over the edge of the sliding button.
             if button.close_slide >= 0.6 {
@@ -817,6 +904,13 @@ pub fn build_scene_with_widgets(
                 });
             }
         }
+        // Highlights, stripes and the close button all stay inside the button's corners.
+        for fill in &mut fills[first_fill..] {
+            fill.round = Some(Round {
+                bounds: rect,
+                radius: BUTTON_RADIUS * scale,
+            });
+        }
     }
     Scene {
         background,
@@ -824,7 +918,7 @@ pub fn build_scene_with_widgets(
         fills,
         icons,
         labels,
-        lenses: Vec::new(),
+        hot: None,
     }
 }
 
@@ -1369,5 +1463,55 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn everything_on_a_task_button_is_cut_to_its_rounded_corners() {
+        let button = ButtonView {
+            title: "a".into(),
+            active: false,
+            hovered: false,
+            minimized: false,
+            flashing: false,
+            title_changed: true,
+            status_changed: false,
+            activity: ActivityState::default(),
+            child: false,
+            header: false,
+            closable: true,
+            close_slide: 1.0,
+            close_hot: false,
+            drag: Drag::None,
+            offset_x: 0.0,
+            offset_y: 0.0,
+            lifted: false,
+            start: None,
+            icon: None,
+        };
+        let bg = Color::rgb(0.0, 0.0, 0.0);
+        let scene = build_scene(Edge::Left, 200.0, 400.0, 2.0, bg, (1, 2), &[button], &[]);
+        let bounds = scene.fills[0].rect;
+        assert_eq!(scene.fills.len(), 3);
+        for fill in &scene.fills {
+            assert_eq!(
+                fill.round,
+                Some(Round {
+                    bounds,
+                    radius: 8.0
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn an_icon_glows_in_its_own_color_and_a_grey_one_in_plain_blue() {
+        let icon = |bgra: [u8; 4]| Icon {
+            id: 0,
+            width: 2,
+            height: 2,
+            bgra: bgra.repeat(4),
+        };
+        assert_eq!(hot_tint(&icon([0, 0, 200, 255])), Color::rgb(1.0, 0.0, 0.0));
+        assert_eq!(hot_tint(&icon([90, 90, 90, 255])), HOT_PLAIN);
     }
 }
