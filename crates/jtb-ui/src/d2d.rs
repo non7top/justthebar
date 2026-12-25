@@ -396,7 +396,7 @@ pub struct D2dRenderer {
 }
 
 impl D2dRenderer {
-    /// `translucent` keeps the alpha of the scene, for a window with blur behind it.
+    /// `translucent` keeps the alpha of the scene, for a see-through window.
     pub fn new(hwnd: HWND, width: u32, height: u32, translucent: bool) -> Result<D2dRenderer> {
         unsafe {
             let factory: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;

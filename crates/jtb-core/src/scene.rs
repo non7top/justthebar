@@ -253,7 +253,7 @@ pub fn hot_tint(icon: &Icon) -> Color {
     Color::rgb(channel(sum[0]), channel(sum[1]), channel(sum[2]))
 }
 
-/// How much of the bar color covers the blurred desktop on an Aero bar.
+/// How much of the bar color covers what is behind an Aero bar.
 const AERO_TINT: f32 = 0.55;
 
 /// Strips that make up the sheen of a side bar.
@@ -281,7 +281,7 @@ impl Scene {
     }
 
     /// Turns the flat background into glass: tinted, a gloss on the upper half (a sheen fading
-    /// from the left on a side bar) and a bright line on the edge that faces the desktop. The blur itself is the window's.
+    /// from the left on a side bar) and a bright line on the edge that faces the desktop. The see-through itself is the window's.
     pub fn apply_aero(&mut self, edge: Edge, width: f32, height: f32, scale: f32) {
         self.background.a = AERO_TINT;
         let bar = Rect {

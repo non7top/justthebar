@@ -89,7 +89,7 @@ pub enum RendererKind {
 pub struct Appearance {
     pub bar_color: HexColor,
     pub renderer: RendererKind,
-    /// Translucent bar with the desktop blurred behind it.
+    /// Translucent bar with what is behind it showing through.
     pub aero: bool,
 }
 

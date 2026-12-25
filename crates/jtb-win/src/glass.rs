@@ -1,4 +1,4 @@
-//! Blur behind a window, as Explorer's own taskbar has it.
+//! Clear glass: what is behind a window shows through it, sharp.
 use std::ffi::c_void;
 use std::mem::size_of;
 
@@ -22,14 +22,15 @@ struct CompositionAttribute {
 }
 
 const WCA_ACCENT_POLICY: u32 = 19;
-const ACCENT_ENABLE_BLURBEHIND: u32 = 3;
+const ACCENT_ENABLE_TRANSPARENTGRADIENT: u32 = 2;
 
-/// Blurs what is behind `hwnd` wherever the window's own pixels let it show through.
+/// Lets what is behind `hwnd` show wherever the window's own pixels allow. Not blurred: the
+/// system's blur has one heavy strength, under which text behind cannot be made out.
 /// `SetWindowCompositionAttribute` is undocumented, so it is looked up and may be missing.
-pub fn blur_behind(hwnd: HWND) -> Result<(), String> {
+pub fn clear_behind(hwnd: HWND) -> Result<(), String> {
     type Set = unsafe extern "system" fn(HWND, *mut CompositionAttribute) -> BOOL;
     let mut policy = AccentPolicy {
-        state: ACCENT_ENABLE_BLURBEHIND,
+        state: ACCENT_ENABLE_TRANSPARENTGRADIENT,
         flags: 0,
         gradient_color: 0,
         animation_id: 0,
@@ -47,7 +48,7 @@ pub fn blur_behind(hwnd: HWND) -> Result<(), String> {
         if set(hwnd, &mut attribute).as_bool() {
             Ok(())
         } else {
-            Err("SetWindowCompositionAttribute refused the blur".into())
+            Err("SetWindowCompositionAttribute refused the glass".into())
         }
     }
 }

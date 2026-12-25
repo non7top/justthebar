@@ -2,6 +2,7 @@
 
 mod about;
 mod bar;
+mod preview;
 mod reveal;
 mod settings;
 mod widgets;

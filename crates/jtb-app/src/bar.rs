@@ -187,9 +187,9 @@ pub fn build(planned: Vec<Planned>, flush: bool, config: &Config) {
             plan.config.edge,
             jtb_win::explorer::work_area()
         ));
-        // Without the blur the bar stays opaque: clear glass would leave the titles unreadable.
+        // Without the glass the bar stays opaque.
         let aero = config.appearance.aero
-            && jtb_win::glass::blur_behind(hwnd)
+            && jtb_win::glass::clear_behind(hwnd)
                 .map_err(|e| log(&format!("aero: {e}")))
                 .is_ok();
         let (width, height) = client_size(hwnd);
@@ -1488,7 +1488,13 @@ fn show_preview(hwnd: HWND, bar: AppBar) {
         bottom: origin.y + row.bottom as i32,
     };
     let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
-    jtb_win::preview::show(&windows, anchor, bar.edge(), scale, crate::pick_window);
+    let style = BARS.with_borrow(|bars| {
+        bars.iter()
+            .find(|b| b.hwnd == hwnd)
+            .map(|b| (b.background, b.aero))
+    });
+    let (background, aero) = style.unwrap_or_else(|| (background_of(hwnd), false));
+    crate::preview::show(&windows, anchor, bar.edge(), scale, background, aero);
 }
 
 /// Restarts the wait for previews; open ones move to the new button at once.
