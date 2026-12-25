@@ -1869,35 +1869,29 @@ fn on_shell_hook(code: usize, id: isize) {
                     log(&format!("title_change: id={id} exe={exe:?} old={old_title:?} new={new_title:?}"));
                 }
 
-                if config.activity.enabled {
-                    if let Some(new_state) = activity::classify_title(&rules, &exe, &new_title) {
-                        if config.activity.record_title_changes && old_state != new_state {
-                            log(&format!("activity: id={id} state={new_state:?} (was {old_state:?})"));
-                        }
-                        if old_state == ActivityState::Working && new_state == ActivityState::Idle {
-                            log(&format!("activity: window {id} ({exe:?}) transitioned Working -> Idle (status change raised)"));
-                            list.set_status_changed(id, true);
-                        }
-                        if new_state == ActivityState::Prompt {
-                            if !list.is_flashing(id) {
-                                log(&format!(
-                                    "activity: window {id} ({exe:?}) entered Prompt (alert raised)"
-                                ));
-                                list.set_flashing(id, true);
-                            }
-                        } else if list.is_flashing(id)
-                            && old_state == ActivityState::Prompt
-                            && code == tasks::HSHELL_REDRAW
-                        {
-                            list.set_flashing(id, false);
-                        }
-                        list.set_activity_state(id, new_state);
-                    } else if old_state == ActivityState::Prompt && code == tasks::HSHELL_REDRAW {
-                        list.set_flashing(id, false);
+                let classified = config
+                    .activity
+                    .enabled
+                    .then(|| activity::classify_title(&rules, &exe, &new_title))
+                    .flatten();
+                let redraw = code == tasks::HSHELL_REDRAW;
+                let (state, alert) = activity::title_update(old_state, classified, redraw);
+                if classified.is_some() {
+                    if config.activity.record_title_changes && old_state != state {
+                        log(&format!("activity: id={id} state={state:?} (was {old_state:?})"));
                     }
-                } else if old_state == ActivityState::Prompt && code == tasks::HSHELL_REDRAW {
-                    list.set_flashing(id, false);
+                    if old_state == ActivityState::Working && state == ActivityState::Idle {
+                        log(&format!("activity: window {id} ({exe:?}) transitioned Working -> Idle (status change raised)"));
+                        list.set_status_changed(id, true);
+                    }
                 }
+                if let Some(alert) = alert {
+                    if alert && !list.is_flashing(id) {
+                        log(&format!("activity: window {id} ({exe:?}) entered Prompt (alert raised)"));
+                    }
+                    list.set_flashing(id, alert);
+                }
+                list.set_activity_state(id, state);
 
                 list.upsert(id, new_title);
             } else {
