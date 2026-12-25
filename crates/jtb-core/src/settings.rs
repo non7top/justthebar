@@ -77,6 +77,12 @@ pub const SCHEMA: &[OptionSpec] = &[
         default: "#171a1f",
     },
     OptionSpec {
+        path: "appearance.renderer",
+        kind: Kind::Choice(&["2d", "3d"]),
+        description: "Bar renderer: 2d (flat Direct2D) or 3d (GPU spherical zoom with effects).",
+        default: "2d",
+    },
+    OptionSpec {
         path: "tasks.per_monitor",
         kind: Kind::Bool,
         description: "Each bar lists only the windows on its own monitor.",

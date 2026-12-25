@@ -8,6 +8,7 @@ use crate::buttons::{
 };
 use crate::clock::{self, Align, Line, Time};
 use crate::icon::Icon;
+use crate::lens::LensParams;
 use crate::widget::{self, WidgetSizes};
 use crate::Edge;
 
@@ -175,6 +176,11 @@ pub struct ButtonView {
     /// The pointer is on the close button.
     pub close_hot: bool,
     pub drag: Drag,
+    /// Visual offset applied to this button while dragging or pushing aside.
+    pub offset_x: f32,
+    pub offset_y: f32,
+    /// Picked-up button: drawn last (on top) with a shadow instead of dimmed.
+    pub lifted: bool,
     /// Set on the Start button, which is always the first one.
     pub start: Option<StartView>,
     pub icon: Option<Arc<Icon>>,
@@ -196,6 +202,8 @@ pub struct Scene {
     pub fills: Vec<Fill>,
     pub icons: Vec<IconDraw>,
     pub labels: Vec<Label>,
+    /// Active 3D spherical zoom and passed-by wobble lenses, in bar-local physical pixels.
+    pub lenses: Vec<LensParams>,
 }
 
 /// How faint a minimized window's icon and title are drawn.
@@ -470,7 +478,38 @@ pub fn build_scene_with_widgets(
             WidgetTier::GlyphOnly => {}
         }
     }
-    for (i, (rect, button)) in layout.rows.into_iter().zip(buttons).enumerate() {
+    let mut order: Vec<(usize, Rect, &ButtonView)> = layout
+        .rows
+        .into_iter()
+        .zip(buttons)
+        .enumerate()
+        .map(|(i, (rect, button))| (i, rect, button))
+        .collect();
+    // Draw lifted (picked-up) buttons last so they float above the ones pushed aside; emit all
+    // lifted shadows before any lifted button fill so a dragged group shares a clean shadow.
+    order.sort_by_key(|(_, _, button)| button.lifted);
+    let pad = 3.0 * scale;
+    for (_, rect, button) in order
+        .iter()
+        .filter(|(_, _, b)| b.lifted && b.start.is_none())
+    {
+        let base_rect = row_rect(edge, *rect, button.child, scale);
+        fills.push(Fill {
+            rect: Rect {
+                left: base_rect.left + button.offset_x - pad,
+                top: base_rect.top + button.offset_y - pad,
+                right: base_rect.right + button.offset_x + pad,
+                bottom: base_rect.bottom + button.offset_y + pad,
+            },
+            color: Color {
+                r: 0.0,
+                g: 0.0,
+                b: 0.0,
+                a: 0.48,
+            },
+        });
+    }
+    for (i, rect, button) in order {
         if let Some(frames) = button.start.as_ref().and_then(|s| s.frames.as_ref()) {
             let start = button.start.as_ref().expect("checked above");
             let mut draw = |frame: &Arc<Icon>, opacity: f32| {
@@ -490,7 +529,13 @@ pub fn build_scene_with_widgets(
             }
             continue;
         }
-        let rect = row_rect(edge, rect, button.child, scale);
+        let base_rect = row_rect(edge, rect, button.child, scale);
+        let rect = Rect {
+            left: base_rect.left + button.offset_x,
+            top: base_rect.top + button.offset_y,
+            right: base_rect.right + button.offset_x,
+            bottom: base_rect.bottom + button.offset_y,
+        };
         fills.push(Fill {
             rect,
             color: match (button.active, button.flashing, button.hovered) {
@@ -513,6 +558,36 @@ pub fn build_scene_with_widgets(
                 },
             },
         });
+        if button.lifted {
+            let thick = 1.5 * scale;
+            for edge_rect in [
+                Rect {
+                    bottom: rect.top + thick,
+                    ..rect
+                },
+                Rect {
+                    top: rect.bottom - thick,
+                    ..rect
+                },
+                Rect {
+                    top: rect.top + thick,
+                    bottom: rect.bottom - thick,
+                    right: rect.left + thick,
+                    ..rect
+                },
+                Rect {
+                    top: rect.top + thick,
+                    bottom: rect.bottom - thick,
+                    left: rect.right - thick,
+                    ..rect
+                },
+            ] {
+                fills.push(Fill {
+                    rect: edge_rect,
+                    color: DROP_LINE,
+                });
+            }
+        }
         if button.start.is_some() {
             let mark = icon_rect(rect, scale);
             let half = (mark.right - mark.left) / 2.0;
@@ -531,7 +606,7 @@ pub fn build_scene_with_widgets(
                 });
             }
         }
-        let dragged = button.drag == Drag::Source;
+        let dragged = button.drag == Drag::Source && !button.lifted;
         if dragged {
             if let Some(fill) = fills.last_mut() {
                 fill.color.a *= DRAGGED_OPACITY;
@@ -679,6 +754,7 @@ pub fn build_scene_with_widgets(
         fills,
         icons,
         labels,
+        lenses: Vec::new(),
     }
 }
 
@@ -730,6 +806,9 @@ mod tests {
             close_slide: 0.0,
             close_hot: false,
             drag: Drag::None,
+            offset_x: 0.0,
+            offset_y: 0.0,
+            lifted: false,
             start,
             icon: None,
         }
@@ -987,6 +1066,9 @@ mod tests {
             close_slide: 0.0,
             close_hot: false,
             drag,
+            offset_x: 0.0,
+            offset_y: 0.0,
+            lifted: false,
             start: None,
             icon: None,
         };
@@ -1072,6 +1154,9 @@ mod tests {
                 close_slide: 0.0,
                 close_hot: false,
                 drag: Drag::None,
+                offset_x: 0.0,
+                offset_y: 0.0,
+                lifted: false,
                 start: None,
                 icon: None,
             },
@@ -1090,6 +1175,9 @@ mod tests {
                 close_slide: 0.0,
                 close_hot: false,
                 drag: Drag::None,
+                offset_x: 0.0,
+                offset_y: 0.0,
+                lifted: false,
                 start: None,
                 icon: Some(Arc::new(Icon {
                     id: 1,
@@ -1119,6 +1207,9 @@ mod tests {
             close_slide: 0.0,
             close_hot: false,
             drag: Drag::None,
+            offset_x: 0.0,
+            offset_y: 0.0,
+            lifted: false,
             start: None,
             icon: None,
         };
@@ -1140,6 +1231,9 @@ mod tests {
             close_slide: 0.0,
             close_hot: false,
             drag: Drag::None,
+            offset_x: 0.0,
+            offset_y: 0.0,
+            lifted: false,
             start: None,
             icon: None,
         };
@@ -1168,6 +1262,9 @@ mod tests {
             close_slide: 0.0,
             close_hot: false,
             drag: Drag::None,
+            offset_x: 0.0,
+            offset_y: 0.0,
+            lifted: false,
             start: None,
             icon: None,
         };
