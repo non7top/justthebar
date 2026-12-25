@@ -85,7 +85,7 @@ pub const SCHEMA: &[OptionSpec] = &[
     OptionSpec {
         path: "appearance.aero",
         kind: Kind::Bool,
-        description: "Aero glass: a translucent bar with the desktop blurred behind it.",
+        description: "Aero glass: a translucent bar with what is behind it showing through.",
         default: "false",
     },
     OptionSpec {

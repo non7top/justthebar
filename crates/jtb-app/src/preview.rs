@@ -58,7 +58,7 @@ fn paint(window: HWND) {
         Some((_, renderer)) => Ok(renderer),
         None => {
             if aero {
-                if let Err(e) = jtb_win::glass::blur_behind(window) {
+                if let Err(e) = jtb_win::glass::clear_behind(window) {
                     log(&format!("preview: aero: {e}"));
                 }
             }
