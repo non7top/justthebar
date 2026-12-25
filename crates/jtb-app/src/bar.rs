@@ -78,6 +78,8 @@ struct BarWindow {
     bar: AppBar,
     background: Color,
     aero: bool,
+    /// The blurred window under an Aero bar that is larger than the bar itself.
+    backdrop: Option<HWND>,
     /// Show only the windows on this monitor; `None` shows all.
     task_monitor: Option<RECT>,
     /// Button under the mouse, and whether a `WM_MOUSELEAVE` is already requested.
@@ -201,10 +203,15 @@ pub fn build(planned: Vec<Planned>, flush: bool, config: &Config) {
             jtb_win::explorer::work_area()
         ));
         // Without the blur the bar stays opaque: clear glass would leave the titles unreadable.
+        let mut backdrop = None;
         let aero = config.appearance.aero
-            && jtb_win::glass::blur_behind(hwnd)
-                .map_err(|e| log(&format!("aero: {e}")))
-                .is_ok();
+            && if overhang > 0 {
+                jtb_win::glass::create_backdrop().map(|w| backdrop = Some(w))
+            } else {
+                jtb_win::glass::blur_behind(hwnd)
+            }
+            .map_err(|e| log(&format!("aero: {e}")))
+            .is_ok();
         let (width, height) = client_size(hwnd);
         let created: Result<Box<dyn Renderer>> = match renderer_kind {
             RendererKind::D2d => D2dRenderer::new(hwnd, width, height, aero)
@@ -226,6 +233,7 @@ pub fn build(planned: Vec<Planned>, flush: bool, config: &Config) {
                 bar,
                 background: config.appearance.bar_color.0,
                 aero,
+                backdrop,
                 task_monitor: config.tasks.per_monitor.then_some(plan.monitor_rect),
                 hover: None,
                 tray_hover: None,
@@ -269,7 +277,28 @@ pub fn build(planned: Vec<Planned>, flush: bool, config: &Config) {
         unsafe {
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         }
+        follow_backdrop(hwnd);
     }
+}
+
+/// Keeps the backdrop on the bar's own strip and right under its window.
+fn follow_backdrop(hwnd: HWND) {
+    let found = BARS.with_borrow(|bars| {
+        let entry = bars.iter().find(|b| b.hwnd == hwnd)?;
+        Some((entry.backdrop?, entry.bar.edge(), entry.overhang))
+    });
+    let Some((backdrop, edge, overhang)) = found else {
+        return;
+    };
+    let origin = bar_screen_origin(hwnd, edge);
+    let (width, height) = bar_client_size(hwnd, edge, overhang);
+    let rect = RECT {
+        left: origin.x,
+        top: origin.y,
+        right: origin.x + width as i32,
+        bottom: origin.y + height as i32,
+    };
+    jtb_win::glass::place_backdrop(backdrop, hwnd, rect);
 }
 
 fn create_window(plan: &Planned, renderer_kind: RendererKind) -> Result<HWND> {
@@ -308,10 +337,14 @@ pub fn destroy_all() {
         hwnd,
         bar,
         renderer,
+        backdrop,
         ..
     } in bars
     {
         drop(renderer);
+        if let Some(backdrop) = backdrop {
+            jtb_win::glass::destroy_backdrop(backdrop);
+        }
         jtb_win::dragdrop::revoke(hwnd);
         bar.remove();
         unsafe {
@@ -1839,6 +1872,7 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                 if let Some(bar) = bar.filter(|_| !fullscreen_active()) {
                     bar.window_pos_changed();
                 }
+                follow_backdrop(hwnd);
                 DefWindowProcW(hwnd, msg, wparam, lparam)
             }
             WM_LBUTTONDOWN => {
