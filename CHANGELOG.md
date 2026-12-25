@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.10.0](https://github.com/non7top/justthebar/compare/v0.9.0...v0.10.0) (2026-12-25)
+
+
+### Features
+
+* **app:** frame the previews like the panel, delay their closing and use two columns for many ([71b0bf4](https://github.com/non7top/justthebar/commit/71b0bf459778044d4055272c7c729b1a86433819))
+* **app:** frame the window previews like the panel and use two columns for many ([92a7a22](https://github.com/non7top/justthebar/commit/92a7a2226261906fe0da29496f3663d4b1fea6ea))
+* **app:** show live window previews when hovering a task button ([002a2f6](https://github.com/non7top/justthebar/commit/002a2f6a8994b00f07b26674fbed34f9405ab59c))
+* **app:** show live window previews when hovering a task button ([a52d6c8](https://github.com/non7top/justthebar/commit/a52d6c8cbc94851de487579b712bcf24bff37d73))
+* **ui:** add an aero glass option with blur behind the bar ([dba241b](https://github.com/non7top/justthebar/commit/dba241bec2425d0a652d91b0dfb298bfd3126e7f))
+* **ui:** add an aero glass option with blur behind the bar ([6226b35](https://github.com/non7top/justthebar/commit/6226b35e2f119d4345f00c75c7a043b6d24ba719))
+* **ui:** light the hovered task button like Windows 7 ([e9692bf](https://github.com/non7top/justthebar/commit/e9692bf3baeb4cd7f12b70dbdd852066e1eabf2d))
+* **ui:** make aero clear glass so that text behind the bar stays readable ([faaabd9](https://github.com/non7top/justthebar/commit/faaabd9eb9037ecbdbbfbc93692f6da90714e3e2))
+* **ui:** remove the lens effects from the 3d renderer ([f0c2123](https://github.com/non7top/justthebar/commit/f0c2123c21512e6e8105125e6080492ddf573028))
+* **ui:** replace the 3d lens effects with rounded buttons and a Win7 hover ([7eb3e96](https://github.com/non7top/justthebar/commit/7eb3e96fc99b4496c549137078bca5b8b14d15db))
+* **ui:** round the corners of task buttons ([075c580](https://github.com/non7top/justthebar/commit/075c580a31da5b0530b657d5b00aaecc011c9bfb))
+
+
+### Bug Fixes
+
+* **ui:** fade the aero sheen on side bars instead of splitting them in half ([0b5582f](https://github.com/non7top/justthebar/commit/0b5582f5cfcbf8b4a54d2f36409fcdd86ad2f2e2))
+* **ui:** give the preview popup a fading sheen instead of a half-height gloss ([a33c93f](https://github.com/non7top/justthebar/commit/a33c93f70ae40c8e75995618a163ef94b2a221a5))
+* **ui:** keep the aero blur on the bar's own strip in the 3d renderer ([4896151](https://github.com/non7top/justthebar/commit/48961518e698d7a276be125fce39421e1a9e110e))
+* **ui:** tone down the hover light and frame the button like Win7 ([b7830bc](https://github.com/non7top/justthebar/commit/b7830bca030ad2393b807ad9d07abf79454068d5))
+* **ui:** tone down the hover light and frame the button like Win7 ([22932cb](https://github.com/non7top/justthebar/commit/22932cbe1d6264fda620a7c1a87c7d7529e3f709))
+
 ## [0.9.0](https://github.com/non7top/justthebar/compare/v0.8.0...v0.9.0) (2026-12-25)
 
 
