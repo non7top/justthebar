@@ -84,6 +84,17 @@ pub enum RendererKind {
     D3d,
 }
 
+/// Who draws what shows through an aero bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GlassKind {
+    /// Sharp see-through.
+    #[default]
+    Clear,
+    /// The old blur-behind request, which tools such as DWMBlurGlass turn into real glass.
+    System,
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Appearance {
@@ -91,6 +102,7 @@ pub struct Appearance {
     pub renderer: RendererKind,
     /// Translucent bar with what is behind it showing through.
     pub aero: bool,
+    pub glass: GlassKind,
 }
 
 impl Default for Appearance {
@@ -99,6 +111,7 @@ impl Default for Appearance {
             bar_color: HexColor(Color::rgb(23.0 / 255.0, 26.0 / 255.0, 31.0 / 255.0)),
             renderer: RendererKind::D2d,
             aero: false,
+            glass: GlassKind::Clear,
         }
     }
 }

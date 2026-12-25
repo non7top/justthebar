@@ -254,7 +254,10 @@ pub fn hot_tint(icon: &Icon) -> Color {
 }
 
 /// How much of the bar color covers what is behind an Aero bar.
-const AERO_TINT: f32 = 0.55;
+const AERO_TINT: f32 = 0.2;
+
+/// White laid over the glass at its brightest; more of it reads as fog.
+const AERO_SHEEN: f32 = 0.04;
 
 /// Strips that make up the sheen of a side bar.
 const AERO_STRIPS: u32 = 32;
@@ -318,7 +321,7 @@ impl Scene {
                     bottom: (height / 2.0).round(),
                     ..bar
                 },
-                color: white(0.10),
+                color: white(AERO_SHEEN),
                 round: None,
             }]
         } else {
@@ -331,7 +334,7 @@ impl Scene {
                         right: border(i + 1),
                         ..bar
                     },
-                    color: white(0.10 * (1.0 - i as f32 / AERO_STRIPS as f32)),
+                    color: white(AERO_SHEEN * (1.0 - i as f32 / AERO_STRIPS as f32)),
                     round: None,
                 })
                 .collect()
