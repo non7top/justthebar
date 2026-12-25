@@ -94,18 +94,18 @@ unsafe fn draw_hot_track(target: &ID2D1RenderTarget, hot: &HotTrack) -> Result<(
         radiusY: (hot.radius - inset).max(0.0),
     };
     unsafe {
-        // Near white under the pointer, the icon's color around it, gone at the edge.
-        let lift = |v: f32| v + (1.0 - v) * 0.6;
+        // Pale under the pointer, the icon's color around it, gone at the edge.
+        let lift = |v: f32| v + (1.0 - v) * 0.3;
         let tint = hot.tint;
         let core = Color {
             r: lift(tint.r),
             g: lift(tint.g),
             b: lift(tint.b),
-            a: 0.85,
+            a: 0.55,
         };
         let stops = [
             (0.0, core),
-            (0.45, Color { a: 0.55, ..tint }),
+            (0.45, Color { a: 0.28, ..tint }),
             (1.0, Color { a: 0.0, ..tint }),
         ]
         .map(|(position, c)| D2D1_GRADIENT_STOP {
@@ -125,7 +125,7 @@ unsafe fn draw_hot_track(target: &ID2D1RenderTarget, hot: &HotTrack) -> Result<(
         let brush = target.CreateRadialGradientBrush(&glow, None, &stops)?;
         target.FillRoundedRectangle(&shape(0.0), &brush);
 
-        let gloss = target.CreateSolidColorBrush(&white(0.14), None)?;
+        let gloss = target.CreateSolidColorBrush(&white(0.07), None)?;
         let half = D2D_RECT_F {
             bottom: hot.bounds.top + (height / 2.0).round(),
             ..rect(hot.bounds)
@@ -134,8 +134,17 @@ unsafe fn draw_hot_track(target: &ID2D1RenderTarget, hot: &HotTrack) -> Result<(
         target.FillRoundedRectangle(&shape(0.0), &gloss);
         target.PopAxisAlignedClip();
 
-        let rim = target.CreateSolidColorBrush(&white(0.55), None)?;
-        target.DrawRoundedRectangle(&shape(hot.line / 2.0), &rim, hot.line, None);
+        // Win7 frames the button twice: a dark line outside, a faint light one inside it.
+        let black = Color {
+            r: 0.0,
+            g: 0.0,
+            b: 0.0,
+            a: 0.45,
+        };
+        let outer = target.CreateSolidColorBrush(&color(black), None)?;
+        target.DrawRoundedRectangle(&shape(hot.line * 0.5), &outer, hot.line, None);
+        let inner = target.CreateSolidColorBrush(&white(0.28), None)?;
+        target.DrawRoundedRectangle(&shape(hot.line * 1.5), &inner, hot.line, None);
     }
     Ok(())
 }
