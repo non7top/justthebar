@@ -83,6 +83,12 @@ pub const SCHEMA: &[OptionSpec] = &[
         default: "2d",
     },
     OptionSpec {
+        path: "appearance.aero",
+        kind: Kind::Bool,
+        description: "Aero glass: a translucent bar with the desktop blurred behind it.",
+        default: "false",
+    },
+    OptionSpec {
         path: "tasks.per_monitor",
         kind: Kind::Bool,
         description: "Each bar lists only the windows on its own monitor.",

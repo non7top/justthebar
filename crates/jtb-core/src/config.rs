@@ -89,6 +89,8 @@ pub enum RendererKind {
 pub struct Appearance {
     pub bar_color: HexColor,
     pub renderer: RendererKind,
+    /// Translucent bar with the desktop blurred behind it.
+    pub aero: bool,
 }
 
 impl Default for Appearance {
@@ -96,6 +98,7 @@ impl Default for Appearance {
         Appearance {
             bar_color: HexColor(Color::rgb(23.0 / 255.0, 26.0 / 255.0, 31.0 / 255.0)),
             renderer: RendererKind::D2d,
+            aero: false,
         }
     }
 }

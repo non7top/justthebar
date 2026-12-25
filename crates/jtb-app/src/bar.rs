@@ -77,6 +77,7 @@ struct BarWindow {
     index: usize,
     bar: AppBar,
     background: Color,
+    aero: bool,
     /// Show only the windows on this monitor; `None` shows all.
     task_monitor: Option<RECT>,
     /// Button under the mouse, and whether a `WM_MOUSELEAVE` is already requested.
@@ -199,11 +200,15 @@ pub fn build(planned: Vec<Planned>, flush: bool, config: &Config) {
             plan.config.edge,
             jtb_win::explorer::work_area()
         ));
+        // Without the blur the bar stays opaque: clear glass would leave the titles unreadable.
+        let aero = config.appearance.aero
+            && jtb_win::glass::blur_behind(hwnd)
+                .map_err(|e| log(&format!("aero: {e}")))
+                .is_ok();
         let (width, height) = client_size(hwnd);
         let created: Result<Box<dyn Renderer>> = match renderer_kind {
-            RendererKind::D2d => {
-                D2dRenderer::new(hwnd, width, height).map(|r| Box::new(r) as Box<dyn Renderer>)
-            }
+            RendererKind::D2d => D2dRenderer::new(hwnd, width, height, aero)
+                .map(|r| Box::new(r) as Box<dyn Renderer>),
             RendererKind::D3d => D3dRenderer::new(hwnd, width, height, plan.config.edge, overhang)
                 .map(|r| Box::new(r) as Box<dyn Renderer>),
         };
@@ -220,6 +225,7 @@ pub fn build(planned: Vec<Planned>, flush: bool, config: &Config) {
                 index: plan.index,
                 bar,
                 background: config.appearance.bar_color.0,
+                aero,
                 task_monitor: config.tasks.per_monitor.then_some(plan.monitor_rect),
                 hover: None,
                 tray_hover: None,
@@ -917,6 +923,9 @@ fn paint(hwnd: HWND, bar: AppBar) {
         &tray_views,
         &widget_views,
     );
+    if BARS.with_borrow(|bars| bars.iter().any(|b| b.hwnd == hwnd && b.aero)) {
+        scene.apply_aero(bar.edge(), width as f32, height as f32, scale);
+    }
     let mut timer_edge = None;
     let mut start_lens = start_lens_from_drag;
     with_renderer(hwnd, |r| {

@@ -14,6 +14,7 @@ use windows::Win32::Graphics::Direct2D::{
     D2D1_ANTIALIAS_MODE_ALIASED, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_PROPERTIES,
     D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_FACTORY_TYPE_SINGLE_THREADED,
     D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_PRESENT_OPTIONS_NONE, D2D1_RENDER_TARGET_PROPERTIES,
+    D2D1_TEXT_ANTIALIAS_MODE_DEFAULT, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED,
@@ -228,6 +229,12 @@ impl ScenePainter {
         let ss = self.supersample;
         unsafe {
             target.BeginDraw();
+            // ClearType needs an opaque surface under the text.
+            target.SetTextAntialiasMode(if scene.background.a < 1.0 {
+                D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE
+            } else {
+                D2D1_TEXT_ANTIALIAS_MODE_DEFAULT
+            });
             target.Clear(Some(&color(scene.background)));
             for fill in &scene.fills {
                 let brush = target.CreateSolidColorBrush(&color(fill.color), None)?;
@@ -292,11 +299,19 @@ pub struct D2dRenderer {
 }
 
 impl D2dRenderer {
-    pub fn new(hwnd: HWND, width: u32, height: u32) -> Result<D2dRenderer> {
+    /// `translucent` keeps the alpha of the scene, for a window with blur behind it.
+    pub fn new(hwnd: HWND, width: u32, height: u32, translucent: bool) -> Result<D2dRenderer> {
         unsafe {
             let factory: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
+            let mut props = D2D1_RENDER_TARGET_PROPERTIES::default();
+            if translucent {
+                props.pixelFormat = D2D1_PIXEL_FORMAT {
+                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                };
+            }
             let target = factory.CreateHwndRenderTarget(
-                &D2D1_RENDER_TARGET_PROPERTIES::default(),
+                &props,
                 &D2D1_HWND_RENDER_TARGET_PROPERTIES {
                     hwnd,
                     pixelSize: D2D_SIZE_U { width, height },

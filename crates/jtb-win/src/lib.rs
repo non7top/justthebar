@@ -4,6 +4,7 @@ pub mod dragdrop;
 pub mod explorer;
 pub mod flyout;
 pub mod fullscreen;
+pub mod glass;
 pub mod glyph;
 pub mod hookdll;
 pub mod langmenu;
