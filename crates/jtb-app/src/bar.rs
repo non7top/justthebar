@@ -1488,7 +1488,13 @@ fn show_preview(hwnd: HWND, bar: AppBar) {
         bottom: origin.y + row.bottom as i32,
     };
     let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
-    jtb_win::preview::show(&windows, anchor, bar.edge(), scale, crate::pick_window);
+    let style = BARS.with_borrow(|bars| {
+        bars.iter()
+            .find(|b| b.hwnd == hwnd)
+            .map(|b| (b.background, b.aero))
+    });
+    let (background, aero) = style.unwrap_or_else(|| (background_of(hwnd), false));
+    crate::preview::show(&windows, anchor, bar.edge(), scale, background, aero);
 }
 
 /// Restarts the wait for previews; open ones move to the new button at once.
