@@ -1245,6 +1245,23 @@ fn launch_click(click: &Click, pins: &[PinConfig]) {
 }
 
 /// A click of `button` on the `index`th button of the bar on `monitor`.
+/// The windows a button stands for: its own, or all of a group's.
+pub fn row_windows(monitor: Option<RECT>, index: usize) -> Vec<isize> {
+    let config = current_config();
+    let pins = effective_pins(&config);
+    match build_bar(monitor, &config, &pins).into_iter().nth(index) {
+        Some((_, Click::Window { id, .. })) => vec![id],
+        Some((_, Click::Header { windows, .. })) => windows,
+        _ => Vec::new(),
+    }
+}
+
+/// Brings up the window whose preview was clicked.
+pub fn pick_window(id: isize) {
+    let note = tasks::activate_or_minimize(id, false);
+    log(&format!("preview: window {id}: {note}"));
+}
+
 pub fn click_row(monitor: Option<RECT>, index: usize, button: Button) {
     let config = current_config();
     let pins = effective_pins(&config);

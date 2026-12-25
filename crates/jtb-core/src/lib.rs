@@ -7,6 +7,7 @@ pub mod drag;
 pub mod grouping;
 pub mod icon;
 pub mod layout;
+pub mod preview;
 pub mod scene;
 pub mod scroll;
 pub mod settings;
