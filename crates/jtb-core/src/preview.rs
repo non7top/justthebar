@@ -117,7 +117,8 @@ pub fn preview_scene(
     };
     let (width, height) = (layout.width, layout.height);
     if aero {
-        scene.apply_aero(Edge::Bottom, width, height, scale);
+        // A side bar's fading sheen: the half-height gloss shows as a hard line on a tall popup.
+        scene.apply_aero(Edge::Right, width, height, scale);
     }
     let shade = |v, a| Color {
         r: v,
