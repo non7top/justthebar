@@ -206,6 +206,76 @@ pub struct Scene {
     pub lenses: Vec<LensParams>,
 }
 
+/// How much of the bar color covers the blurred desktop on an Aero bar.
+const AERO_TINT: f32 = 0.55;
+
+/// Strips that make up the sheen of a side bar.
+const AERO_STRIPS: u32 = 32;
+
+impl Scene {
+    /// Turns the flat background into glass: tinted, a gloss on the upper half (a sheen fading
+    /// from the left on a side bar) and a bright line on the edge that faces the desktop. The blur itself is the window's.
+    pub fn apply_aero(&mut self, edge: Edge, width: f32, height: f32, scale: f32) {
+        self.background.a = AERO_TINT;
+        let bar = Rect {
+            left: 0.0,
+            top: 0.0,
+            right: width,
+            bottom: height,
+        };
+        let line = scale.round().max(1.0);
+        let shine = match edge {
+            Edge::Bottom => Rect {
+                bottom: line,
+                ..bar
+            },
+            Edge::Top => Rect {
+                top: height - line,
+                ..bar
+            },
+            Edge::Right => Rect { right: line, ..bar },
+            Edge::Left => Rect {
+                left: width - line,
+                ..bar
+            },
+        };
+        let white = |a| Color {
+            r: 1.0,
+            g: 1.0,
+            b: 1.0,
+            a,
+        };
+        let mut glass: Vec<Fill> = if edge.is_horizontal() {
+            vec![Fill {
+                rect: Rect {
+                    bottom: (height / 2.0).round(),
+                    ..bar
+                },
+                color: white(0.10),
+            }]
+        } else {
+            // Whole-pixel borders, so that neighbouring strips leave no seam.
+            let border = |i: u32| (width * 0.7 * i as f32 / AERO_STRIPS as f32).round();
+            (0..AERO_STRIPS)
+                .map(|i| Fill {
+                    rect: Rect {
+                        left: border(i),
+                        right: border(i + 1),
+                        ..bar
+                    },
+                    color: white(0.10 * (1.0 - i as f32 / AERO_STRIPS as f32)),
+                })
+                .collect()
+        };
+        glass.push(Fill {
+            rect: shine,
+            color: white(0.35),
+        });
+        // First, so that buttons and icons are drawn over the glass.
+        self.fills.splice(0..0, glass);
+    }
+}
+
 /// How faint a minimized window's icon and title are drawn.
 const MINIMIZED_OPACITY: f32 = 0.5;
 
@@ -1273,5 +1343,31 @@ mod tests {
             .fills
             .iter()
             .any(|f| f.color.g > 0.8 && f.color.r < 0.3));
+    }
+
+    #[test]
+    fn aero_glass_goes_under_the_content_and_shines_toward_the_desktop() {
+        for (edge, shine) in [
+            (Edge::Bottom, (0.0, 0.0, 200.0, 2.0)),
+            (Edge::Top, (0.0, 38.0, 200.0, 40.0)),
+            (Edge::Right, (0.0, 0.0, 2.0, 40.0)),
+            (Edge::Left, (198.0, 0.0, 200.0, 40.0)),
+        ] {
+            let bg = Color::rgb(0.1, 0.1, 0.1);
+            let mut scene = build_scene(edge, 200.0, 40.0, 2.0, bg, (1, 2), &[], &[]);
+            let content = scene.fills.clone();
+            scene.apply_aero(edge, 200.0, 40.0, 2.0);
+            assert!(scene.background.a < 1.0);
+            let glass = scene.fills.len() - content.len();
+            let r = scene.fills[glass - 1].rect;
+            assert_eq!((r.left, r.top, r.right, r.bottom), shine, "{edge:?}");
+            assert_eq!(scene.fills[glass..], content[..]);
+            if !edge.is_horizontal() {
+                for pair in scene.fills[..glass - 1].windows(2) {
+                    assert_eq!(pair[0].rect.right, pair[1].rect.left);
+                    assert!(pair[0].color.a > pair[1].color.a);
+                }
+            }
+        }
     }
 }
