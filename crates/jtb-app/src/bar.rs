@@ -984,32 +984,53 @@ fn paint(hwnd: HWND, bar: AppBar) {
         };
         if !bounds.is_empty() {
             rippling |= group.folding || at < jtb_core::intro::duration_ms(bounds.len());
-            // What follows the group moves with its room. After the ripple, which would
-            // take anything moved over a group button for a part of it.
-            let below = row_rects.get(end..).filter(|rows| !rows.is_empty());
-            if let (Some(below), Some(top)) = (below, row_rects.get(first)) {
-                let closed = if group.folding {
-                    jtb_core::intro::follow(bounds.len(), group.elapsed)
-                } else {
-                    1.0 - jtb_core::intro::room(bounds.len(), at)
-                };
-                let (next, last) = (below[0], below[below.len() - 1]);
-                let region = jtb_core::scene::Rect {
-                    left: next.left,
-                    top: next.top,
-                    right: last.right,
-                    bottom: last.bottom,
-                };
-                jtb_core::intro::ripple_over(&mut scene, &bounds, at, scale);
-                let (dx, dy) = if bar.edge().is_horizontal() {
-                    ((top.left - next.left) * closed, 0.0)
-                } else {
-                    (0.0, (top.top - next.top) * closed)
-                };
-                jtb_core::intro::slide(&mut scene, region, dx.round(), dy.round());
+            jtb_core::intro::ripple_over(&mut scene, &bounds, at, scale);
+            // How far the bar is towards its folded layout, where full bars have taller rows.
+            let closed = if group.folding {
+                jtb_core::intro::follow(bounds.len(), group.elapsed)
             } else {
-                jtb_core::intro::ripple_over(&mut scene, &bounds, at, scale);
-            }
+                1.0 - jtb_core::intro::room(bounds.len(), at)
+            };
+            let folded = layout_for(hwnd, bar, views.len() - bounds.len()).rows;
+            let from: Vec<_> = views
+                .iter()
+                .zip(&row_rects)
+                .map(|(view, row)| row_rect(bar.edge(), *row, view.child, scale))
+                .collect();
+            let moved = |i: usize, j: usize| {
+                let to = folded.get(j).copied().unwrap_or(row_rects[i]);
+                let to = row_rect(bar.edge(), to, views[i].child, scale);
+                jtb_core::intro::between(from[i], to, closed)
+            };
+            // The group's own buttons keep their size and stay behind its header.
+            let header = first.saturating_sub(1);
+            let (dx, dy) = from.get(header).map_or((0.0, 0.0), |was| {
+                let now = moved(header, header);
+                if bar.edge().is_horizontal() {
+                    (now.right - was.right, 0.0)
+                } else {
+                    (0.0, now.bottom - was.bottom)
+                }
+            });
+            let to: Vec<_> = (0..from.len())
+                .map(|i| {
+                    if i < first {
+                        moved(i, i)
+                    } else if i >= end {
+                        moved(i, i - (end - first))
+                    } else {
+                        jtb_core::scene::Rect {
+                            left: from[i].left + dx,
+                            top: from[i].top + dy,
+                            right: from[i].right + dx,
+                            bottom: from[i].bottom + dy,
+                        }
+                    }
+                })
+                .collect();
+            // After the ripple, which would take anything moved over a group button for a part
+            // of it.
+            jtb_core::intro::relayout(&mut scene, &from, &to);
         }
     }
     // The ripple has the hover light while it plays.
@@ -1197,6 +1218,12 @@ enum Hit {
 }
 
 fn layout_of(hwnd: HWND, bar: AppBar) -> BarLayout {
+    let count = crate::bar_views(task_monitor_of(hwnd)).len();
+    layout_for(hwnd, bar, count)
+}
+
+/// The layout the bar would have with `count` buttons.
+fn layout_for(hwnd: HWND, bar: AppBar, count: usize) -> BarLayout {
     let (width, height) = client_size(hwnd);
     let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
     let views = crate::bar_views(task_monitor_of(hwnd));
@@ -1214,7 +1241,7 @@ fn layout_of(hwnd: HWND, bar: AppBar) -> BarLayout {
         width as f32,
         height as f32,
         scale,
-        views.len(),
+        count,
         start_art_size(&views),
         tray.len(),
         &plan,

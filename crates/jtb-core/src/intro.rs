@@ -93,33 +93,68 @@ pub fn follow(buttons: usize, elapsed: f32) -> f32 {
     }
 }
 
-/// Moves everything drawn within `region` by (`dx`, `dy`).
-pub fn slide(scene: &mut Scene, region: Rect, dx: f32, dy: f32) {
-    let moved = |r: Rect| Rect {
-        left: r.left + dx,
-        top: r.top + dy,
-        right: r.right + dx,
-        bottom: r.bottom + dy,
+/// `from` part of the way to `to`; past 1 or below 0 it goes on in the same line.
+pub fn between(from: Rect, to: Rect, part: f32) -> Rect {
+    let at = |a: f32, b: f32| a + (b - a) * part;
+    Rect {
+        left: at(from.left, to.left),
+        top: at(from.top, to.top),
+        right: at(from.right, to.right),
+        bottom: at(from.bottom, to.bottom),
+    }
+}
+
+/// Moves what is drawn on each row of `from` to the row of `to` with the same index: fills and
+/// titles are stretched with it, icons only follow its middle. What is on no row stays.
+pub fn relayout(scene: &mut Scene, from: &[Rect], to: &[Rect]) {
+    let rows = || from.iter().copied().zip(to.iter().copied());
+    let mapped = |r: Rect, old: Rect, new: Rect| {
+        let x = (new.right - new.left) / (old.right - old.left).max(1.0);
+        let y = (new.bottom - new.top) / (old.bottom - old.top).max(1.0);
+        Rect {
+            left: new.left + (r.left - old.left) * x,
+            top: new.top + (r.top - old.top) * y,
+            right: new.left + (r.right - old.left) * x,
+            bottom: new.top + (r.bottom - old.top) * y,
+        }
     };
     for fill in &mut scene.fills {
-        // Not the glass, which is larger than the region and only centred in it.
         let r = fill.rect;
-        if r.left >= region.left - 0.5
-            && r.top >= region.top - 0.5
-            && r.right <= region.right + 0.5
-            && r.bottom <= region.bottom + 0.5
-        {
-            fill.rect = moved(r);
+        // Within a row, unlike the glass, which only has its middle on one.
+        let on = rows().find(|(old, _)| {
+            r.left >= old.left - 0.5
+                && r.top >= old.top - 0.5
+                && r.right <= old.right + 0.5
+                && r.bottom <= old.bottom + 0.5
+        });
+        if let Some((old, new)) = on {
+            fill.rect = mapped(r, old, new);
             if let Some(round) = fill.round.as_mut() {
-                round.bounds = moved(round.bounds);
+                round.bounds = mapped(round.bounds, old, new);
             }
         }
     }
-    for draw in scene.icons.iter_mut().filter(|d| contains(region, d.rect)) {
-        draw.rect = moved(draw.rect);
+    for draw in &mut scene.icons {
+        if let Some((old, new)) = rows().find(|(old, _)| contains(*old, draw.rect)) {
+            let dx = ((new.left + new.right) - (old.left + old.right)) / 2.0;
+            let dy = ((new.top + new.bottom) - (old.top + old.bottom)) / 2.0;
+            draw.rect = Rect {
+                left: draw.rect.left + dx,
+                top: draw.rect.top + dy,
+                right: draw.rect.right + dx,
+                bottom: draw.rect.bottom + dy,
+            };
+        }
     }
-    for label in scene.labels.iter_mut().filter(|l| contains(region, l.rect)) {
-        label.rect = moved(label.rect);
+    for label in &mut scene.labels {
+        if let Some((old, new)) = rows().find(|(old, _)| contains(*old, label.rect)) {
+            label.rect = mapped(label.rect, old, new);
+        }
+    }
+    if let Some(hot) = scene.hot.as_mut() {
+        if let Some((old, new)) = rows().find(|(old, _)| contains(*old, hot.bounds)) {
+            hot.bounds = mapped(hot.bounds, old, new);
+        }
     }
 }
 
@@ -316,12 +351,15 @@ mod tests {
     }
 
     #[test]
-    fn sliding_moves_what_is_in_the_region_and_not_the_glass() {
+    fn rows_move_and_stretch_and_the_glass_stays() {
         let (mut s, buttons) = scene();
-        slide(&mut s, buttons[1], 0.0, -5.0);
+        let to = between(buttons[1], rect(10.0, 40.0), 0.5);
+        assert_eq!(to, rect(15.0, 40.0));
+        relayout(&mut s, &buttons, &[buttons[0], to]);
         assert_eq!(s.fills[0].rect, rect(0.0, 200.0));
         assert_eq!(s.fills[1].rect, buttons[0]);
-        assert_eq!(s.fills[2].rect, rect(15.0, 35.0));
+        assert_eq!(s.fills[2].rect, to);
+        assert_eq!(s.fills[2].round.map(|r| r.bounds), Some(to));
     }
 
     #[test]
