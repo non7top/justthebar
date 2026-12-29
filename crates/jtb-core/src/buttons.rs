@@ -7,7 +7,7 @@ const CLOCK_SHORT: f32 = 30.0;
 const BUTTON_MAX_LONG: f32 = 180.0;
 const BUTTON_VERTICAL_LONG: f32 = 30.0;
 const PAD: f32 = 4.0;
-const GAP: f32 = 2.0;
+pub(crate) const GAP: f32 = 2.0;
 /// How far a window under a group header is indented on side bars.
 const CHILD_INDENT: f32 = 10.5;
 /// Side of one notification area cell, and of the icon in it.

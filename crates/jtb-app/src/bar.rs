@@ -1,13 +1,15 @@
 use std::cell::{Cell, RefCell};
+use std::ops::Range;
 
 use jtb_core::buttons::{
     bar_layout_with_plan, close_rect, hit_test, plan_widgets, row_rect, tray_icon_rect, BarLayout,
 };
 use jtb_core::config::{BarConfig, Button, Config, GlassKind, RendererKind, TitleScroll};
 use jtb_core::drag::{drag_block_range, DragSprings};
+use jtb_core::intro::Motion;
 use jtb_core::layout::{corner_insets, edge_offsets, Slot};
 use jtb_core::scene::{
-    build_scene_with_widgets, hot_tint, start_art_size, ButtonView, Color, Drag, StartView,
+    build_scene_with_widgets, hot_tint, start_art_size, ButtonView, Color, Drag, Rect, StartView,
     HOT_PLAIN,
 };
 use jtb_core::scroll::TitleScroller;
@@ -44,6 +46,7 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 const VK_ESCAPE: usize = 0x1B;
 const TIMER_START_FADE: usize = 1;
 const TIMER_INTRO: usize = 8;
+const TIMER_GROUP: usize = 9;
 const INTRO_TICK_MS: u32 = 15;
 /// The most one tick advances the ripple, so that a stall pauses it instead of skipping ahead.
 const INTRO_MAX_STEP_MS: f32 = 30.0;
@@ -259,6 +262,10 @@ pub fn build(planned: Vec<Planned>, flush: bool, config: &Config) {
         unsafe {
             if INTRO.get().is_some() {
                 SetTimer(Some(hwnd), TIMER_INTRO, INTRO_TICK_MS, None);
+            }
+            // A bar made again in the middle of a fold still has to finish it.
+            if !GROUP_MOTIONS.with_borrow(Vec::is_empty) {
+                SetTimer(Some(hwnd), TIMER_GROUP, INTRO_TICK_MS, None);
             }
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         }
@@ -483,6 +490,133 @@ fn intro_tick(hwnd: HWND) {
         }
         let _ = InvalidateRect(Some(hwnd), None, false);
     }
+}
+
+/// One group whose buttons are folding or unfolding.
+struct GroupMotion {
+    key: String,
+    motion: Motion,
+    last: Option<std::time::Instant>,
+    /// The most of the group's buttons on any bar.
+    count: usize,
+}
+
+thread_local! {
+    static GROUP_MOTIONS: RefCell<Vec<GroupMotion>> = const { RefCell::new(Vec::new()) };
+}
+
+fn bar_windows() -> Vec<HWND> {
+    BARS.with_borrow(|bars| bars.iter().map(|b| b.hwnd).collect())
+}
+
+fn animate_groups() {
+    for hwnd in bar_windows() {
+        unsafe {
+            SetTimer(Some(hwnd), TIMER_GROUP, INTRO_TICK_MS, None);
+            let _ = InvalidateRect(Some(hwnd), None, false);
+        }
+    }
+}
+
+/// Starts the group `key` folding or unfolding; false when no bar shows any of its buttons.
+pub fn ripple_group(key: &str, folding: bool) -> bool {
+    let count = bar_windows()
+        .iter()
+        .map(|&hwnd| crate::group_children(task_monitor_of(hwnd), key).len())
+        .max()
+        .unwrap_or(0);
+    if count == 0 {
+        return false;
+    }
+    GROUP_MOTIONS.with_borrow_mut(|motions| {
+        motions.push(GroupMotion {
+            key: key.to_string(),
+            motion: Motion::new(folding),
+            last: None,
+            count,
+        });
+    });
+    animate_groups();
+    true
+}
+
+/// Turns a moving group around where it is; false when it is not moving.
+pub fn reverse_group(key: &str) -> bool {
+    let turned = GROUP_MOTIONS.with_borrow_mut(|motions| {
+        let group = motions.iter_mut().find(|g| g.key == key)?;
+        group.motion.reverse(group.count);
+        Some(())
+    });
+    if turned.is_some() {
+        animate_groups();
+    }
+    turned.is_some()
+}
+
+fn group_tick(hwnd: HWND) {
+    let now = std::time::Instant::now();
+    let folded: Vec<String> = GROUP_MOTIONS.with_borrow_mut(|motions| {
+        let mut folded = Vec::new();
+        motions.retain_mut(|group| {
+            let step = group
+                .last
+                .map_or(0.0, |at| now.duration_since(at).as_secs_f32() * 1000.0);
+            group.motion.elapsed += step.min(INTRO_MAX_STEP_MS);
+            group.last = Some(now);
+            let done = group.motion.elapsed >= group.motion.length(group.count);
+            if done && group.motion.folding {
+                folded.push(group.key.clone());
+            }
+            !done
+        });
+        folded
+    });
+    for key in folded {
+        crate::finish_fold(&key);
+    }
+    unsafe {
+        if GROUP_MOTIONS.with_borrow(Vec::is_empty) {
+            let _ = KillTimer(Some(hwnd), TIMER_GROUP);
+        }
+        let _ = InvalidateRect(Some(hwnd), None, false);
+    }
+}
+
+/// The buttons of the moving groups on one bar, with each group's motion.
+fn moving_groups(monitor: Option<RECT>) -> Vec<(Range<usize>, Motion)> {
+    let moving: Vec<(String, Motion)> = GROUP_MOTIONS.with_borrow(|motions| {
+        let each = motions.iter().map(|g| (g.key.clone(), g.motion));
+        each.collect()
+    });
+    moving
+        .into_iter()
+        .map(|(key, motion)| (crate::group_children(monitor, &key), motion))
+        .filter(|(children, _)| !children.is_empty())
+        .collect()
+}
+
+/// Where the `rows` of a bar are drawn while the groups of `moving` move.
+fn moved_rows(
+    hwnd: HWND,
+    bar: AppBar,
+    rows: &[Rect],
+    moving: &[(Range<usize>, Motion)],
+) -> Vec<Rect> {
+    let groups: Vec<_> = moving
+        .iter()
+        .filter(|(g, _)| g.end <= rows.len())
+        .map(|(g, motion)| (g.clone(), motion.closed(g.len())))
+        .collect();
+    let left = jtb_core::intro::rows_left(rows.len(), &groups);
+    let layout = |count: f32| layout_for(hwnd, bar, (count as usize).max(2)).rows;
+    // Between two whole layouts, so that a squeezed bar resizes without a step.
+    let sample: Vec<_> = layout(left.floor())
+        .into_iter()
+        .zip(layout(left.ceil()))
+        .map(|(a, b)| jtb_core::intro::between(a, b, left.fract()))
+        .collect();
+    let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
+    jtb_core::intro::squeeze(rows, &sample, &groups, scale, bar.edge().is_horizontal())
 }
 
 /// True when reserving again has not given a bar its space back.
@@ -883,13 +1017,36 @@ fn paint(hwnd: HWND, bar: AppBar) {
             .collect();
         jtb_core::intro::ripple(&mut scene, &bounds, elapsed, scale);
     }
+    let moving = if intro.is_none() {
+        moving_groups(monitor)
+    } else {
+        Vec::new()
+    };
+    let mut rippling = intro.is_some();
+    if !moving.is_empty() {
+        let from: Vec<_> = views
+            .iter()
+            .zip(&row_rects)
+            .map(|(view, row)| row_rect(bar.edge(), *row, view.child, scale))
+            .collect();
+        for (children, motion) in &moving {
+            let Some(bounds) = from.get(children.clone()) else {
+                continue;
+            };
+            let at = motion.at(bounds.len());
+            rippling |= motion.folding || at < jtb_core::intro::duration_ms(bounds.len());
+            jtb_core::intro::ripple_over(&mut scene, bounds, at, scale);
+        }
+        // After the ripple, which would take anything moved over a group button for a part
+        // of it.
+        let to = moved_rows(hwnd, bar, &from, &moving);
+        jtb_core::intro::relayout(&mut scene, &from, &to);
+    }
     // The ripple has the hover light while it plays.
-    let lit = hover
-        .filter(|_| !dragging && intro.is_none())
-        .and_then(|i| {
-            let view = views.get(i).filter(|v| v.start.is_none())?;
-            Some((view, row_rects.get(i)?))
-        });
+    let lit = hover.filter(|_| !dragging && !rippling).and_then(|i| {
+        let view = views.get(i).filter(|v| v.start.is_none())?;
+        Some((view, row_rects.get(i)?))
+    });
     if let Some((view, row)) = lit {
         let at = BARS.with_borrow(|bars| {
             // A drag from another program hovers a button without a pointer of ours.
@@ -1070,6 +1227,12 @@ enum Hit {
 }
 
 fn layout_of(hwnd: HWND, bar: AppBar) -> BarLayout {
+    let count = crate::bar_views(task_monitor_of(hwnd)).len();
+    layout_for(hwnd, bar, count)
+}
+
+/// The layout the bar would have with `count` buttons.
+fn layout_for(hwnd: HWND, bar: AppBar, count: usize) -> BarLayout {
     let (width, height) = client_size(hwnd);
     let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
     let views = crate::bar_views(task_monitor_of(hwnd));
@@ -1087,7 +1250,7 @@ fn layout_of(hwnd: HWND, bar: AppBar) -> BarLayout {
         width as f32,
         height as f32,
         scale,
-        views.len(),
+        count,
         start_art_size(&views),
         tray.len(),
         &plan,
@@ -1159,6 +1322,18 @@ fn note_start_rect(hwnd: HWND, bar: AppBar) {
     });
 }
 
+/// The button under a point, where it is drawn now.
+fn hit_row(hwnd: HWND, bar: AppBar, rows: &[Rect], x: f32, y: f32) -> Option<usize> {
+    let moving = moving_groups(task_monitor_of(hwnd));
+    if moving.is_empty() {
+        return hit_test(rows, x, y);
+    }
+    // Rows sliding up are drawn over the buttons still going, so the last one wins.
+    let mut drawn = moved_rows(hwnd, bar, rows, &moving);
+    drawn.reverse();
+    hit_test(&drawn, x, y).map(|at| drawn.len() - 1 - at)
+}
+
 fn hit_at(hwnd: HWND, bar: AppBar, lparam: LPARAM) -> Hit {
     let (width, height) = client_size(hwnd);
     let (bx, by) = point_of(lparam);
@@ -1167,7 +1342,7 @@ fn hit_at(hwnd: HWND, bar: AppBar, lparam: LPARAM) -> Hit {
     let layout = layout_of(hwnd, bar);
     if let Some(at) = hit_test(&layout.tray, x, y) {
         Hit::Tray(at)
-    } else if let Some(at) = hit_test(&layout.rows, x, y) {
+    } else if let Some(at) = hit_row(hwnd, bar, &layout.rows, x, y) {
         Hit::Button(at)
     } else {
         let clock_fmt = crate::clock_format();
@@ -1946,6 +2121,10 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                 let before = hover_to(hwnd, None, None);
                 crate::tray_hover_events(before, None);
                 jtb_win::tooltip::hide();
+                LRESULT(0)
+            }
+            WM_TIMER if wparam.0 == TIMER_GROUP => {
+                group_tick(hwnd);
                 LRESULT(0)
             }
             WM_TIMER if wparam.0 == TIMER_INTRO => {
