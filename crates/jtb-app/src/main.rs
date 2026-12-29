@@ -2264,6 +2264,11 @@ extern "system" fn control_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
                         restart();
                         return LRESULT(0);
                     }
+                    if bar::topmost_stuck() && uptime() > RESTART_AFTER {
+                        log("zorder: a bar cannot be raised, restarting");
+                        restart();
+                        return LRESULT(0);
+                    }
                     if tray::follow_explorer() {
                         log("tray: Explorer restarted, took the tray role again");
                     }
