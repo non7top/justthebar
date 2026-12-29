@@ -304,14 +304,28 @@ pub fn destroy_all() {
     }
 }
 
-/// Explorer's taskbar and our bars are all topmost, so touching the taskbar raises it over a bar.
-pub fn keep_above_explorer() {
+/// Raises a bar that lost the topmost style, or that Explorer's taskbar (topmost too) went over.
+/// Returns a line for the log when the style was lost.
+pub fn keep_on_top() -> Option<String> {
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, GWL_EXSTYLE};
+    // The fullscreen grace period: the shell may still hold the bar at the bottom on purpose.
+    let settled = !fullscreen_active();
+    let mut lines = Vec::new();
     let hwnds: Vec<HWND> = BARS.with_borrow(|bars| bars.iter().map(|b| b.hwnd).collect());
     for &hwnd in &hwnds {
         if BEHIND_FULLSCREEN.with_borrow(|hidden| hidden.contains(&hwnd)) {
             continue;
         }
-        if jtb_win::explorer::tray_above(hwnd, &hwnds) {
+        let lost = settled
+            && unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32 & WS_EX_TOPMOST.0 == 0;
+        if lost {
+            lines.push(format!(
+                "zorder: bar {:#x} was not topmost, raised it; {}",
+                hwnd.0 as usize,
+                jtb_win::fullscreen::describe_foreground()
+            ));
+        }
+        if lost || jtb_win::explorer::tray_above(hwnd, &hwnds) {
             unsafe {
                 let _ = SetWindowPos(
                     hwnd,
@@ -325,6 +339,7 @@ pub fn keep_above_explorer() {
             }
         }
     }
+    (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
 /// Puts the bars on a monitor that a fullscreen window covers behind it, and back on top when
@@ -333,9 +348,7 @@ pub fn follow_fullscreen() -> Option<String> {
     use windows::Win32::Graphics::Gdi::{
         GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
     };
-    use windows::Win32::UI::WindowsAndMessaging::{
-        GetWindowLongPtrW, GWL_EXSTYLE, HWND_BOTTOM, WS_EX_TOPMOST,
-    };
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, GWL_EXSTYLE, HWND_BOTTOM};
     let hwnds: Vec<HWND> = BARS.with_borrow(|bars| bars.iter().map(|b| b.hwnd).collect());
     let covered = jtb_win::fullscreen::covered_monitor(&hwnds);
     let mut line = None;

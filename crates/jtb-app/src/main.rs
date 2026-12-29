@@ -2245,7 +2245,9 @@ extern "system" fn control_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
                     if let Some(line) = bar::follow_fullscreen() {
                         log(&line);
                     }
-                    bar::keep_above_explorer();
+                    if let Some(line) = bar::keep_on_top() {
+                        log(&line);
+                    }
                     if let Some(line) = bar::ensure_reserved() {
                         log(&line);
                     }
