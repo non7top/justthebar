@@ -44,6 +44,7 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 const VK_ESCAPE: usize = 0x1B;
 const TIMER_START_FADE: usize = 1;
 const TIMER_INTRO: usize = 8;
+const TIMER_GROUP: usize = 9;
 const INTRO_TICK_MS: u32 = 15;
 /// The most one tick advances the ripple, so that a stall pauses it instead of skipping ahead.
 const INTRO_MAX_STEP_MS: f32 = 30.0;
@@ -259,6 +260,10 @@ pub fn build(planned: Vec<Planned>, flush: bool, config: &Config) {
         unsafe {
             if INTRO.get().is_some() {
                 SetTimer(Some(hwnd), TIMER_INTRO, INTRO_TICK_MS, None);
+            }
+            // A bar made again in the middle of a fold still has to finish it.
+            if GROUP_RIPPLE.with_borrow(Option::is_some) {
+                SetTimer(Some(hwnd), TIMER_GROUP, INTRO_TICK_MS, None);
             }
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         }
@@ -480,6 +485,83 @@ fn intro_tick(hwnd: HWND) {
     unsafe {
         if INTRO.get().is_none() {
             let _ = KillTimer(Some(hwnd), TIMER_INTRO);
+        }
+        let _ = InvalidateRect(Some(hwnd), None, false);
+    }
+}
+
+/// The ripple of one group's buttons as it folds or unfolds.
+#[derive(Clone)]
+struct GroupRipple {
+    key: String,
+    folding: bool,
+    elapsed: f32,
+    last: Option<std::time::Instant>,
+    /// How long it plays on the bar with the most of the group's buttons.
+    length: f32,
+}
+
+thread_local! {
+    static GROUP_RIPPLE: RefCell<Option<GroupRipple>> = const { RefCell::new(None) };
+}
+
+/// Starts the ripple of the group `key`; false when no bar shows any of its buttons.
+pub fn ripple_group(key: &str, folding: bool) -> bool {
+    let hwnds: Vec<HWND> = BARS.with_borrow(|bars| bars.iter().map(|b| b.hwnd).collect());
+    let count = hwnds
+        .iter()
+        .map(|&hwnd| crate::group_children(task_monitor_of(hwnd), key).len())
+        .max()
+        .unwrap_or(0);
+    if count == 0 {
+        return false;
+    }
+    let length = if folding {
+        jtb_core::intro::wave_ms(count)
+    } else {
+        jtb_core::intro::duration_ms(count)
+    };
+    GROUP_RIPPLE.set(Some(GroupRipple {
+        key: key.to_string(),
+        folding,
+        elapsed: 0.0,
+        last: None,
+        length,
+    }));
+    for hwnd in hwnds {
+        unsafe {
+            SetTimer(Some(hwnd), TIMER_GROUP, INTRO_TICK_MS, None);
+            let _ = InvalidateRect(Some(hwnd), None, false);
+        }
+    }
+    true
+}
+
+/// Stops the ripple. Returns the group of a fold that was still to be completed.
+pub fn cancel_group_ripple() -> Option<String> {
+    GROUP_RIPPLE.take().filter(|r| r.folding).map(|r| r.key)
+}
+
+fn group_tick(hwnd: HWND) {
+    let finished = GROUP_RIPPLE.with_borrow_mut(|ripple| {
+        let r = ripple.as_mut()?;
+        let now = std::time::Instant::now();
+        let step = r
+            .last
+            .map_or(0.0, |at| now.duration_since(at).as_secs_f32() * 1000.0);
+        r.elapsed += step.min(INTRO_MAX_STEP_MS);
+        r.last = Some(now);
+        if r.elapsed < r.length {
+            return None;
+        }
+        ripple.take()
+    });
+    if let Some(done) = finished.filter(|r| r.folding) {
+        crate::finish_fold(&done.key);
+    }
+    unsafe {
+        if GROUP_RIPPLE.with_borrow(Option::is_none) {
+            let _ = KillTimer(Some(hwnd), TIMER_GROUP);
         }
         let _ = InvalidateRect(Some(hwnd), None, false);
     }
@@ -883,13 +965,32 @@ fn paint(hwnd: HWND, bar: AppBar) {
             .collect();
         jtb_core::intro::ripple(&mut scene, &bounds, elapsed, scale);
     }
+    let group = GROUP_RIPPLE
+        .with_borrow(Clone::clone)
+        .filter(|_| intro.is_none());
+    let mut rippling = intro.is_some();
+    if let Some(group) = group {
+        let children = crate::group_children(monitor, &group.key);
+        let bounds: Vec<_> = children
+            .filter_map(|i| Some((views.get(i)?, row_rects.get(i)?)))
+            .map(|(view, row)| row_rect(bar.edge(), *row, view.child, scale))
+            .collect();
+        // A fold is the first wave played backwards.
+        let at = if group.folding {
+            (jtb_core::intro::wave_ms(bounds.len()) - group.elapsed).max(0.0)
+        } else {
+            group.elapsed
+        };
+        if !bounds.is_empty() {
+            rippling |= group.folding || at < jtb_core::intro::duration_ms(bounds.len());
+            jtb_core::intro::ripple_over(&mut scene, &bounds, at, scale);
+        }
+    }
     // The ripple has the hover light while it plays.
-    let lit = hover
-        .filter(|_| !dragging && intro.is_none())
-        .and_then(|i| {
-            let view = views.get(i).filter(|v| v.start.is_none())?;
-            Some((view, row_rects.get(i)?))
-        });
+    let lit = hover.filter(|_| !dragging && !rippling).and_then(|i| {
+        let view = views.get(i).filter(|v| v.start.is_none())?;
+        Some((view, row_rects.get(i)?))
+    });
     if let Some((view, row)) = lit {
         let at = BARS.with_borrow(|bars| {
             // A drag from another program hovers a button without a pointer of ours.
@@ -1946,6 +2047,10 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                 let before = hover_to(hwnd, None, None);
                 crate::tray_hover_events(before, None);
                 jtb_win::tooltip::hide();
+                LRESULT(0)
+            }
+            WM_TIMER if wparam.0 == TIMER_GROUP => {
+                group_tick(hwnd);
                 LRESULT(0)
             }
             WM_TIMER if wparam.0 == TIMER_INTRO => {

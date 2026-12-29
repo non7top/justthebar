@@ -1218,7 +1218,41 @@ pub fn bar_views(monitor: Option<RECT>) -> Vec<ButtonView> {
         .collect()
 }
 
+/// Where the buttons under the header of group `key` are on the bar of `monitor`.
+pub fn group_children(monitor: Option<RECT>, key: &str) -> std::ops::Range<usize> {
+    let config = current_config();
+    let bar = build_bar(monitor, &config, &effective_pins(&config));
+    let header = bar
+        .iter()
+        .position(|(view, click)| view.header && click.key() == key);
+    let first = header.map_or(bar.len(), |at| at + 1);
+    let count = bar[first..]
+        .iter()
+        .take_while(|(view, _)| view.child)
+        .count();
+    first..first + count
+}
+
+/// Unfolds at once and then ripples the buttons in; folds only after they have rippled out.
 fn toggle_fold(key: &str) {
+    if let Some(pending) = bar::cancel_group_ripple() {
+        // A second click takes a fold back; another group's fold is completed first.
+        if pending == key {
+            bar::invalidate_all();
+            return;
+        }
+        finish_fold(&pending);
+    }
+    if UI_STATE.with_borrow(|s| s.folded.iter().any(|k| k == key)) {
+        finish_fold(key);
+        bar::ripple_group(key, false);
+    } else if !bar::ripple_group(key, true) {
+        finish_fold(key);
+    }
+}
+
+/// Changes the fold of a group for good.
+pub fn finish_fold(key: &str) {
     UI_STATE.with_borrow_mut(|s| s.toggle_fold(key));
     save_state();
     bar::invalidate_all();

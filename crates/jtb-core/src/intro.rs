@@ -32,7 +32,7 @@ fn step_ms(buttons: usize) -> f32 {
 }
 
 /// How long one of the first two runs takes to pass all the buttons.
-fn wave_ms(buttons: usize) -> f32 {
+pub fn wave_ms(buttons: usize) -> f32 {
     step_ms(buttons) * buttons.saturating_sub(1) as f32 + BUTTON_MS
 }
 
@@ -61,6 +61,20 @@ fn grow(rect: Rect, about: Rect, by: f32) -> Rect {
 /// Draws `scene` as it looks `elapsed` milliseconds into the ripple over `buttons`, in bar order.
 /// The clock, tray and widgets come in after the last button; fills off the buttons stay.
 pub fn ripple(scene: &mut Scene, buttons: &[Rect], elapsed: f32, scale: f32) {
+    // The first wave ends where the second starts; the rest follows the last button in.
+    let rest = ((elapsed - wave_ms(buttons.len())) / BUTTON_MS + 1.0).clamp(0.0, 1.0);
+    let off_buttons = |r: Rect| !buttons.iter().any(|&b| contains(b, r));
+    for draw in scene.icons.iter_mut().filter(|d| off_buttons(d.rect)) {
+        draw.opacity *= rest;
+    }
+    for label in scene.labels.iter_mut().filter(|l| off_buttons(l.rect)) {
+        label.opacity *= rest;
+    }
+    ripple_over(scene, buttons, elapsed, scale);
+}
+
+/// The ripple over some of the buttons, such as a group's, leaving everything else alone.
+pub fn ripple_over(scene: &mut Scene, buttons: &[Rect], elapsed: f32, scale: f32) {
     let step = step_ms(buttons.len());
     let second = wave_ms(buttons.len());
     let mut lit: Option<(f32, Rect)> = None;
@@ -103,15 +117,6 @@ pub fn ripple(scene: &mut Scene, buttons: &[Rect], elapsed: f32, scale: f32) {
         if swell > 0.01 && lit.is_none_or(|(most, _)| swell > most) {
             lit = Some((swell, grow(button, button, by)));
         }
-    }
-    // The first wave ends where the second starts; the rest follows the last button in.
-    let rest = ((elapsed - second) / BUTTON_MS + 1.0).clamp(0.0, 1.0);
-    let off_buttons = |r: Rect| !buttons.iter().any(|&b| contains(b, r));
-    for draw in scene.icons.iter_mut().filter(|d| off_buttons(d.rect)) {
-        draw.opacity *= rest;
-    }
-    for label in scene.labels.iter_mut().filter(|l| off_buttons(l.rect)) {
-        label.opacity *= rest;
     }
     if let Some((_, bounds)) = lit {
         scene.hot_track(bounds, None, HOT_PLAIN, scale);
@@ -204,6 +209,14 @@ mod tests {
         assert_eq!(early.labels[0].opacity, 0.0);
         ripple(&mut s, &buttons, wave_ms(2), 1.0);
         assert_eq!(s.labels[0].opacity, 1.0);
+    }
+
+    #[test]
+    fn a_ripple_over_some_buttons_leaves_the_rest_alone() {
+        let (mut s, buttons) = scene();
+        ripple_over(&mut s, &buttons[1..], 0.0, 1.0);
+        assert_eq!(s.fills[1].color.a, 1.0);
+        assert_eq!(s.fills[2].color.a, 0.0);
     }
 
     #[test]
