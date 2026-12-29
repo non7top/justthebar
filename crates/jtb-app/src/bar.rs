@@ -29,7 +29,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetWindowRect, KillTimer,
     LoadCursorW, RegisterClassW, RegisterWindowMessageW, SetTimer, SetWindowPos, ShowWindow,
-    HWND_TOPMOST, IDC_ARROW, MA_NOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, MA_NOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
     SW_SHOWNOACTIVATE, WM_ACTIVATE, WM_CAPTURECHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP,
     WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
     WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SIZE, WM_TIMER, WM_WINDOWPOSCHANGED, WNDCLASSW,
@@ -304,27 +304,70 @@ pub fn destroy_all() {
     }
 }
 
-/// Explorer's taskbar and our bars are all topmost, so touching the taskbar raises it over a bar.
-pub fn keep_above_explorer() {
+/// Ticks in a row a bar may stay without the topmost style before raising is given up on.
+const TOPMOST_TRIES: u32 = 15;
+
+thread_local! {
+    static TOPMOST_FAILED: Cell<u32> = const { Cell::new(0) };
+}
+
+fn is_topmost(hwnd: HWND) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, GWL_EXSTYLE};
+    unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0 }
+}
+
+fn order(hwnd: HWND, after: HWND) -> windows::core::Result<()> {
+    let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+    unsafe { SetWindowPos(hwnd, Some(after), 0, 0, 0, 0, flags) }
+}
+
+/// Raises a bar that lost the topmost style, or that Explorer's taskbar (topmost too) went over.
+/// Returns a line for the log when the style was lost.
+pub fn keep_on_top() -> Option<String> {
+    // The fullscreen grace period: the shell may still hold the bar at the bottom on purpose.
+    let settled = !fullscreen_active();
+    let mut lines = Vec::new();
+    let mut failed = false;
     let hwnds: Vec<HWND> = BARS.with_borrow(|bars| bars.iter().map(|b| b.hwnd).collect());
     for &hwnd in &hwnds {
         if BEHIND_FULLSCREEN.with_borrow(|hidden| hidden.contains(&hwnd)) {
             continue;
         }
-        if jtb_win::explorer::tray_above(hwnd, &hwnds) {
-            unsafe {
-                let _ = SetWindowPos(
-                    hwnd,
-                    Some(HWND_TOPMOST),
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-                );
-            }
+        let lost = settled && !is_topmost(hwnd);
+        if !lost && !jtb_win::explorer::tray_above(hwnd, &hwnds) {
+            continue;
+        }
+        let mut result = order(hwnd, HWND_TOPMOST);
+        if lost && !is_topmost(hwnd) {
+            // Seen to stay without the style; leaving the topmost band first may reset it.
+            result = order(hwnd, HWND_NOTOPMOST).and_then(|()| order(hwnd, HWND_TOPMOST));
+        }
+        if !lost {
+            continue;
+        }
+        let stuck = !is_topmost(hwnd);
+        failed |= stuck;
+        // A failure repeats every tick, so only its first is logged.
+        if !stuck || TOPMOST_FAILED.get() == 0 {
+            lines.push(format!(
+                "zorder: bar {:#x} was not topmost, {} ({result:?}); {}",
+                hwnd.0 as usize,
+                if stuck {
+                    "could not raise it"
+                } else {
+                    "raised it"
+                },
+                jtb_win::fullscreen::describe_foreground()
+            ));
         }
     }
+    TOPMOST_FAILED.set(if failed { TOPMOST_FAILED.get() + 1 } else { 0 });
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+/// A bar has stayed below other windows through every try to raise it.
+pub fn topmost_stuck() -> bool {
+    TOPMOST_FAILED.get() > TOPMOST_TRIES
 }
 
 /// Puts the bars on a monitor that a fullscreen window covers behind it, and back on top when
@@ -333,9 +376,7 @@ pub fn follow_fullscreen() -> Option<String> {
     use windows::Win32::Graphics::Gdi::{
         GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
     };
-    use windows::Win32::UI::WindowsAndMessaging::{
-        GetWindowLongPtrW, GWL_EXSTYLE, HWND_BOTTOM, WS_EX_TOPMOST,
-    };
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, GWL_EXSTYLE, HWND_BOTTOM};
     let hwnds: Vec<HWND> = BARS.with_borrow(|bars| bars.iter().map(|b| b.hwnd).collect());
     let covered = jtb_win::fullscreen::covered_monitor(&hwnds);
     let mut line = None;
@@ -413,6 +454,11 @@ pub fn fullscreen_active() -> bool {
         .is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(6))
 }
 
+/// True when reserving again has not given a bar its space back.
+pub fn reservation_stuck() -> bool {
+    !fullscreen_active() && RESERVE_TRIES.get() > 6
+}
+
 /// Windows can reset the work area behind the bars' backs (a display change makes Explorer
 /// recompute it), after which maximized windows cover the bars. Checks every few seconds that each
 /// bar's strip is outside its monitor's work area; if not, reserves it again, first with a new
@@ -467,7 +513,7 @@ pub fn ensure_reserved() -> Option<String> {
     let mut lines = Vec::new();
     for (bar, rect, work, monitor) in unreserved {
         let done = if tries == 0 {
-            bar.set_pos()
+            bar.reserve_again()
         } else {
             bar.rebuild()
         };

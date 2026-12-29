@@ -51,6 +51,7 @@ const TIMER_WIDGETS: usize = 9;
 const TIMER_CONFIG: usize = 4;
 const TIMER_ZORDER: usize = 7;
 const TIMER_DISPLAY: usize = 8;
+const RESTART_AFTER: std::time::Duration = std::time::Duration::from_secs(600);
 /// How long the displays must stay quiet before the bars are laid out again.
 const DISPLAY_SETTLE_MS: u32 = 1000;
 
@@ -116,15 +117,17 @@ fn exe_sibling(name: &str) -> Option<PathBuf> {
     std::env::current_exe().ok().map(|p| p.with_file_name(name))
 }
 
+/// Time since the first call, which the first log line makes.
+fn uptime() -> std::time::Duration {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed()
+}
+
 /// Appends a line, prefixed with milliseconds since start and the process id, to `jtb.log` next to the exe;
 /// failures are ignored.
 fn log(line: &str) {
     use std::io::Write;
-    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    let ms = START
-        .get_or_init(std::time::Instant::now)
-        .elapsed()
-        .as_millis();
+    let ms = uptime().as_millis();
     let Some(path) = exe_sibling("jtb.log") else {
         return;
     };
@@ -2197,7 +2200,10 @@ extern "system" fn control_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
                     // Explorer keeps its taskbar out of a fullscreen app's way; hiding and
                     // showing it again meanwhile set off display changes in a game.
                     if !bar::fullscreen_active() && explorer::enforce_hidden() {
-                        log("explorer taskbar was visible, hid it again");
+                        log(&format!(
+                            "explorer taskbar was visible, hid it again; {}",
+                            jtb_win::fullscreen::describe_foreground()
+                        ));
                     }
                 }
                 TIMER_CLOCK => {
@@ -2245,9 +2251,23 @@ extern "system" fn control_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
                     if let Some(line) = bar::follow_fullscreen() {
                         log(&line);
                     }
-                    bar::keep_above_explorer();
+                    if let Some(line) = bar::keep_on_top() {
+                        log(&line);
+                    }
                     if let Some(line) = bar::ensure_reserved() {
                         log(&line);
+                    }
+                    // A new process gets the space back when registering again does not. The
+                    // uptime limit keeps a fault that survives it from restarting in a loop.
+                    if bar::reservation_stuck() && uptime() > RESTART_AFTER {
+                        log("reserve: still no space for a bar, restarting");
+                        restart();
+                        return LRESULT(0);
+                    }
+                    if bar::topmost_stuck() && uptime() > RESTART_AFTER {
+                        log("zorder: a bar cannot be raised, restarting");
+                        restart();
+                        return LRESULT(0);
                     }
                     if tray::follow_explorer() {
                         log("tray: Explorer restarted, took the tray role again");
