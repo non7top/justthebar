@@ -428,7 +428,7 @@ pub fn fullscreen_active() -> bool {
 
 /// True when reserving again has not given a bar its space back.
 pub fn reservation_stuck() -> bool {
-    !fullscreen_active() && RESERVE_TRIES.get() >= 6
+    !fullscreen_active() && RESERVE_TRIES.get() > 6
 }
 
 /// Windows can reset the work area behind the bars' backs (a display change makes Explorer
