@@ -426,6 +426,11 @@ pub fn fullscreen_active() -> bool {
         .is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(6))
 }
 
+/// True when reserving again has not given a bar its space back.
+pub fn reservation_stuck() -> bool {
+    !fullscreen_active() && RESERVE_TRIES.get() >= 6
+}
+
 /// Windows can reset the work area behind the bars' backs (a display change makes Explorer
 /// recompute it), after which maximized windows cover the bars. Checks every few seconds that each
 /// bar's strip is outside its monitor's work area; if not, reserves it again, first with a new
