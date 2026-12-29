@@ -58,6 +58,42 @@ fn grow(rect: Rect, about: Rect, by: f32) -> Rect {
     }
 }
 
+/// How much of a group's room is open `elapsed` milliseconds into its ripple, from 0 to 1. It runs
+/// ahead of the buttons, so that what slides below them never covers one that shows.
+pub fn room(buttons: usize, elapsed: f32) -> f32 {
+    (elapsed / (step_ms(buttons) * buttons.max(1) as f32)).clamp(0.0, 1.0)
+}
+
+/// Moves everything drawn within `region` by (`dx`, `dy`).
+pub fn slide(scene: &mut Scene, region: Rect, dx: f32, dy: f32) {
+    let moved = |r: Rect| Rect {
+        left: r.left + dx,
+        top: r.top + dy,
+        right: r.right + dx,
+        bottom: r.bottom + dy,
+    };
+    for fill in &mut scene.fills {
+        // Not the glass, which is larger than the region and only centred in it.
+        let r = fill.rect;
+        if r.left >= region.left - 0.5
+            && r.top >= region.top - 0.5
+            && r.right <= region.right + 0.5
+            && r.bottom <= region.bottom + 0.5
+        {
+            fill.rect = moved(r);
+            if let Some(round) = fill.round.as_mut() {
+                round.bounds = moved(round.bounds);
+            }
+        }
+    }
+    for draw in scene.icons.iter_mut().filter(|d| contains(region, d.rect)) {
+        draw.rect = moved(draw.rect);
+    }
+    for label in scene.labels.iter_mut().filter(|l| contains(region, l.rect)) {
+        label.rect = moved(label.rect);
+    }
+}
+
 /// Draws `scene` as it looks `elapsed` milliseconds into the ripple over `buttons`, in bar order.
 /// The clock, tray and widgets come in after the last button; fills off the buttons stay.
 pub fn ripple(scene: &mut Scene, buttons: &[Rect], elapsed: f32, scale: f32) {
@@ -217,6 +253,22 @@ mod tests {
         ripple_over(&mut s, &buttons[1..], 0.0, 1.0);
         assert_eq!(s.fills[1].color.a, 1.0);
         assert_eq!(s.fills[2].color.a, 0.0);
+    }
+
+    #[test]
+    fn the_room_of_a_group_opens_ahead_of_its_buttons() {
+        assert_eq!(room(10, 0.0), 0.0);
+        assert_eq!(room(10, STEP_MS * 5.0), 0.5);
+        assert_eq!(room(10, wave_ms(10)), 1.0);
+    }
+
+    #[test]
+    fn sliding_moves_what_is_in_the_region_and_not_the_glass() {
+        let (mut s, buttons) = scene();
+        slide(&mut s, buttons[1], 0.0, -5.0);
+        assert_eq!(s.fills[0].rect, rect(0.0, 200.0));
+        assert_eq!(s.fills[1].rect, buttons[0]);
+        assert_eq!(s.fills[2].rect, rect(15.0, 35.0));
     }
 
     #[test]

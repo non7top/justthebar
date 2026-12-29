@@ -971,6 +971,7 @@ fn paint(hwnd: HWND, bar: AppBar) {
     let mut rippling = intro.is_some();
     if let Some(group) = group {
         let children = crate::group_children(monitor, &group.key);
+        let (first, end) = (children.start, children.end);
         let bounds: Vec<_> = children
             .filter_map(|i| Some((views.get(i)?, row_rects.get(i)?)))
             .map(|(view, row)| row_rect(bar.edge(), *row, view.child, scale))
@@ -983,7 +984,28 @@ fn paint(hwnd: HWND, bar: AppBar) {
         };
         if !bounds.is_empty() {
             rippling |= group.folding || at < jtb_core::intro::duration_ms(bounds.len());
-            jtb_core::intro::ripple_over(&mut scene, &bounds, at, scale);
+            // What follows the group moves with its room. After the ripple, which would
+            // take anything moved over a group button for a part of it.
+            let below = row_rects.get(end..).filter(|rows| !rows.is_empty());
+            if let (Some(below), Some(top)) = (below, row_rects.get(first)) {
+                let closed = 1.0 - jtb_core::intro::room(bounds.len(), at);
+                let (next, last) = (below[0], below[below.len() - 1]);
+                let region = jtb_core::scene::Rect {
+                    left: next.left,
+                    top: next.top,
+                    right: last.right,
+                    bottom: last.bottom,
+                };
+                jtb_core::intro::ripple_over(&mut scene, &bounds, at, scale);
+                let (dx, dy) = if bar.edge().is_horizontal() {
+                    ((top.left - next.left) * closed, 0.0)
+                } else {
+                    (0.0, (top.top - next.top) * closed)
+                };
+                jtb_core::intro::slide(&mut scene, region, dx.round(), dy.round());
+            } else {
+                jtb_core::intro::ripple_over(&mut scene, &bounds, at, scale);
+            }
         }
     }
     // The ripple has the hover light while it plays.
