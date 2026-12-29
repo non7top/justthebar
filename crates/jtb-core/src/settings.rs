@@ -91,7 +91,7 @@ pub const SCHEMA: &[OptionSpec] = &[
     OptionSpec {
         path: "appearance.glass",
         kind: Kind::Choice(&["clear", "system"]),
-        description: "Aero glass: clear see-through, or system blur (needs DWMBlurGlass).",
+        description: "Aero glass: clear see-through, or system blur (needs OpenGlass).",
         default: "clear",
     },
     OptionSpec {

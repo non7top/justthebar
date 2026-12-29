@@ -91,7 +91,7 @@ pub enum GlassKind {
     /// Sharp see-through.
     #[default]
     Clear,
-    /// The old blur-behind request, which tools such as DWMBlurGlass turn into real glass.
+    /// The old blur-behind request, which tools such as OpenGlass turn into real glass.
     System,
 }
 

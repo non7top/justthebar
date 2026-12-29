@@ -34,7 +34,7 @@ pub fn clear_behind(hwnd: HWND) -> Result<(), String> {
     accent(hwnd, ACCENT_ENABLE_TRANSPARENTGRADIENT)
 }
 
-/// Asks for the Windows 7 blur. Windows itself no longer blurs for it, DWMBlurGlass does.
+/// Asks for the Windows 7 blur. Windows itself no longer blurs for it, OpenGlass does.
 pub fn system_behind(hwnd: HWND) -> Result<(), String> {
     // An accent left on the window would be drawn instead.
     accent(hwnd, ACCENT_DISABLED)?;
