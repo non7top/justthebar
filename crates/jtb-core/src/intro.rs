@@ -3,7 +3,6 @@
 
 use std::ops::Range;
 
-use crate::buttons::BUTTON_GAP;
 use crate::scene::{Rect, Scene, HOT_PLAIN};
 
 /// Milliseconds one button takes to appear, and later to swell and settle.
@@ -244,7 +243,7 @@ pub fn squeeze(
     rows: &[Rect],
     sample: &[Rect],
     groups: &[(Range<usize>, f32)],
-    scale: f32,
+    gap: f32,
     horizontal: bool,
 ) -> Vec<Rect> {
     let start = |r: &Rect| if horizontal { r.left } else { r.top };
@@ -268,7 +267,7 @@ pub fn squeeze(
         return rows.to_vec();
     };
     let length = end(&second) - start(&second);
-    let pitch = length + BUTTON_GAP * scale;
+    let pitch = length + gap;
     let mut out: Vec<Rect> = Vec::with_capacity(rows.len());
     for (i, &row) in rows.iter().enumerate() {
         let group = groups.iter().find(|(g, _)| g.contains(&i));

@@ -155,6 +155,37 @@ unsafe fn draw_hot_track(target: &ID2D1RenderTarget, hot: &HotTrack) -> Result<(
 /// How dark each of the passes behind a title on glass is.
 const SHADOW: f32 = 0.45;
 
+/// The Win7 edge of a flat button on glass: a dark line around it and a light one just inside.
+unsafe fn draw_outline(
+    target: &ID2D1RenderTarget,
+    round: Round,
+    line: f32,
+    strength: f32,
+) -> Result<()> {
+    for (inset, shade, alpha) in [(0.5, 0.0, 0.55), (1.5, 1.0, 0.35)] {
+        let by = inset * line;
+        let edge = D2D1_ROUNDED_RECT {
+            rect: D2D_RECT_F {
+                left: round.bounds.left + by,
+                top: round.bounds.top + by,
+                right: round.bounds.right - by,
+                bottom: round.bounds.bottom - by,
+            },
+            radiusX: (round.radius - by).max(0.0),
+            radiusY: (round.radius - by).max(0.0),
+        };
+        let tint = D2D1_COLOR_F {
+            r: shade,
+            g: shade,
+            b: shade,
+            a: alpha * strength,
+        };
+        let brush = target.CreateSolidColorBrush(&tint, None)?;
+        target.DrawRoundedRectangle(&edge, &brush, line, None);
+    }
+    Ok(())
+}
+
 /// Makes a button stand out from the bar, lit from above: a face that is light at the top and
 /// shaded at the bottom, a dark line around it and a light one just inside.
 unsafe fn draw_bevel(
@@ -443,10 +474,13 @@ impl ScenePainter {
                     None => target.FillRectangle(&rect(fill.rect), &brush),
                 }
                 // A button's own fill, not a stripe or a close button cut to its corners.
-                if let (Some(line), Some(round)) = (scene.bevel, fill.round) {
-                    if fill.rect == round.bounds {
-                        // Fades with the fill; an idle button's is at this alpha.
-                        draw_bevel(target, round, line, (fill.color.a / 0.10).min(1.0))?;
+                if let Some(round) = fill.round.filter(|round| fill.rect == round.bounds) {
+                    // Fades with the fill; an idle button's is at this alpha.
+                    let strength = (fill.color.a / 0.10).min(1.0);
+                    if let Some(line) = scene.bevel {
+                        draw_bevel(target, round, line, strength)?;
+                    } else if let Some(line) = scene.edge_line {
+                        draw_outline(target, round, line, strength)?;
                     }
                 }
                 if let Some(hot) = scene.hot.filter(|hot| hot.after == index) {

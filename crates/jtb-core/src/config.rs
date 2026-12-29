@@ -95,6 +95,27 @@ pub enum GlassKind {
     System,
 }
 
+/// How the task buttons look.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ButtonStyle {
+    /// Lit from above with a bevel, close together.
+    #[default]
+    Raised,
+    /// Without depth and a little further apart.
+    Flat,
+}
+
+impl ButtonStyle {
+    /// The space between task buttons in pixels at 100% scale.
+    pub fn gap(self) -> f32 {
+        match self {
+            ButtonStyle::Raised => 1.0,
+            ButtonStyle::Flat => 2.0,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Appearance {
@@ -103,6 +124,7 @@ pub struct Appearance {
     /// Translucent bar with what is behind it showing through.
     pub aero: bool,
     pub glass: GlassKind,
+    pub buttons: ButtonStyle,
 }
 
 impl Default for Appearance {
@@ -112,6 +134,7 @@ impl Default for Appearance {
             renderer: RendererKind::D2d,
             aero: false,
             glass: GlassKind::Clear,
+            buttons: ButtonStyle::Raised,
         }
     }
 }

@@ -7,6 +7,7 @@ use crate::buttons::{
     WidgetTier,
 };
 use crate::clock::{self, Align, Line, Time};
+use crate::config::ButtonStyle;
 use crate::icon::Icon;
 use crate::widget::{self, WidgetSizes};
 use crate::Edge;
@@ -468,6 +469,7 @@ pub fn build_scene(
         buttons,
         tray,
         &[],
+        ButtonStyle::default(),
     )
 }
 
@@ -485,6 +487,7 @@ pub fn build_scene_with_widgets(
     buttons: &[ButtonView],
     tray: &[TrayView],
     widgets: &[WidgetView],
+    style: ButtonStyle,
 ) -> Scene {
     let white = Color::rgb(1.0, 1.0, 1.0);
     let mut fills = Vec::new();
@@ -521,6 +524,7 @@ pub fn build_scene_with_widgets(
         tray.len(),
         &plan,
         clock_extent,
+        style.gap(),
     );
     for (cell, view) in layout.tray.iter().zip(tray) {
         if view.hovered {
@@ -971,7 +975,7 @@ pub fn build_scene_with_widgets(
         labels,
         hot: None,
         edge_line: None,
-        bevel: Some(scale.round().max(1.0)),
+        bevel: (style == ButtonStyle::Raised).then(|| scale.round().max(1.0)),
     }
 }
 
