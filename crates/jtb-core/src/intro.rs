@@ -1,5 +1,5 @@
 //! The ripple that plays when the app starts: the buttons appear one by one down the bar, then a
-//! swell with the hover light runs back up.
+//! swell with the hover light runs back up and down once more.
 
 use crate::scene::{Rect, Scene, HOT_PLAIN};
 
@@ -18,19 +18,27 @@ const BACKGROUND: f32 = 0.4;
 /// How much brighter a background is as it arrives: an idle button's is too faint to be seen.
 const FLASH: f32 = 2.0;
 
+/// Time the last run takes, as a part of each of the two before it: 1 s on a full bar.
+const LAST_PACE: f32 = 10.0 / 13.0;
+
 /// How much larger a button is at the top of its swell.
 const SWELL: f32 = 0.08;
 
 /// No bar's ripple is longer than this.
-pub const LONGEST_MS: f32 = 2.0 * (SPREAD_MS + BUTTON_MS);
+pub const LONGEST_MS: f32 = (2.0 + LAST_PACE) * (SPREAD_MS + BUTTON_MS);
 
 fn step_ms(buttons: usize) -> f32 {
     STEP_MS.min(SPREAD_MS / buttons.saturating_sub(1).max(1) as f32)
 }
 
-/// How long both waves take.
+/// How long one of the first two runs takes to pass all the buttons.
+fn wave_ms(buttons: usize) -> f32 {
+    step_ms(buttons) * buttons.saturating_sub(1) as f32 + BUTTON_MS
+}
+
+/// How long the whole ripple takes.
 pub fn duration_ms(buttons: usize) -> f32 {
-    2.0 * (step_ms(buttons) * buttons.saturating_sub(1) as f32 + BUTTON_MS)
+    (2.0 + LAST_PACE) * wave_ms(buttons)
 }
 
 fn contains(outer: Rect, inner: Rect) -> bool {
@@ -54,13 +62,15 @@ fn grow(rect: Rect, about: Rect, by: f32) -> Rect {
 /// The clock, tray and widgets come in after the last button; fills off the buttons stay.
 pub fn ripple(scene: &mut Scene, buttons: &[Rect], elapsed: f32, scale: f32) {
     let step = step_ms(buttons.len());
-    let second = duration_ms(buttons.len()) / 2.0;
+    let second = wave_ms(buttons.len());
     let mut lit: Option<(f32, Rect)> = None;
     for (i, &button) in buttons.iter().enumerate() {
         let shown = ((elapsed - step * i as f32) / BUTTON_MS).clamp(0.0, 1.0);
         let from_end = (buttons.len() - 1 - i) as f32;
         let phase = ((elapsed - second - step * from_end) / BUTTON_MS).clamp(0.0, 1.0);
-        let swell = (phase * std::f32::consts::PI).sin().max(0.0);
+        let again = ((elapsed - 2.0 * second) / LAST_PACE - step * i as f32) / BUTTON_MS;
+        let bump = |p: f32| (p.clamp(0.0, 1.0) * std::f32::consts::PI).sin().max(0.0);
+        let swell = bump(phase).max(bump(again));
         let by = 1.0 + SWELL * swell;
         // The icon and title follow the background, which is faint and would else seem to lag.
         let background = (shown / BACKGROUND).min(1.0);
@@ -191,18 +201,27 @@ mod tests {
         let mut early = s.clone();
         ripple(&mut early, &buttons, STEP_MS, 1.0);
         assert_eq!(early.labels[0].opacity, 0.0);
-        ripple(&mut s, &buttons, duration_ms(2) / 2.0, 1.0);
+        ripple(&mut s, &buttons, wave_ms(2), 1.0);
         assert_eq!(s.labels[0].opacity, 1.0);
     }
 
     #[test]
     fn the_second_wave_lights_and_swells_the_last_button_first() {
         let (mut s, buttons) = scene();
-        let at = duration_ms(2) / 2.0 + 30.0;
+        let at = wave_ms(2) + 30.0;
         ripple(&mut s, &buttons, at, 1.0);
         assert_eq!(s.fills[1].rect, buttons[0]);
         assert!(s.fills[2].rect.right > buttons[1].right);
         assert_eq!(s.hot.map(|h| h.after), Some(2));
+    }
+
+    #[test]
+    fn the_last_run_goes_down_from_the_first_button() {
+        let (mut s, buttons) = scene();
+        ripple(&mut s, &buttons, 2.0 * wave_ms(2) + 30.0, 1.0);
+        assert!(s.fills[1].rect.right > buttons[0].right);
+        assert_eq!(s.fills[2].rect, buttons[1]);
+        assert_eq!(s.hot.map(|h| h.after), Some(1));
     }
 
     #[test]
