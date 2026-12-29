@@ -15,6 +15,9 @@ const SPREAD_MS: f32 = 800.0;
 /// Part of a button's time in which its background is there on its own.
 const BACKGROUND: f32 = 0.4;
 
+/// How much brighter a background is as it arrives: an idle button's is too faint to be seen.
+const FLASH: f32 = 2.0;
+
 /// How much larger a button is at the top of its swell.
 const SWELL: f32 = 0.08;
 
@@ -48,7 +51,7 @@ fn grow(rect: Rect, about: Rect, by: f32) -> Rect {
 }
 
 /// Draws `scene` as it looks `elapsed` milliseconds into the ripple over `buttons`, in bar order.
-/// What is not on a button (clock, tray, widgets, glass) stays as it is.
+/// The clock, tray and widgets come in after the last button; fills off the buttons stay.
 pub fn ripple(scene: &mut Scene, buttons: &[Rect], elapsed: f32, scale: f32) {
     let step = step_ms(buttons.len());
     let second = duration_ms(buttons.len()) / 2.0;
@@ -70,8 +73,9 @@ pub fn ripple(scene: &mut Scene, buttons: &[Rect], elapsed: f32, scale: f32) {
                 && r.right <= button.right + 0.5
                 && r.bottom <= button.bottom + 0.5
         };
+        let flash = 1.0 + FLASH * (1.0 - shown);
         for fill in scene.fills.iter_mut().filter(|f| within(f.rect)) {
-            fill.color.a *= background;
+            fill.color.a = (fill.color.a * background * flash).min(1.0);
             fill.rect = grow(fill.rect, button, by);
             if let Some(round) = fill.round.as_mut() {
                 round.bounds = grow(round.bounds, button, by);
@@ -89,6 +93,15 @@ pub fn ripple(scene: &mut Scene, buttons: &[Rect], elapsed: f32, scale: f32) {
         if swell > 0.01 && lit.is_none_or(|(most, _)| swell > most) {
             lit = Some((swell, grow(button, button, by)));
         }
+    }
+    // The first wave ends where the second starts; the rest follows the last button in.
+    let rest = ((elapsed - second) / BUTTON_MS + 1.0).clamp(0.0, 1.0);
+    let off_buttons = |r: Rect| !buttons.iter().any(|&b| contains(b, r));
+    for draw in scene.icons.iter_mut().filter(|d| off_buttons(d.rect)) {
+        draw.opacity *= rest;
+    }
+    for label in scene.labels.iter_mut().filter(|l| off_buttons(l.rect)) {
+        label.color.a *= rest;
     }
     if let Some((_, bounds)) = lit {
         scene.hot_track(bounds, None, HOT_PLAIN, scale);
@@ -159,6 +172,25 @@ mod tests {
         ripple(&mut s, &buttons, BUTTON_MS * BACKGROUND, 1.0);
         assert_eq!(s.fills[1].color.a, 1.0);
         assert_eq!(s.labels[0].color.a, 0.0);
+    }
+
+    #[test]
+    fn what_is_off_the_buttons_comes_after_them() {
+        let (mut s, buttons) = scene();
+        s.labels.push(crate::scene::Label {
+            rect: rect(180.0, 200.0),
+            text: "12:00".into(),
+            color: Color::rgb(1.0, 1.0, 1.0),
+            align: crate::clock::Align::Center,
+            font_scale: 1.0,
+            scroll_x: 0.0,
+            button: None,
+        });
+        let mut early = s.clone();
+        ripple(&mut early, &buttons, STEP_MS, 1.0);
+        assert_eq!(early.labels[0].color.a, 0.0);
+        ripple(&mut s, &buttons, duration_ms(2) / 2.0, 1.0);
+        assert_eq!(s.labels[0].color.a, 1.0);
     }
 
     #[test]
