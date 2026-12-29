@@ -218,6 +218,8 @@ pub struct Scene {
     /// Set on glass, where text is shadowed and buttons are outlined to stand out from what
     /// shows through; the width of those lines.
     pub edge_line: Option<f32>,
+    /// Set on a bar, whose buttons stand out from it; the width of the lines of their edges.
+    pub bevel: Option<f32>,
 }
 
 /// The Win7 light on the button under the pointer: a glow that follows it, a gloss and a rim.
@@ -969,6 +971,7 @@ pub fn build_scene_with_widgets(
         labels,
         hot: None,
         edge_line: None,
+        bevel: Some(scale.round().max(1.0)),
     }
 }
 

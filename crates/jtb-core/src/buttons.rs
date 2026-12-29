@@ -7,7 +7,9 @@ const CLOCK_SHORT: f32 = 30.0;
 const BUTTON_MAX_LONG: f32 = 180.0;
 const BUTTON_VERTICAL_LONG: f32 = 30.0;
 const PAD: f32 = 4.0;
-pub(crate) const GAP: f32 = 2.0;
+const GAP: f32 = 2.0;
+/// Between task buttons, which are closer together than widgets.
+pub(crate) const BUTTON_GAP: f32 = 1.0;
 /// How far a window under a group header is indented on side bars.
 const CHILD_INDENT: f32 = 10.5;
 /// Side of one notification area cell, and of the icon in it.
@@ -127,7 +129,7 @@ pub fn layout_rows_sized(
         height,
         scale,
         count - 1,
-        side + GAP * scale,
+        side + BUTTON_GAP * scale,
         reserved,
         clock_extent,
     ));
@@ -151,7 +153,7 @@ fn layout_from(
     }
     let clock = clock_rect_sized(edge, width, height, scale, clock_extent);
     let pad = PAD * scale;
-    let gap = GAP * scale;
+    let gap = BUTTON_GAP * scale;
     let n = count as f32;
     if edge.is_horizontal() {
         let available = (clock.left - 2.0 * pad - lead - reserved).max(0.0);

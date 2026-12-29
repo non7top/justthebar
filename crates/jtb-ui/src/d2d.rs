@@ -12,14 +12,15 @@ use windows::Win32::Graphics::Direct2D::Common::{
     D2D_SIZE_U,
 };
 use windows::Win32::Graphics::Direct2D::{
-    D2D1CreateFactory, ID2D1Bitmap, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1RenderTarget,
-    ID2D1SolidColorBrush, D2D1_ANTIALIAS_MODE_ALIASED, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_PROPERTIES,
-    D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_EXTEND_MODE_CLAMP,
-    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_GAMMA_2_2, D2D1_HWND_RENDER_TARGET_PROPERTIES,
-    D2D1_LAYER_PARAMETERS, D2D1_PRESENT_OPTIONS_NONE, D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES,
-    D2D1_RENDER_TARGET_PROPERTIES, D2D1_ROUNDED_RECT, D2D1_TEXT_ANTIALIAS_MODE_DEFAULT,
-    D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+    D2D1CreateFactory, ID2D1Bitmap, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1LinearGradientBrush,
+    ID2D1RenderTarget, ID2D1SolidColorBrush, D2D1_ANTIALIAS_MODE_ALIASED,
+    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+    D2D1_BITMAP_PROPERTIES, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_DRAW_TEXT_OPTIONS_NONE,
+    D2D1_EXTEND_MODE_CLAMP, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_GAMMA_2_2,
+    D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_LAYER_PARAMETERS,
+    D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_PRESENT_OPTIONS_NONE,
+    D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES, D2D1_RENDER_TARGET_PROPERTIES, D2D1_ROUNDED_RECT,
+    D2D1_TEXT_ANTIALIAS_MODE_DEFAULT, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED,
@@ -154,34 +155,58 @@ unsafe fn draw_hot_track(target: &ID2D1RenderTarget, hot: &HotTrack) -> Result<(
 /// How dark each of the passes behind a title on glass is.
 const SHADOW: f32 = 0.45;
 
-/// The Win7 edge of a button on glass: a dark line around it and a light one just inside.
-unsafe fn draw_outline(
+/// Makes a button stand out from the bar, lit from above: a face that is light at the top and
+/// shaded at the bottom, a dark line around it and a light one just inside.
+unsafe fn draw_bevel(
     target: &ID2D1RenderTarget,
     round: Round,
     line: f32,
     strength: f32,
 ) -> Result<()> {
-    for (inset, shade, alpha) in [(0.5, 0.0, 0.55), (1.5, 1.0, 0.35)] {
-        let by = inset * line;
-        let edge = D2D1_ROUNDED_RECT {
-            rect: D2D_RECT_F {
-                left: round.bounds.left + by,
-                top: round.bounds.top + by,
-                right: round.bounds.right - by,
-                bottom: round.bounds.bottom - by,
-            },
-            radiusX: (round.radius - by).max(0.0),
-            radiusY: (round.radius - by).max(0.0),
-        };
-        let tint = D2D1_COLOR_F {
-            r: shade,
-            g: shade,
-            b: shade,
-            a: alpha * strength,
-        };
-        let brush = target.CreateSolidColorBrush(&tint, None)?;
-        target.DrawRoundedRectangle(&edge, &brush, line, None);
-    }
+    let shape = |by: f32| D2D1_ROUNDED_RECT {
+        rect: D2D_RECT_F {
+            left: round.bounds.left + by,
+            top: round.bounds.top + by,
+            right: round.bounds.right - by,
+            bottom: round.bounds.bottom - by,
+        },
+        radiusX: (round.radius - by).max(0.0),
+        radiusY: (round.radius - by).max(0.0),
+    };
+    // Each stop is how far down it is, its shade of grey and its alpha.
+    let downward = |stops: &[(f32, f32, f32)]| -> Result<ID2D1LinearGradientBrush> {
+        let stops: Vec<D2D1_GRADIENT_STOP> = stops
+            .iter()
+            .map(|&(position, shade, alpha)| D2D1_GRADIENT_STOP {
+                position,
+                color: D2D1_COLOR_F {
+                    r: shade,
+                    g: shade,
+                    b: shade,
+                    a: alpha * strength,
+                },
+            })
+            .collect();
+        let stops =
+            target.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)?;
+        let mut ends = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES::default();
+        ends.startPoint.x = round.bounds.left;
+        ends.startPoint.y = round.bounds.top;
+        ends.endPoint.x = round.bounds.left;
+        ends.endPoint.y = round.bounds.bottom;
+        target.CreateLinearGradientBrush(&ends, None, &stops)
+    };
+    let face = downward(&[
+        (0.0, 1.0, 0.24),
+        (0.5, 1.0, 0.05),
+        (0.5, 0.0, 0.04),
+        (1.0, 0.0, 0.30),
+    ])?;
+    target.FillRoundedRectangle(&shape(0.0), &face);
+    let dark = downward(&[(0.0, 0.0, 0.45), (1.0, 0.0, 0.75)])?;
+    target.DrawRoundedRectangle(&shape(0.5 * line), &dark, line, None);
+    let light = downward(&[(0.0, 1.0, 0.70), (0.3, 1.0, 0.22), (1.0, 1.0, 0.08)])?;
+    target.DrawRoundedRectangle(&shape(1.5 * line), &light, line, None);
     Ok(())
 }
 
@@ -418,10 +443,10 @@ impl ScenePainter {
                     None => target.FillRectangle(&rect(fill.rect), &brush),
                 }
                 // A button's own fill, not a stripe or a close button cut to its corners.
-                if let (Some(line), Some(round)) = (scene.edge_line, fill.round) {
+                if let (Some(line), Some(round)) = (scene.bevel, fill.round) {
                     if fill.rect == round.bounds {
                         // Fades with the fill; an idle button's is at this alpha.
-                        draw_outline(target, round, line, (fill.color.a / 0.10).min(1.0))?;
+                        draw_bevel(target, round, line, (fill.color.a / 0.10).min(1.0))?;
                     }
                 }
                 if let Some(hot) = scene.hot.filter(|hot| hot.after == index) {
