@@ -1233,16 +1233,15 @@ pub fn group_children(monitor: Option<RECT>, key: &str) -> std::ops::Range<usize
     first..first + count
 }
 
-/// Unfolds at once and then ripples the buttons in; folds only after they have rippled out.
+/// Changes the fold of a group now, or after the groups that are still moving.
 fn toggle_fold(key: &str) {
-    if let Some(pending) = bar::cancel_group_ripple() {
-        // A second click takes a fold back; another group's fold is completed first.
-        if pending == key {
-            bar::invalidate_all();
-            return;
-        }
-        finish_fold(&pending);
+    if !bar::queue_group(key) {
+        start_fold(key);
     }
+}
+
+/// Unfolds at once and then ripples the buttons in; folds only after they have rippled out.
+pub fn start_fold(key: &str) {
     if UI_STATE.with_borrow(|s| s.folded.iter().any(|k| k == key)) {
         finish_fold(key);
         bar::ripple_group(key, false);

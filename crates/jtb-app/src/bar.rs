@@ -1,4 +1,5 @@
 use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 
 use jtb_core::buttons::{
     bar_layout_with_plan, close_rect, hit_test, plan_widgets, row_rect, tray_icon_rect, BarLayout,
@@ -499,10 +500,14 @@ struct GroupRipple {
     last: Option<std::time::Instant>,
     /// How long it plays on the bar with the most of the group's buttons.
     length: f32,
+    /// From when on the rows are at rest, and the next group may start.
+    settled: f32,
 }
 
 thread_local! {
     static GROUP_RIPPLE: RefCell<Option<GroupRipple>> = const { RefCell::new(None) };
+    /// Groups clicked while another one was moving, in the order they are to follow it.
+    static GROUP_QUEUE: RefCell<VecDeque<String>> = const { RefCell::new(VecDeque::new()) };
 }
 
 /// Starts the ripple of the group `key`; false when no bar shows any of its buttons.
@@ -527,6 +532,11 @@ pub fn ripple_group(key: &str, folding: bool) -> bool {
         elapsed: 0.0,
         last: None,
         length,
+        settled: if folding {
+            length
+        } else {
+            jtb_core::intro::wave_ms(count)
+        },
     }));
     for hwnd in hwnds {
         unsafe {
@@ -537,9 +547,19 @@ pub fn ripple_group(key: &str, folding: bool) -> bool {
     true
 }
 
-/// Stops the ripple. Returns the group of a fold that was still to be completed.
-pub fn cancel_group_ripple() -> Option<String> {
-    GROUP_RIPPLE.take().filter(|r| r.folding).map(|r| r.key)
+/// Keeps a click for later while a group's rows are moving; a second one takes it back. False
+/// when the fold can change at once.
+pub fn queue_group(key: &str) -> bool {
+    let moving = GROUP_RIPPLE.with_borrow(|r| r.as_ref().is_some_and(|r| r.elapsed < r.settled));
+    if moving {
+        GROUP_QUEUE.with_borrow_mut(|queue| match queue.iter().position(|k| k == key) {
+            Some(at) => {
+                queue.remove(at);
+            }
+            None => queue.push_back(key.to_string()),
+        });
+    }
+    moving
 }
 
 fn group_tick(hwnd: HWND) {
@@ -551,13 +571,22 @@ fn group_tick(hwnd: HWND) {
             .map_or(0.0, |at| now.duration_since(at).as_secs_f32() * 1000.0);
         r.elapsed += step.min(INTRO_MAX_STEP_MS);
         r.last = Some(now);
-        if r.elapsed < r.length {
+        let waiting = GROUP_QUEUE.with_borrow(|queue| !queue.is_empty());
+        if r.elapsed < if waiting { r.settled } else { r.length } {
             return None;
         }
         ripple.take()
     });
-    if let Some(done) = finished.filter(|r| r.folding) {
-        crate::finish_fold(&done.key);
+    if let Some(done) = finished {
+        if done.folding {
+            crate::finish_fold(&done.key);
+        }
+        while GROUP_RIPPLE.with_borrow(Option::is_none) {
+            let Some(next) = GROUP_QUEUE.with_borrow_mut(VecDeque::pop_front) else {
+                break;
+            };
+            crate::start_fold(&next);
+        }
     }
     unsafe {
         if GROUP_RIPPLE.with_borrow(Option::is_none) {
