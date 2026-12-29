@@ -1064,11 +1064,12 @@ fn build_bar(
     pins: &[PinConfig],
 ) -> Vec<(ButtonView, Click)> {
     let groups = effective_groups(config);
-    let (folded, order, names) = UI_STATE.with_borrow(|s| {
+    let (folded, order, names, own_icons) = UI_STATE.with_borrow(|s| {
         (
             s.folded.iter().cloned().collect::<HashSet<String>>(),
             s.order.clone(),
             s.names.clone(),
+            s.own_icons.clone(),
         )
     });
     let rules = Rules::with_names(&groups, &names);
@@ -1094,7 +1095,7 @@ fn build_bar(
             config.grouping.mode,
         );
         // The header shows the icon of a group whose windows all run one executable, so its
-        // windows leave theirs out.
+        // windows leave theirs out unless the group is set to show them.
         let mut group_shares_exe = false;
         rows.into_iter()
             .map(|row| match row {
@@ -1105,6 +1106,7 @@ fn build_bar(
                         exe: String::new(),
                         activity: ActivityState::default(),
                     });
+                    let key = rules.group_of(&task).key;
                     let view = ButtonView {
                         title: task.title.clone(),
                         active: tasks.active() == Some(id),
@@ -1124,13 +1126,12 @@ fn build_bar(
                         offset_y: 0.0,
                         lifted: false,
                         start: None,
-                        icon: if child && group_shares_exe {
+                        icon: if child && group_shares_exe && !own_icons.contains(&key) {
                             None
                         } else {
                             icon_of(id)
                         },
                     };
-                    let key = rules.group_of(&task).key;
                     (view, Click::Window { id, key })
                 }
                 Row::Header {
@@ -1698,6 +1699,12 @@ pub fn context_menu(monitor: Option<RECT>, index: usize, hwnd: HWND) {
                 .as_ref()
                 .map(|g| g.exes.iter().map(|e| format!("Unpair {e}")).collect())
                 .unwrap_or_default();
+            let shown = UI_STATE.with_borrow(|s| s.own_icons.contains(key));
+            let first = windows.first().map(|id| exe_of(*id)).unwrap_or_default();
+            let one_exe = !first.is_empty()
+                && windows
+                    .iter()
+                    .all(|id| exe_of(*id).eq_ignore_ascii_case(&first));
             let mut items = vec![
                 MenuItem::Action {
                     label: "Launch new",
@@ -1713,6 +1720,16 @@ pub fn context_menu(monitor: Option<RECT>, index: usize, hwnd: HWND) {
                     label: "Rename...",
                     enabled: true,
                     id: 3,
+                },
+                // Windows of different programs show their icons anyway.
+                MenuItem::Action {
+                    label: if shown {
+                        "Hide window icons"
+                    } else {
+                        "Show window icons"
+                    },
+                    enabled: one_exe,
+                    id: 4,
                 },
                 MenuItem::Action {
                     label: "Unpin",
@@ -1763,6 +1780,11 @@ pub fn context_menu(monitor: Option<RECT>, index: usize, hwnd: HWND) {
                             bar::invalidate_all();
                         }
                     }
+                }
+                Some(4) => {
+                    UI_STATE.with_borrow_mut(|s| s.toggle_own_icons(key));
+                    save_state();
+                    bar::invalidate_all();
                 }
                 Some(999) => {
                     if let Some(g) = group {

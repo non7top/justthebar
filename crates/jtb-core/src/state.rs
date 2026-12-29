@@ -26,6 +26,8 @@ pub struct State {
     pub ungrouped: Vec<String>,
     /// Custom display names for group headers, keyed by group key.
     pub names: BTreeMap<String, String>,
+    /// Keys of groups whose windows show their own icons under the header's.
+    pub own_icons: Vec<String>,
 }
 
 impl State {
@@ -43,6 +45,15 @@ impl State {
                 self.folded.remove(index);
             }
             None => self.folded.push(key.to_string()),
+        }
+    }
+
+    pub fn toggle_own_icons(&mut self, key: &str) {
+        match self.own_icons.iter().position(|k| k == key) {
+            Some(index) => {
+                self.own_icons.remove(index);
+            }
+            None => self.own_icons.push(key.to_string()),
         }
     }
 
@@ -425,6 +436,15 @@ mod tests {
 
     fn keys(list: &[&str]) -> Vec<String> {
         list.iter().map(|k| k.to_string()).collect()
+    }
+
+    #[test]
+    fn window_icons_toggle_per_group_and_are_saved() {
+        let mut state = State::default();
+        state.toggle_own_icons("a");
+        assert_eq!(State::parse(&state.to_json()).unwrap().own_icons, ["a"]);
+        state.toggle_own_icons("a");
+        assert!(state.own_icons.is_empty());
     }
 
     #[test]
