@@ -4,7 +4,9 @@ use std::ops::Range;
 use jtb_core::buttons::{
     bar_layout_with_plan, close_rect, hit_test, plan_widgets, row_rect, tray_icon_rect, BarLayout,
 };
-use jtb_core::config::{BarConfig, Button, Config, GlassKind, RendererKind, TitleScroll};
+use jtb_core::config::{
+    BarConfig, Button, ButtonStyle, Config, GlassKind, RendererKind, TitleScroll,
+};
 use jtb_core::drag::{drag_block_range, DragSprings};
 use jtb_core::intro::Motion;
 use jtb_core::layout::{corner_insets, edge_offsets, Slot};
@@ -83,6 +85,7 @@ struct BarWindow {
     background: Color,
     aero: bool,
     glass: GlassKind,
+    style: ButtonStyle,
     /// The pointer over the bar, in bar pixels; the hot-track glow follows it.
     pointer: Option<(f32, f32)>,
     /// Show only the windows on this monitor; `None` shows all.
@@ -225,6 +228,7 @@ pub fn build(planned: Vec<Planned>, flush: bool, config: &Config) {
                 background: config.appearance.bar_color.0,
                 aero,
                 glass: config.appearance.glass,
+                style: config.appearance.buttons,
                 pointer: None,
                 task_monitor: config.tasks.per_monitor.then_some(plan.monitor_rect),
                 hover: None,
@@ -505,6 +509,11 @@ thread_local! {
     static GROUP_MOTIONS: RefCell<Vec<GroupMotion>> = const { RefCell::new(Vec::new()) };
 }
 
+fn button_style(hwnd: HWND) -> ButtonStyle {
+    let style = BARS.with_borrow(|bars| bars.iter().find(|b| b.hwnd == hwnd).map(|b| b.style));
+    style.unwrap_or_default()
+}
+
 fn bar_windows() -> Vec<HWND> {
     BARS.with_borrow(|bars| bars.iter().map(|b| b.hwnd).collect())
 }
@@ -616,7 +625,8 @@ fn moved_rows(
         .map(|(a, b)| jtb_core::intro::between(a, b, left.fract()))
         .collect();
     let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
-    jtb_core::intro::squeeze(rows, &sample, &groups, scale, bar.edge().is_horizontal())
+    let gap = button_style(hwnd).gap() * scale;
+    jtb_core::intro::squeeze(rows, &sample, &groups, gap, bar.edge().is_horizontal())
 }
 
 /// True when reserving again has not given a bar its space back.
@@ -1003,6 +1013,7 @@ fn paint(hwnd: HWND, bar: AppBar) {
         &views,
         &tray_views,
         &widget_views,
+        button_style(hwnd),
     );
     if BARS.with_borrow(|bars| bars.iter().any(|b| b.hwnd == hwnd && b.aero)) {
         scene.apply_aero(bar.edge(), width as f32, height as f32, scale);
@@ -1255,6 +1266,7 @@ fn layout_for(hwnd: HWND, bar: AppBar, count: usize) -> BarLayout {
         tray.len(),
         &plan,
         clock_extent,
+        button_style(hwnd).gap(),
     )
 }
 

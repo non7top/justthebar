@@ -115,6 +115,7 @@ pub fn preview_scene(
         labels: Vec::new(),
         hot: None,
         edge_line: None,
+        bevel: None,
     };
     let (width, height) = (layout.width, layout.height);
     if aero {

@@ -95,6 +95,12 @@ pub const SCHEMA: &[OptionSpec] = &[
         default: "clear",
     },
     OptionSpec {
+        path: "appearance.buttons",
+        kind: Kind::Choice(&["raised", "flat"]),
+        description: "Task buttons: raised with a bevel, or flat and further apart.",
+        default: "raised",
+    },
+    OptionSpec {
         path: "tasks.per_monitor",
         kind: Kind::Bool,
         description: "Each bar lists only the windows on its own monitor.",

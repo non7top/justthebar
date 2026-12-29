@@ -3,7 +3,6 @@
 
 use std::ops::Range;
 
-use crate::buttons::GAP;
 use crate::scene::{Rect, Scene, HOT_PLAIN};
 
 /// Milliseconds one button takes to appear, and later to swell and settle.
@@ -244,7 +243,7 @@ pub fn squeeze(
     rows: &[Rect],
     sample: &[Rect],
     groups: &[(Range<usize>, f32)],
-    scale: f32,
+    gap: f32,
     horizontal: bool,
 ) -> Vec<Rect> {
     let start = |r: &Rect| if horizontal { r.left } else { r.top };
@@ -268,7 +267,7 @@ pub fn squeeze(
         return rows.to_vec();
     };
     let length = end(&second) - start(&second);
-    let pitch = length + GAP * scale;
+    let pitch = length + gap;
     let mut out: Vec<Rect> = Vec::with_capacity(rows.len());
     for (i, &row) in rows.iter().enumerate() {
         let group = groups.iter().find(|(g, _)| g.contains(&i));
@@ -392,6 +391,7 @@ mod tests {
             labels: Vec::new(),
             hot: None,
             edge_line: None,
+            bevel: None,
         };
         (scene, buttons)
     }
@@ -485,8 +485,8 @@ mod tests {
 
     #[test]
     fn moving_groups_close_their_room_together() {
-        // Two groups of two under their headers, then one plain row, 10 long and 2 apart.
-        let row = |i: usize| rect(i as f32 * 12.0, i as f32 * 12.0 + 10.0);
+        // Two groups of two under their headers, then one plain row, 11 long and 1 apart.
+        let row = |i: usize| rect(i as f32 * 12.0, i as f32 * 12.0 + 11.0);
         let rows: Vec<_> = (0..7).map(row).collect();
         let tops = |closed: [f32; 2]| -> Vec<f32> {
             let groups = [(1..3, closed[0]), (4..6, closed[1])];

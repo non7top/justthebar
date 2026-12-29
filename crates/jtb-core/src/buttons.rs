@@ -1,3 +1,4 @@
+use crate::config::ButtonStyle;
 use crate::scene::Rect;
 use crate::widget::{SIDE_THICK, STACKED_THICK};
 use crate::Edge;
@@ -7,7 +8,7 @@ const CLOCK_SHORT: f32 = 30.0;
 const BUTTON_MAX_LONG: f32 = 180.0;
 const BUTTON_VERTICAL_LONG: f32 = 30.0;
 const PAD: f32 = 4.0;
-pub(crate) const GAP: f32 = 2.0;
+const GAP: f32 = 2.0;
 /// How far a window under a group header is indented on side bars.
 const CHILD_INDENT: f32 = 10.5;
 /// Side of one notification area cell, and of the icon in it.
@@ -59,6 +60,7 @@ pub fn layout_buttons(edge: Edge, width: f32, height: f32, scale: f32, count: us
         0.0,
         0.0,
         default_clock_extent(edge),
+        ButtonStyle::default().gap(),
     )
 }
 
@@ -77,7 +79,15 @@ pub fn layout_rows(
 ) -> Vec<Rect> {
     let clock = default_clock_extent(edge);
     layout_rows_sized(
-        edge, width, height, scale, count, start_size, reserved, clock,
+        edge,
+        width,
+        height,
+        scale,
+        count,
+        start_size,
+        reserved,
+        clock,
+        ButtonStyle::default().gap(),
     )
 }
 
@@ -92,6 +102,7 @@ pub fn layout_rows_sized(
     start_size: Option<f32>,
     reserved: f32,
     clock_extent: f32,
+    gap: f32,
 ) -> Vec<Rect> {
     let Some(start_size) = start_size.filter(|_| count > 0) else {
         return layout_from(
@@ -103,6 +114,7 @@ pub fn layout_rows_sized(
             0.0,
             reserved,
             clock_extent,
+            gap,
         );
     };
     let pad = PAD * scale;
@@ -127,9 +139,10 @@ pub fn layout_rows_sized(
         height,
         scale,
         count - 1,
-        side + GAP * scale,
+        side + gap * scale,
         reserved,
         clock_extent,
+        gap,
     ));
     rects
 }
@@ -145,13 +158,14 @@ fn layout_from(
     lead: f32,
     reserved: f32,
     clock_extent: f32,
+    button_gap: f32,
 ) -> Vec<Rect> {
     if count == 0 {
         return Vec::new();
     }
     let clock = clock_rect_sized(edge, width, height, scale, clock_extent);
     let pad = PAD * scale;
-    let gap = GAP * scale;
+    let gap = button_gap * scale;
     let n = count as f32;
     if edge.is_horizontal() {
         let available = (clock.left - 2.0 * pad - lead - reserved).max(0.0);
@@ -319,6 +333,7 @@ pub fn bar_layout_with_widgets(
         tray,
         &plan,
         clock_extent,
+        ButtonStyle::default().gap(),
     )
 }
 
@@ -337,6 +352,7 @@ pub fn bar_layout_with_plan(
     tray: usize,
     plan: &WidgetPlan,
     clock_extent: f32,
+    button_gap: f32,
 ) -> BarLayout {
     let widgets = plan.lengths.as_slice();
     let (mut cells, extent) = tray_cells(edge, width, height, scale, tray, clock_extent);
@@ -413,6 +429,7 @@ pub fn bar_layout_with_plan(
             start_size,
             reserved,
             clock_extent,
+            button_gap,
         ),
         tray: cells,
     }
@@ -841,6 +858,7 @@ mod tests {
             3,
             &plan,
             default_clock_extent(Edge::Right),
+            1.0,
         );
         let row = &layout.tray[3..];
         assert!(row.iter().all(|r| r.top == row[0].top));
@@ -871,6 +889,7 @@ mod tests {
             3,
             &plan,
             default_clock_extent(Edge::Right),
+            1.0,
         );
         let row = &layout.tray[3..];
         assert!(row.iter().all(|r| r.top == row[0].top));
