@@ -15,7 +15,7 @@ use std::time::SystemTime;
 
 use jtb_core::activity::{self, ActivityState, NotificationRule};
 use jtb_core::config::{
-    Action, Button, Config, GroupConfig, PinConfig, StartConfig, StartMenu, Target,
+    Action, Button, Config, GlassKind, GroupConfig, PinConfig, StartConfig, StartMenu, Target,
 };
 use jtb_core::grouping::{build_rows, Row, Rules};
 use jtb_core::icon::Icon;
@@ -1258,6 +1258,13 @@ pub fn row_windows(monitor: Option<RECT>, index: usize) -> Vec<isize> {
 }
 
 /// Brings up the window whose preview was clicked.
+pub fn glass_behind(hwnd: HWND, kind: GlassKind) -> std::result::Result<(), String> {
+    match kind {
+        GlassKind::Clear => jtb_win::glass::clear_behind(hwnd),
+        GlassKind::System => jtb_win::glass::system_behind(hwnd),
+    }
+}
+
 pub fn pick_window(id: isize) {
     let note = tasks::activate_or_minimize(id, false);
     log(&format!("preview: window {id}: {note}"));

@@ -3,7 +3,7 @@ use std::cell::{Cell, RefCell};
 use jtb_core::buttons::{
     bar_layout_with_plan, close_rect, hit_test, plan_widgets, row_rect, tray_icon_rect, BarLayout,
 };
-use jtb_core::config::{BarConfig, Button, Config, RendererKind, TitleScroll};
+use jtb_core::config::{BarConfig, Button, Config, GlassKind, RendererKind, TitleScroll};
 use jtb_core::drag::{drag_block_range, DragSprings};
 use jtb_core::layout::{corner_insets, edge_offsets, Slot};
 use jtb_core::scene::{
@@ -75,6 +75,7 @@ struct BarWindow {
     bar: AppBar,
     background: Color,
     aero: bool,
+    glass: GlassKind,
     /// The pointer over the bar, in bar pixels; the hot-track glow follows it.
     pointer: Option<(f32, f32)>,
     /// Show only the windows on this monitor; `None` shows all.
@@ -189,7 +190,7 @@ pub fn build(planned: Vec<Planned>, flush: bool, config: &Config) {
         ));
         // Without the glass the bar stays opaque.
         let aero = config.appearance.aero
-            && jtb_win::glass::clear_behind(hwnd)
+            && crate::glass_behind(hwnd, config.appearance.glass)
                 .map_err(|e| log(&format!("aero: {e}")))
                 .is_ok();
         let (width, height) = client_size(hwnd);
@@ -214,6 +215,7 @@ pub fn build(planned: Vec<Planned>, flush: bool, config: &Config) {
                 bar,
                 background: config.appearance.bar_color.0,
                 aero,
+                glass: config.appearance.glass,
                 pointer: None,
                 task_monitor: config.tasks.per_monitor.then_some(plan.monitor_rect),
                 hover: None,
@@ -1491,10 +1493,10 @@ fn show_preview(hwnd: HWND, bar: AppBar) {
     let style = BARS.with_borrow(|bars| {
         bars.iter()
             .find(|b| b.hwnd == hwnd)
-            .map(|b| (b.background, b.aero))
+            .map(|b| (b.background, b.aero.then_some(b.glass)))
     });
-    let (background, aero) = style.unwrap_or_else(|| (background_of(hwnd), false));
-    crate::preview::show(&windows, anchor, bar.edge(), scale, background, aero);
+    let (background, glass) = style.unwrap_or_else(|| (background_of(hwnd), None));
+    crate::preview::show(&windows, anchor, bar.edge(), scale, background, glass);
 }
 
 /// Restarts the wait for previews; open ones move to the new button at once.
