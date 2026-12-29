@@ -4,7 +4,7 @@ use std::ffi::c_void;
 
 use jtb_core::clock::Align;
 use jtb_core::icon::downscale;
-use jtb_core::scene::{Color, HotTrack, IconDraw, Scene};
+use jtb_core::scene::{emoji_ranges, Color, HotTrack, IconDraw, Scene};
 use windows::core::{w, Result};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::Common::{
@@ -26,7 +26,8 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_NORMAL,
     DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER,
     DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TEXT_METRICS,
-    DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
+    DWRITE_TEXT_RANGE, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+    DWRITE_WORD_WRAPPING_NO_WRAP,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 
@@ -184,42 +185,52 @@ unsafe fn draw_outline(
     Ok(())
 }
 
+/// The passes behind a title on glass.
+struct Shadow {
+    dark: ID2D1SolidColorBrush,
+    /// Paints the emoji of a title out of its shadow.
+    clear: ID2D1SolidColorBrush,
+    line: f32,
+}
+
 /// Draws a title, over a shadow that surrounds it when one is given.
 unsafe fn draw_text(
+    factory: &IDWriteFactory,
     target: &ID2D1RenderTarget,
-    wide: &[u16],
+    label: &str,
     format: &IDWriteTextFormat,
     at: D2D_RECT_F,
     brush: &ID2D1SolidColorBrush,
-    shadow: Option<&(ID2D1SolidColorBrush, f32)>,
-) {
-    if let Some((dark, line)) = shadow {
-        for (x, y) in [(1.0, 1.0), (-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
-            let moved = D2D_RECT_F {
-                left: at.left + x * line,
-                top: at.top + y * line,
-                right: at.right + x * line,
-                bottom: at.bottom + y * line,
+    shadow: Option<&Shadow>,
+) -> Result<()> {
+    let wide: Vec<u16> = label.encode_utf16().collect();
+    if let Some(shadow) = shadow {
+        let layout =
+            factory.CreateTextLayout(&wide, format, at.right - at.left, at.bottom - at.top)?;
+        for (start, length) in emoji_ranges(label) {
+            let range = DWRITE_TEXT_RANGE {
+                startPosition: start,
+                length,
             };
-            // Without color glyphs, so that an emoji casts a shadow too.
-            target.DrawText(
-                wide,
-                format,
-                &moved,
-                dark,
-                D2D1_DRAW_TEXT_OPTIONS_NONE,
-                DWRITE_MEASURING_MODE_NATURAL,
-            );
+            layout.SetDrawingEffect(&shadow.clear, range)?;
+        }
+        for (x, y) in [(1.0, 1.0), (-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
+            // The point type has no import of its own here.
+            let mut origin = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES::default().center;
+            origin.x = at.left + x * shadow.line;
+            origin.y = at.top + y * shadow.line;
+            target.DrawTextLayout(origin, &layout, &shadow.dark, D2D1_DRAW_TEXT_OPTIONS_NONE);
         }
     }
     target.DrawText(
-        wide,
+        &wide,
         format,
         &at,
         brush,
         D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
         DWRITE_MEASURING_MODE_NATURAL,
     );
+    Ok(())
 }
 
 pub(crate) fn color(c: Color) -> D2D1_COLOR_F {
@@ -451,11 +462,15 @@ impl ScenePainter {
                             b: 0.0,
                             a: SHADOW * label.color.a,
                         };
-                        Some((target.CreateSolidColorBrush(&dark, None)?, line))
+                        let clear = D2D1_COLOR_F { a: 0.0, ..dark };
+                        Some(Shadow {
+                            dark: target.CreateSolidColorBrush(&dark, None)?,
+                            clear: target.CreateSolidColorBrush(&clear, None)?,
+                            line,
+                        })
                     }
                     None => None,
                 };
-                let wide: Vec<u16> = label.text.encode_utf16().collect();
                 let px = scene.font_px * label.font_scale;
                 if label.scroll_x > 0.0 {
                     let format =
@@ -468,19 +483,28 @@ impl ScenePainter {
                         bottom: label.rect.bottom,
                     };
                     target.PushAxisAlignedClip(&rect(label.rect), D2D1_ANTIALIAS_MODE_ALIASED);
-                    draw_text(target, &wide, format, shifted, &brush, shadow.as_ref());
+                    draw_text(
+                        &self.text,
+                        target,
+                        &label.text,
+                        format,
+                        shifted,
+                        &brush,
+                        shadow.as_ref(),
+                    )?;
                     target.PopAxisAlignedClip();
                 } else {
                     let format =
                         cached_format(&self.text, &mut self.formats, px, label.align, true)?;
                     draw_text(
+                        &self.text,
                         target,
-                        &wide,
+                        &label.text,
                         format,
                         rect(label.rect),
                         &brush,
                         shadow.as_ref(),
-                    );
+                    )?;
                 }
                 if faded {
                     target.PopLayer();

@@ -270,6 +270,32 @@ const AERO_STRIPS: u32 = 32;
 /// The faintest a title is drawn on glass; a minimized one is unreadable below it.
 const AERO_TEXT: f32 = 0.75;
 
+/// Where the emoji of `text` are, as (start, length) in UTF-16 units. They are pictures, so on
+/// glass they get no shadow, like the icons.
+pub fn emoji_ranges(text: &str) -> Vec<(u32, u32)> {
+    let mut ranges: Vec<(u32, u32)> = Vec::new();
+    let mut at = 0;
+    for c in text.chars() {
+        let len = c.len_utf16() as u32;
+        let picture = matches!(
+            c,
+            '\u{231a}'..='\u{23ff}'
+                | '\u{2600}'..='\u{27bf}'
+                | '\u{2b00}'..='\u{2bff}'
+                | '\u{1f000}'..='\u{1faff}'
+        );
+        // What only changes or joins the emoji before it.
+        let tail = matches!(c, '\u{fe0f}' | '\u{200d}' | '\u{20e3}');
+        match ranges.last_mut() {
+            Some((start, n)) if *start + *n == at && (picture || tail) => *n += len,
+            _ if picture => ranges.push((at, len)),
+            _ => {}
+        }
+        at += len;
+    }
+    ranges
+}
+
 impl Scene {
     /// Lights the button filling `bounds`, around the pointer at `at` or else its middle.
     pub fn hot_track(&mut self, bounds: Rect, at: Option<(f32, f32)>, tint: Color, scale: f32) {
@@ -1461,6 +1487,16 @@ mod tests {
             .fills
             .iter()
             .any(|f| f.color.g > 0.8 && f.color.r < 0.3));
+    }
+
+    #[test]
+    fn emoji_are_found_in_utf16_units() {
+        assert_eq!(emoji_ranges("plain (1) text"), []);
+        assert_eq!(emoji_ranges("\u{1f4a4} wr"), [(0, 2)]);
+        assert_eq!(
+            emoji_ranges("a\u{2733}\u{fe0f}b\u{1f4a4}"),
+            [(1, 2), (4, 2)]
+        );
     }
 
     #[test]
