@@ -2170,8 +2170,8 @@ fn main() -> Result<()> {
             let active = tasks::foreground().filter(|id| list.contains(*id));
             list.set_active(active);
         });
-        apply(&config, args.hide_explorer);
         bar::play_intro();
+        apply(&config, args.hide_explorer);
         SetTimer(Some(control), TIMER_CLOCK, 1000, None);
         SetTimer(Some(control), TIMER_WIDGETS, 100, None);
         SetTimer(Some(control), TIMER_CONFIG, 1000, None);

@@ -4,13 +4,13 @@
 use crate::scene::{Rect, Scene, HOT_PLAIN};
 
 /// Milliseconds one button takes to appear, and later to swell and settle.
-const BUTTON_MS: f32 = 250.0;
+const BUTTON_MS: f32 = 500.0;
 
 /// Milliseconds between neighbouring buttons; less on a full bar, so that a wave stays short.
-const STEP_MS: f32 = 40.0;
+const STEP_MS: f32 = 80.0;
 
 /// The longest a wave takes to get from the first button to the last.
-const SPREAD_MS: f32 = 400.0;
+const SPREAD_MS: f32 = 800.0;
 
 /// How much larger a button is at the top of its swell.
 const SWELL: f32 = 0.08;
