@@ -2171,6 +2171,7 @@ fn main() -> Result<()> {
             list.set_active(active);
         });
         apply(&config, args.hide_explorer);
+        bar::play_intro();
         SetTimer(Some(control), TIMER_CLOCK, 1000, None);
         SetTimer(Some(control), TIMER_WIDGETS, 100, None);
         SetTimer(Some(control), TIMER_CONFIG, 1000, None);
