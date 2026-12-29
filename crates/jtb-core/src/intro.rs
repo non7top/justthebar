@@ -64,6 +64,35 @@ pub fn room(buttons: usize, elapsed: f32) -> f32 {
     (elapsed / (step_ms(buttons) * buttons.max(1) as f32)).clamp(0.0, 1.0)
 }
 
+/// How long after the last button of a folding group is gone what follows it arrives.
+const FOLLOW_LAG_MS: f32 = 150.0;
+
+/// The shortest the run up takes, so that a small group is not closed in a blink.
+const FOLLOW_MS: f32 = 200.0;
+
+const BOUNCE_MS: f32 = 220.0;
+
+/// How far it springs back, in buttons.
+const BOUNCE: f32 = 0.35;
+
+/// How long a group of `buttons` takes to fold, with what follows it at rest.
+pub fn fold_ms(buttons: usize) -> f32 {
+    wave_ms(buttons) + FOLLOW_LAG_MS + BOUNCE_MS
+}
+
+/// How much of a folding group's room is closed: what follows lags behind the buttons going,
+/// speeds up, bumps into place and springs back a little.
+pub fn follow(buttons: usize, elapsed: f32) -> f32 {
+    let hit = wave_ms(buttons) + FOLLOW_LAG_MS;
+    let run = (step_ms(buttons) * buttons as f32).max(FOLLOW_MS);
+    if elapsed < hit {
+        ((elapsed - (hit - run)) / run).max(0.0).powi(2)
+    } else {
+        let back = ((elapsed - hit) / BOUNCE_MS).min(1.0);
+        1.0 - BOUNCE / buttons.max(1) as f32 * (back * std::f32::consts::PI).sin().max(0.0)
+    }
+}
+
 /// Moves everything drawn within `region` by (`dx`, `dy`).
 pub fn slide(scene: &mut Scene, region: Rect, dx: f32, dy: f32) {
     let moved = |r: Rect| Rect {
@@ -260,6 +289,30 @@ mod tests {
         assert_eq!(room(10, 0.0), 0.0);
         assert_eq!(room(10, STEP_MS * 5.0), 0.5);
         assert_eq!(room(10, wave_ms(10)), 1.0);
+    }
+
+    #[test]
+    fn what_follows_a_fold_never_covers_a_button_still_showing() {
+        for buttons in [1, 2, 8, 30] {
+            let step = step_ms(buttons);
+            let mut t = 0.0;
+            while t < wave_ms(buttons) {
+                // Buttons whose turn has not yet passed, counted from the top.
+                let showing = ((wave_ms(buttons) - t - BUTTON_MS * BACKGROUND) / step)
+                    .clamp(0.0, buttons as f32);
+                assert!(buttons as f32 * (1.0 - follow(buttons, t)) >= showing);
+                t += 5.0;
+            }
+        }
+    }
+
+    #[test]
+    fn what_follows_a_fold_bumps_and_springs_back() {
+        let hit = wave_ms(4) + FOLLOW_LAG_MS;
+        assert_eq!(follow(4, 0.0), 0.0);
+        assert!((follow(4, hit) - 1.0).abs() < 1e-4);
+        assert!(follow(4, hit + BOUNCE_MS / 2.0) < 0.95);
+        assert!((follow(4, fold_ms(4)) - 1.0).abs() < 1e-4);
     }
 
     #[test]

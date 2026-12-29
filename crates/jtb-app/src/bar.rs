@@ -517,7 +517,7 @@ pub fn ripple_group(key: &str, folding: bool) -> bool {
         return false;
     }
     let length = if folding {
-        jtb_core::intro::wave_ms(count)
+        jtb_core::intro::fold_ms(count)
     } else {
         jtb_core::intro::duration_ms(count)
     };
@@ -988,7 +988,11 @@ fn paint(hwnd: HWND, bar: AppBar) {
             // take anything moved over a group button for a part of it.
             let below = row_rects.get(end..).filter(|rows| !rows.is_empty());
             if let (Some(below), Some(top)) = (below, row_rects.get(first)) {
-                let closed = 1.0 - jtb_core::intro::room(bounds.len(), at);
+                let closed = if group.folding {
+                    jtb_core::intro::follow(bounds.len(), group.elapsed)
+                } else {
+                    1.0 - jtb_core::intro::room(bounds.len(), at)
+                };
                 let (next, last) = (below[0], below[below.len() - 1]);
                 let region = jtb_core::scene::Rect {
                     left: next.left,
