@@ -1,9 +1,10 @@
+use jtb_core::scene::Round;
 use std::collections::HashMap;
 use std::ffi::c_void;
 
 use jtb_core::clock::Align;
 use jtb_core::icon::downscale;
-use jtb_core::scene::{Color, HotTrack, IconDraw, Scene};
+use jtb_core::scene::{emoji_ranges, Color, HotTrack, IconDraw, Scene};
 use windows::core::{w, Result};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::Common::{
@@ -12,9 +13,9 @@ use windows::Win32::Graphics::Direct2D::Common::{
 };
 use windows::Win32::Graphics::Direct2D::{
     D2D1CreateFactory, ID2D1Bitmap, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1RenderTarget,
-    D2D1_ANTIALIAS_MODE_ALIASED, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+    ID2D1SolidColorBrush, D2D1_ANTIALIAS_MODE_ALIASED, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
     D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_PROPERTIES,
-    D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_EXTEND_MODE_CLAMP,
+    D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_EXTEND_MODE_CLAMP,
     D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_GAMMA_2_2, D2D1_HWND_RENDER_TARGET_PROPERTIES,
     D2D1_LAYER_PARAMETERS, D2D1_PRESENT_OPTIONS_NONE, D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES,
     D2D1_RENDER_TARGET_PROPERTIES, D2D1_ROUNDED_RECT, D2D1_TEXT_ANTIALIAS_MODE_DEFAULT,
@@ -25,7 +26,8 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_NORMAL,
     DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER,
     DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TEXT_METRICS,
-    DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
+    DWRITE_TEXT_RANGE, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+    DWRITE_WORD_WRAPPING_NO_WRAP,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 
@@ -146,6 +148,88 @@ unsafe fn draw_hot_track(target: &ID2D1RenderTarget, hot: &HotTrack) -> Result<(
         let inner = target.CreateSolidColorBrush(&white(0.28), None)?;
         target.DrawRoundedRectangle(&shape(hot.line * 1.5), &inner, hot.line, None);
     }
+    Ok(())
+}
+
+/// How dark each of the passes behind a title on glass is.
+const SHADOW: f32 = 0.45;
+
+/// The Win7 edge of a button on glass: a dark line around it and a light one just inside.
+unsafe fn draw_outline(
+    target: &ID2D1RenderTarget,
+    round: Round,
+    line: f32,
+    strength: f32,
+) -> Result<()> {
+    for (inset, shade, alpha) in [(0.5, 0.0, 0.55), (1.5, 1.0, 0.35)] {
+        let by = inset * line;
+        let edge = D2D1_ROUNDED_RECT {
+            rect: D2D_RECT_F {
+                left: round.bounds.left + by,
+                top: round.bounds.top + by,
+                right: round.bounds.right - by,
+                bottom: round.bounds.bottom - by,
+            },
+            radiusX: (round.radius - by).max(0.0),
+            radiusY: (round.radius - by).max(0.0),
+        };
+        let tint = D2D1_COLOR_F {
+            r: shade,
+            g: shade,
+            b: shade,
+            a: alpha * strength,
+        };
+        let brush = target.CreateSolidColorBrush(&tint, None)?;
+        target.DrawRoundedRectangle(&edge, &brush, line, None);
+    }
+    Ok(())
+}
+
+/// The passes behind a title on glass.
+struct Shadow {
+    dark: ID2D1SolidColorBrush,
+    /// Paints the emoji of a title out of its shadow.
+    clear: ID2D1SolidColorBrush,
+    line: f32,
+}
+
+/// Draws a title, over a shadow that surrounds it when one is given.
+unsafe fn draw_text(
+    factory: &IDWriteFactory,
+    target: &ID2D1RenderTarget,
+    label: &str,
+    format: &IDWriteTextFormat,
+    at: D2D_RECT_F,
+    brush: &ID2D1SolidColorBrush,
+    shadow: Option<&Shadow>,
+) -> Result<()> {
+    let wide: Vec<u16> = label.encode_utf16().collect();
+    if let Some(shadow) = shadow {
+        let layout =
+            factory.CreateTextLayout(&wide, format, at.right - at.left, at.bottom - at.top)?;
+        for (start, length) in emoji_ranges(label) {
+            let range = DWRITE_TEXT_RANGE {
+                startPosition: start,
+                length,
+            };
+            layout.SetDrawingEffect(&shadow.clear, range)?;
+        }
+        for (x, y) in [(1.0, 1.0), (-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
+            // The point type has no import of its own here.
+            let mut origin = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES::default().center;
+            origin.x = at.left + x * shadow.line;
+            origin.y = at.top + y * shadow.line;
+            target.DrawTextLayout(origin, &layout, &shadow.dark, D2D1_DRAW_TEXT_OPTIONS_NONE);
+        }
+    }
+    target.DrawText(
+        &wide,
+        format,
+        &at,
+        brush,
+        D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
+        DWRITE_MEASURING_MODE_NATURAL,
+    );
     Ok(())
 }
 
@@ -333,6 +417,13 @@ impl ScenePainter {
                     }
                     None => target.FillRectangle(&rect(fill.rect), &brush),
                 }
+                // A button's own fill, not a stripe or a close button cut to its corners.
+                if let (Some(line), Some(round)) = (scene.edge_line, fill.round) {
+                    if fill.rect == round.bounds {
+                        // Fades with the fill; an idle button's is at this alpha.
+                        draw_outline(target, round, line, (fill.color.a / 0.10).min(1.0))?;
+                    }
+                }
                 if let Some(hot) = scene.hot.filter(|hot| hot.after == index) {
                     draw_hot_track(target, &hot)?;
                 }
@@ -363,7 +454,23 @@ impl ScenePainter {
                     target.PushLayer(&layer, None);
                 }
                 let brush = target.CreateSolidColorBrush(&color(label.color), None)?;
-                let wide: Vec<u16> = label.text.encode_utf16().collect();
+                let shadow = match scene.edge_line {
+                    Some(line) => {
+                        let dark = D2D1_COLOR_F {
+                            r: 0.0,
+                            g: 0.0,
+                            b: 0.0,
+                            a: SHADOW * label.color.a,
+                        };
+                        let clear = D2D1_COLOR_F { a: 0.0, ..dark };
+                        Some(Shadow {
+                            dark: target.CreateSolidColorBrush(&dark, None)?,
+                            clear: target.CreateSolidColorBrush(&clear, None)?,
+                            line,
+                        })
+                    }
+                    None => None,
+                };
                 let px = scene.font_px * label.font_scale;
                 if label.scroll_x > 0.0 {
                     let format =
@@ -376,26 +483,28 @@ impl ScenePainter {
                         bottom: label.rect.bottom,
                     };
                     target.PushAxisAlignedClip(&rect(label.rect), D2D1_ANTIALIAS_MODE_ALIASED);
-                    target.DrawText(
-                        &wide,
+                    draw_text(
+                        &self.text,
+                        target,
+                        &label.text,
                         format,
-                        &shifted,
+                        shifted,
                         &brush,
-                        D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
-                        DWRITE_MEASURING_MODE_NATURAL,
-                    );
+                        shadow.as_ref(),
+                    )?;
                     target.PopAxisAlignedClip();
                 } else {
                     let format =
                         cached_format(&self.text, &mut self.formats, px, label.align, true)?;
-                    target.DrawText(
-                        &wide,
+                    draw_text(
+                        &self.text,
+                        target,
+                        &label.text,
                         format,
-                        &rect(label.rect),
+                        rect(label.rect),
                         &brush,
-                        D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
-                        DWRITE_MEASURING_MODE_NATURAL,
-                    );
+                        shadow.as_ref(),
+                    )?;
                 }
                 if faded {
                     target.PopLayer();
