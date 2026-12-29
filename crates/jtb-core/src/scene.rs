@@ -65,6 +65,8 @@ pub struct Label {
     pub scroll_x: f32,
     /// Button index for task/header labels eligible for title scrolling.
     pub button: Option<usize>,
+    /// Fades the text as a whole: `color.a` does not reach the colored glyphs of emoji.
+    pub opacity: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -465,6 +467,7 @@ pub fn build_scene_with_widgets(
             align: line.align,
             font_scale: 1.0,
             scroll_x: 0.0,
+            opacity: 1.0,
             button: None,
         })
         .collect();
@@ -522,6 +525,7 @@ pub fn build_scene_with_widgets(
                     align: Align::Center,
                     font_scale: factor,
                     scroll_x: 0.0,
+                    opacity: 1.0,
                     button: None,
                 });
             }
@@ -581,6 +585,7 @@ pub fn build_scene_with_widgets(
                     align: Align::Center,
                     font_scale: OVERLAY_FONT * factor,
                     scroll_x: 0.0,
+                    opacity: 1.0,
                     button: None,
                 });
             }
@@ -591,6 +596,7 @@ pub fn build_scene_with_widgets(
                 align: Align::Center,
                 font_scale: OVERLAY_FONT * factor,
                 scroll_x: 0.0,
+                opacity: 1.0,
                 button: None,
             });
             continue;
@@ -606,6 +612,7 @@ pub fn build_scene_with_widgets(
                 align: Align::Left,
                 font_scale: factor,
                 scroll_x: 0.0,
+                opacity: 1.0,
                 button: None,
             }),
             WidgetTier::Stacked => labels.push(Label {
@@ -618,6 +625,7 @@ pub fn build_scene_with_widgets(
                 align: Align::Center,
                 font_scale: 1.0,
                 scroll_x: 0.0,
+                opacity: 1.0,
                 button: None,
             }),
             WidgetTier::GlyphOnly => {}
@@ -882,6 +890,7 @@ pub fn build_scene_with_widgets(
             align: Align::Left,
             font_scale: 1.0,
             scroll_x: 0.0,
+            opacity: 1.0,
             button: button.start.is_none().then_some(i),
         });
         if let Some(close) = close {
@@ -903,6 +912,7 @@ pub fn build_scene_with_widgets(
                     align: Align::Center,
                     font_scale: 1.0,
                     scroll_x: 0.0,
+                    opacity: 1.0,
                     button: None,
                 });
             }

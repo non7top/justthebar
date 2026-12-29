@@ -184,6 +184,7 @@ pub fn preview_scene(
             align: Align::Left,
             font_scale: 1.0,
             scroll_x: 0.0,
+            opacity: 1.0,
             button: None,
         })
         .collect();

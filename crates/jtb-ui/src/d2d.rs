@@ -16,7 +16,7 @@ use windows::Win32::Graphics::Direct2D::{
     D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_PROPERTIES,
     D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_EXTEND_MODE_CLAMP,
     D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_GAMMA_2_2, D2D1_HWND_RENDER_TARGET_PROPERTIES,
-    D2D1_PRESENT_OPTIONS_NONE, D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES,
+    D2D1_LAYER_PARAMETERS, D2D1_PRESENT_OPTIONS_NONE, D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES,
     D2D1_RENDER_TARGET_PROPERTIES, D2D1_ROUNDED_RECT, D2D1_TEXT_ANTIALIAS_MODE_DEFAULT,
     D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
 };
@@ -349,6 +349,19 @@ impl ScenePainter {
                 }
             }
             for label in &scene.labels {
+                if label.opacity <= 0.0 {
+                    continue;
+                }
+                let faded = label.opacity < 1.0;
+                if faded {
+                    let layer = D2D1_LAYER_PARAMETERS {
+                        contentBounds: rect(label.rect),
+                        maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                        opacity: label.opacity,
+                        ..Default::default()
+                    };
+                    target.PushLayer(&layer, None);
+                }
                 let brush = target.CreateSolidColorBrush(&color(label.color), None)?;
                 let wide: Vec<u16> = label.text.encode_utf16().collect();
                 let px = scene.font_px * label.font_scale;
@@ -383,6 +396,9 @@ impl ScenePainter {
                         D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
                         DWRITE_MEASURING_MODE_NATURAL,
                     );
+                }
+                if faded {
+                    target.PopLayer();
                 }
             }
             target.EndDraw(None, None)

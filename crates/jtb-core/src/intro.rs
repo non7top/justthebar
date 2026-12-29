@@ -86,7 +86,7 @@ pub fn ripple(scene: &mut Scene, buttons: &[Rect], elapsed: f32, scale: f32) {
             draw.rect = grow(draw.rect, button, by);
         }
         for label in scene.labels.iter_mut().filter(|l| contains(button, l.rect)) {
-            label.color.a *= content;
+            label.opacity *= content;
             label.rect = grow(label.rect, button, by);
         }
         // Only one button can carry the hover light: the one nearest the top of its swell.
@@ -101,7 +101,7 @@ pub fn ripple(scene: &mut Scene, buttons: &[Rect], elapsed: f32, scale: f32) {
         draw.opacity *= rest;
     }
     for label in scene.labels.iter_mut().filter(|l| off_buttons(l.rect)) {
-        label.color.a *= rest;
+        label.opacity *= rest;
     }
     if let Some((_, bounds)) = lit {
         scene.hot_track(bounds, None, HOT_PLAIN, scale);
@@ -167,11 +167,12 @@ mod tests {
             align: crate::clock::Align::Left,
             font_scale: 1.0,
             scroll_x: 0.0,
+            opacity: 1.0,
             button: Some(0),
         });
         ripple(&mut s, &buttons, BUTTON_MS * BACKGROUND, 1.0);
         assert_eq!(s.fills[1].color.a, 1.0);
-        assert_eq!(s.labels[0].color.a, 0.0);
+        assert_eq!(s.labels[0].opacity, 0.0);
     }
 
     #[test]
@@ -184,13 +185,14 @@ mod tests {
             align: crate::clock::Align::Center,
             font_scale: 1.0,
             scroll_x: 0.0,
+            opacity: 1.0,
             button: None,
         });
         let mut early = s.clone();
         ripple(&mut early, &buttons, STEP_MS, 1.0);
-        assert_eq!(early.labels[0].color.a, 0.0);
+        assert_eq!(early.labels[0].opacity, 0.0);
         ripple(&mut s, &buttons, duration_ms(2) / 2.0, 1.0);
-        assert_eq!(s.labels[0].color.a, 1.0);
+        assert_eq!(s.labels[0].opacity, 1.0);
     }
 
     #[test]
