@@ -480,7 +480,7 @@ pub fn ensure_reserved() -> Option<String> {
     let mut lines = Vec::new();
     for (bar, rect, work, monitor) in unreserved {
         let done = if tries == 0 {
-            bar.set_pos()
+            bar.reserve_again()
         } else {
             bar.rebuild()
         };

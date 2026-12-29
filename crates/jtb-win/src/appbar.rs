@@ -108,7 +108,16 @@ impl AppBar {
     /// QUERYPOS, fix up the thickness (the system only adjusts the edge it moved), then SETPOS.
     pub fn set_pos(&self) -> String {
         match self.flush_offset {
-            Some(offset) => self.set_pos_flush(offset),
+            Some(offset) => self.set_pos_flush(offset, false),
+            None => self.set_pos_standard(),
+        }
+    }
+
+    /// Like `set_pos`, but sends the reservation even when the window is already in place: for
+    /// when the system has lost it.
+    pub fn reserve_again(&self) -> String {
+        match self.flush_offset {
+            Some(offset) => self.set_pos_flush(offset, true),
             None => self.set_pos_standard(),
         }
     }
@@ -151,7 +160,7 @@ impl AppBar {
         )
     }
 
-    fn set_pos_flush(&self, offset: i32) -> String {
+    fn set_pos_flush(&self, offset: i32, force: bool) -> String {
         let mut rc = self.monitor;
         self.set_span(&mut rc);
         match self.edge {
@@ -177,7 +186,7 @@ impl AppBar {
         unsafe {
             let _ = GetWindowRect(self.hwnd, &mut current);
         }
-        if current == rc {
+        if current == rc && !force {
             return format!("flush monitor={:?} unchanged={:?}", self.monitor, rc);
         }
         let mut abd = data(self.hwnd);
@@ -245,7 +254,7 @@ impl AppBar {
         let mut abd = data(self.hwnd);
         abd.uCallbackMessage = self.callback_message;
         let registered = unsafe { SHAppBarMessage(ABM_NEW, &mut abd) };
-        format!("registration answer {registered}; {}", self.set_pos())
+        format!("registration answer {registered}; {}", self.reserve_again())
     }
 
     /// Removes the registration and makes it again, which makes Explorer work out the work area
