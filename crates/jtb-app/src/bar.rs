@@ -43,6 +43,10 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 /// Repaints the Start button while its hot frame fades in or out.
 const VK_ESCAPE: usize = 0x1B;
 const TIMER_START_FADE: usize = 1;
+const TIMER_INTRO: usize = 8;
+const INTRO_TICK_MS: u32 = 15;
+/// The most one tick advances the ripple, so that a stall pauses it instead of skipping ahead.
+const INTRO_MAX_STEP_MS: f32 = 30.0;
 const FADE_TICK_MS: u32 = 30;
 /// Fraction of the fade done per tick: 30 ms of 300 ms, as in Open-Shell.
 const FADE_STEP: f32 = 0.1;
@@ -118,6 +122,8 @@ thread_local! {
     static LAST_FULLSCREEN: Cell<Option<std::time::Instant>> = const { Cell::new(None) };
     static RESERVE_TICKS: Cell<u32> = const { Cell::new(0) };
     static RESERVE_TRIES: Cell<u32> = const { Cell::new(0) };
+    /// Milliseconds into the ripple, and when its last tick was; `None` when it is not playing.
+    static INTRO: Cell<Option<(f32, Option<std::time::Instant>)>> = const { Cell::new(None) };
     /// The bar whose window polls a revealed window; one reveal runs at a time.
     static WATCH: Cell<Option<HWND>> = const { Cell::new(None) };
 }
@@ -251,6 +257,9 @@ pub fn build(planned: Vec<Planned>, flush: bool, config: &Config) {
             log(&format!("drop target not registered: {e}"));
         }
         unsafe {
+            if INTRO.get().is_some() {
+                SetTimer(Some(hwnd), TIMER_INTRO, INTRO_TICK_MS, None);
+            }
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         }
     }
@@ -452,6 +461,28 @@ pub fn fullscreen_active() -> bool {
     now || LAST_FULLSCREEN
         .get()
         .is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(6))
+}
+
+/// Plays the start-up ripple on the bars made from now on. Its clock starts with their first
+/// timer tick, once the message loop is drawing them.
+pub fn play_intro() {
+    INTRO.set(Some((0.0, None)));
+}
+
+fn intro_tick(hwnd: HWND) {
+    if let Some((elapsed, last)) = INTRO.get() {
+        let now = std::time::Instant::now();
+        let step = last.map_or(0.0, |at| now.duration_since(at).as_secs_f32() * 1000.0);
+        let elapsed = elapsed + step.min(INTRO_MAX_STEP_MS);
+        let playing = elapsed < jtb_core::intro::LONGEST_MS;
+        INTRO.set(playing.then_some((elapsed, Some(now))));
+    }
+    unsafe {
+        if INTRO.get().is_none() {
+            let _ = KillTimer(Some(hwnd), TIMER_INTRO);
+        }
+        let _ = InvalidateRect(Some(hwnd), None, false);
+    }
 }
 
 /// True when reserving again has not given a bar its space back.
@@ -842,10 +873,23 @@ fn paint(hwnd: HWND, bar: AppBar) {
     if BARS.with_borrow(|bars| bars.iter().any(|b| b.hwnd == hwnd && b.aero)) {
         scene.apply_aero(bar.edge(), width as f32, height as f32, scale);
     }
-    let lit = hover.filter(|_| !dragging).and_then(|i| {
-        let view = views.get(i).filter(|v| v.start.is_none())?;
-        Some((view, row_rects.get(i)?))
-    });
+    let intro = INTRO.get().map(|(elapsed, _)| elapsed);
+    let intro = intro.filter(|ms| *ms < jtb_core::intro::duration_ms(button_count));
+    if let Some(elapsed) = intro {
+        let bounds: Vec<_> = views
+            .iter()
+            .zip(&row_rects)
+            .map(|(view, row)| row_rect(bar.edge(), *row, view.child, scale))
+            .collect();
+        jtb_core::intro::ripple(&mut scene, &bounds, elapsed, scale);
+    }
+    // The ripple has the hover light while it plays.
+    let lit = hover
+        .filter(|_| !dragging && intro.is_none())
+        .and_then(|i| {
+            let view = views.get(i).filter(|v| v.start.is_none())?;
+            Some((view, row_rects.get(i)?))
+        });
     if let Some((view, row)) = lit {
         let at = BARS.with_borrow(|bars| {
             // A drag from another program hovers a button without a pointer of ours.
@@ -1902,6 +1946,10 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                 let before = hover_to(hwnd, None, None);
                 crate::tray_hover_events(before, None);
                 jtb_win::tooltip::hide();
+                LRESULT(0)
+            }
+            WM_TIMER if wparam.0 == TIMER_INTRO => {
+                intro_tick(hwnd);
                 LRESULT(0)
             }
             WM_TIMER if wparam.0 == TIMER_START_FADE => {

@@ -6,6 +6,7 @@ pub mod config;
 pub mod drag;
 pub mod grouping;
 pub mod icon;
+pub mod intro;
 pub mod layout;
 pub mod preview;
 pub mod scene;

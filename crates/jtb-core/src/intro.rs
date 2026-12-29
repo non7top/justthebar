@@ -1,0 +1,239 @@
+//! The ripple that plays when the app starts: the buttons appear one by one down the bar, then a
+//! swell with the hover light runs back up and down once more.
+
+use crate::scene::{Rect, Scene, HOT_PLAIN};
+
+/// Milliseconds one button takes to appear, and later to swell and settle.
+const BUTTON_MS: f32 = 500.0;
+
+/// Milliseconds between neighbouring buttons; less on a full bar, so that a wave stays short.
+const STEP_MS: f32 = 80.0;
+
+/// The longest a wave takes to get from the first button to the last.
+const SPREAD_MS: f32 = 800.0;
+
+/// Part of a button's time in which its background is there on its own.
+const BACKGROUND: f32 = 0.4;
+
+/// How much brighter a background is as it arrives: an idle button's is too faint to be seen.
+const FLASH: f32 = 2.0;
+
+/// Time the last run takes, as a part of each of the two before it: 1 s on a full bar.
+const LAST_PACE: f32 = 10.0 / 13.0;
+
+/// How much larger a button is at the top of its swell.
+const SWELL: f32 = 0.08;
+
+/// No bar's ripple is longer than this.
+pub const LONGEST_MS: f32 = (2.0 + LAST_PACE) * (SPREAD_MS + BUTTON_MS);
+
+fn step_ms(buttons: usize) -> f32 {
+    STEP_MS.min(SPREAD_MS / buttons.saturating_sub(1).max(1) as f32)
+}
+
+/// How long one of the first two runs takes to pass all the buttons.
+fn wave_ms(buttons: usize) -> f32 {
+    step_ms(buttons) * buttons.saturating_sub(1) as f32 + BUTTON_MS
+}
+
+/// How long the whole ripple takes.
+pub fn duration_ms(buttons: usize) -> f32 {
+    (2.0 + LAST_PACE) * wave_ms(buttons)
+}
+
+fn contains(outer: Rect, inner: Rect) -> bool {
+    let x = (inner.left + inner.right) / 2.0;
+    let y = (inner.top + inner.bottom) / 2.0;
+    x >= outer.left && x < outer.right && y >= outer.top && y < outer.bottom
+}
+
+fn grow(rect: Rect, about: Rect, by: f32) -> Rect {
+    let x = (about.left + about.right) / 2.0;
+    let y = (about.top + about.bottom) / 2.0;
+    Rect {
+        left: x + (rect.left - x) * by,
+        top: y + (rect.top - y) * by,
+        right: x + (rect.right - x) * by,
+        bottom: y + (rect.bottom - y) * by,
+    }
+}
+
+/// Draws `scene` as it looks `elapsed` milliseconds into the ripple over `buttons`, in bar order.
+/// The clock, tray and widgets come in after the last button; fills off the buttons stay.
+pub fn ripple(scene: &mut Scene, buttons: &[Rect], elapsed: f32, scale: f32) {
+    let step = step_ms(buttons.len());
+    let second = wave_ms(buttons.len());
+    let mut lit: Option<(f32, Rect)> = None;
+    for (i, &button) in buttons.iter().enumerate() {
+        let shown = ((elapsed - step * i as f32) / BUTTON_MS).clamp(0.0, 1.0);
+        let from_end = (buttons.len() - 1 - i) as f32;
+        let phase = ((elapsed - second - step * from_end) / BUTTON_MS).clamp(0.0, 1.0);
+        let again = ((elapsed - 2.0 * second) / LAST_PACE - step * i as f32) / BUTTON_MS;
+        let bump = |p: f32| (p.clamp(0.0, 1.0) * std::f32::consts::PI).sin().max(0.0);
+        let swell = bump(phase).max(bump(again));
+        let by = 1.0 + SWELL * swell;
+        // The icon and title follow the background, which is faint and would else seem to lag.
+        let background = (shown / BACKGROUND).min(1.0);
+        let content = ((shown - BACKGROUND) / (1.0 - BACKGROUND)).max(0.0);
+
+        // A button's own fills lie within it; the glass under it is larger.
+        let within = |r: Rect| {
+            r.left >= button.left - 0.5
+                && r.top >= button.top - 0.5
+                && r.right <= button.right + 0.5
+                && r.bottom <= button.bottom + 0.5
+        };
+        let flash = 1.0 + FLASH * (1.0 - shown);
+        for fill in scene.fills.iter_mut().filter(|f| within(f.rect)) {
+            fill.color.a = (fill.color.a * background * flash).min(1.0);
+            fill.rect = grow(fill.rect, button, by);
+            if let Some(round) = fill.round.as_mut() {
+                round.bounds = grow(round.bounds, button, by);
+            }
+        }
+        for draw in scene.icons.iter_mut().filter(|d| contains(button, d.rect)) {
+            draw.opacity *= content;
+            draw.rect = grow(draw.rect, button, by);
+        }
+        for label in scene.labels.iter_mut().filter(|l| contains(button, l.rect)) {
+            label.opacity *= content;
+            label.rect = grow(label.rect, button, by);
+        }
+        // Only one button can carry the hover light: the one nearest the top of its swell.
+        if swell > 0.01 && lit.is_none_or(|(most, _)| swell > most) {
+            lit = Some((swell, grow(button, button, by)));
+        }
+    }
+    // The first wave ends where the second starts; the rest follows the last button in.
+    let rest = ((elapsed - second) / BUTTON_MS + 1.0).clamp(0.0, 1.0);
+    let off_buttons = |r: Rect| !buttons.iter().any(|&b| contains(b, r));
+    for draw in scene.icons.iter_mut().filter(|d| off_buttons(d.rect)) {
+        draw.opacity *= rest;
+    }
+    for label in scene.labels.iter_mut().filter(|l| off_buttons(l.rect)) {
+        label.opacity *= rest;
+    }
+    if let Some((_, bounds)) = lit {
+        scene.hot_track(bounds, None, HOT_PLAIN, scale);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scene::{Color, Fill, Round};
+
+    fn rect(top: f32, bottom: f32) -> Rect {
+        Rect {
+            left: 0.0,
+            top,
+            right: 100.0,
+            bottom,
+        }
+    }
+
+    fn fill(r: Rect) -> Fill {
+        Fill {
+            rect: r,
+            color: Color::rgb(1.0, 1.0, 1.0),
+            round: Some(Round {
+                bounds: r,
+                radius: 4.0,
+            }),
+        }
+    }
+
+    fn scene() -> (Scene, [Rect; 2]) {
+        let buttons = [rect(0.0, 20.0), rect(20.0, 40.0)];
+        let scene = Scene {
+            background: Color::rgb(0.0, 0.0, 0.0),
+            font_px: 12.0,
+            // The glass, then the two buttons.
+            fills: vec![fill(rect(0.0, 200.0)), fill(buttons[0]), fill(buttons[1])],
+            icons: Vec::new(),
+            labels: Vec::new(),
+            hot: None,
+        };
+        (scene, buttons)
+    }
+
+    #[test]
+    fn buttons_appear_from_the_top_and_the_glass_stays() {
+        let (mut s, buttons) = scene();
+        ripple(&mut s, &buttons, 30.0, 1.0);
+        assert_eq!(s.fills[0].color.a, 1.0);
+        assert!(s.fills[1].color.a > 0.0);
+        assert_eq!(s.fills[2].color.a, 0.0);
+        assert!(s.hot.is_none());
+    }
+
+    #[test]
+    fn a_button_shows_its_background_before_its_title() {
+        let (mut s, buttons) = scene();
+        s.labels.push(crate::scene::Label {
+            rect: buttons[0],
+            text: "title".into(),
+            color: Color::rgb(1.0, 1.0, 1.0),
+            align: crate::clock::Align::Left,
+            font_scale: 1.0,
+            scroll_x: 0.0,
+            opacity: 1.0,
+            button: Some(0),
+        });
+        ripple(&mut s, &buttons, BUTTON_MS * BACKGROUND, 1.0);
+        assert_eq!(s.fills[1].color.a, 1.0);
+        assert_eq!(s.labels[0].opacity, 0.0);
+    }
+
+    #[test]
+    fn what_is_off_the_buttons_comes_after_them() {
+        let (mut s, buttons) = scene();
+        s.labels.push(crate::scene::Label {
+            rect: rect(180.0, 200.0),
+            text: "12:00".into(),
+            color: Color::rgb(1.0, 1.0, 1.0),
+            align: crate::clock::Align::Center,
+            font_scale: 1.0,
+            scroll_x: 0.0,
+            opacity: 1.0,
+            button: None,
+        });
+        let mut early = s.clone();
+        ripple(&mut early, &buttons, STEP_MS, 1.0);
+        assert_eq!(early.labels[0].opacity, 0.0);
+        ripple(&mut s, &buttons, wave_ms(2), 1.0);
+        assert_eq!(s.labels[0].opacity, 1.0);
+    }
+
+    #[test]
+    fn the_second_wave_lights_and_swells_the_last_button_first() {
+        let (mut s, buttons) = scene();
+        let at = wave_ms(2) + 30.0;
+        ripple(&mut s, &buttons, at, 1.0);
+        assert_eq!(s.fills[1].rect, buttons[0]);
+        assert!(s.fills[2].rect.right > buttons[1].right);
+        assert_eq!(s.hot.map(|h| h.after), Some(2));
+    }
+
+    #[test]
+    fn the_last_run_goes_down_from_the_first_button() {
+        let (mut s, buttons) = scene();
+        ripple(&mut s, &buttons, 2.0 * wave_ms(2) + 30.0, 1.0);
+        assert!(s.fills[1].rect.right > buttons[0].right);
+        assert_eq!(s.fills[2].rect, buttons[1]);
+        assert_eq!(s.hot.map(|h| h.after), Some(1));
+    }
+
+    #[test]
+    fn the_scene_is_untouched_once_the_ripple_ends() {
+        let (mut s, buttons) = scene();
+        let before = s.clone();
+        ripple(&mut s, &buttons, duration_ms(2), 1.0);
+        assert_eq!(s, before);
+    }
+
+    #[test]
+    fn a_full_bar_takes_no_longer_than_a_half_full_one() {
+        assert_eq!(duration_ms(11), duration_ms(60));
+    }
+}
