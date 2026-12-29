@@ -12,6 +12,9 @@ const STEP_MS: f32 = 80.0;
 /// The longest a wave takes to get from the first button to the last.
 const SPREAD_MS: f32 = 800.0;
 
+/// Part of a button's time in which its background is there on its own.
+const BACKGROUND: f32 = 0.4;
+
 /// How much larger a button is at the top of its swell.
 const SWELL: f32 = 0.08;
 
@@ -56,6 +59,9 @@ pub fn ripple(scene: &mut Scene, buttons: &[Rect], elapsed: f32, scale: f32) {
         let phase = ((elapsed - second - step * from_end) / BUTTON_MS).clamp(0.0, 1.0);
         let swell = (phase * std::f32::consts::PI).sin().max(0.0);
         let by = 1.0 + SWELL * swell;
+        // The icon and title follow the background, which is faint and would else seem to lag.
+        let background = (shown / BACKGROUND).min(1.0);
+        let content = ((shown - BACKGROUND) / (1.0 - BACKGROUND)).max(0.0);
 
         // A button's own fills lie within it; the glass under it is larger.
         let within = |r: Rect| {
@@ -65,18 +71,18 @@ pub fn ripple(scene: &mut Scene, buttons: &[Rect], elapsed: f32, scale: f32) {
                 && r.bottom <= button.bottom + 0.5
         };
         for fill in scene.fills.iter_mut().filter(|f| within(f.rect)) {
-            fill.color.a *= shown;
+            fill.color.a *= background;
             fill.rect = grow(fill.rect, button, by);
             if let Some(round) = fill.round.as_mut() {
                 round.bounds = grow(round.bounds, button, by);
             }
         }
         for draw in scene.icons.iter_mut().filter(|d| contains(button, d.rect)) {
-            draw.opacity *= shown;
+            draw.opacity *= content;
             draw.rect = grow(draw.rect, button, by);
         }
         for label in scene.labels.iter_mut().filter(|l| contains(button, l.rect)) {
-            label.color.a *= shown;
+            label.color.a *= content;
             label.rect = grow(label.rect, button, by);
         }
         // Only one button can carry the hover light: the one nearest the top of its swell.
@@ -136,6 +142,23 @@ mod tests {
         assert!(s.fills[1].color.a > 0.0);
         assert_eq!(s.fills[2].color.a, 0.0);
         assert!(s.hot.is_none());
+    }
+
+    #[test]
+    fn a_button_shows_its_background_before_its_title() {
+        let (mut s, buttons) = scene();
+        s.labels.push(crate::scene::Label {
+            rect: buttons[0],
+            text: "title".into(),
+            color: Color::rgb(1.0, 1.0, 1.0),
+            align: crate::clock::Align::Left,
+            font_scale: 1.0,
+            scroll_x: 0.0,
+            button: Some(0),
+        });
+        ripple(&mut s, &buttons, BUTTON_MS * BACKGROUND, 1.0);
+        assert_eq!(s.fills[1].color.a, 1.0);
+        assert_eq!(s.labels[0].color.a, 0.0);
     }
 
     #[test]
