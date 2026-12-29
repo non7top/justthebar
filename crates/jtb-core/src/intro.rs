@@ -153,6 +153,7 @@ mod tests {
             icons: Vec::new(),
             labels: Vec::new(),
             hot: None,
+            edge_line: None,
         };
         (scene, buttons)
     }

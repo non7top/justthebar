@@ -215,6 +215,9 @@ pub struct Scene {
     pub icons: Vec<IconDraw>,
     pub labels: Vec<Label>,
     pub hot: Option<HotTrack>,
+    /// Set on glass, where text is shadowed and buttons are outlined to stand out from what
+    /// shows through; the width of those lines.
+    pub edge_line: Option<f32>,
 }
 
 /// The Win7 light on the button under the pointer: a glow that follows it, a gloss and a rim.
@@ -264,6 +267,9 @@ const AERO_SHEEN: f32 = 0.04;
 /// Strips that make up the sheen of a side bar.
 const AERO_STRIPS: u32 = 32;
 
+/// The faintest a title is drawn on glass; a minimized one is unreadable below it.
+const AERO_TEXT: f32 = 0.75;
+
 impl Scene {
     /// Lights the button filling `bounds`, around the pointer at `at` or else its middle.
     pub fn hot_track(&mut self, bounds: Rect, at: Option<(f32, f32)>, tint: Color, scale: f32) {
@@ -289,6 +295,10 @@ impl Scene {
     /// from the left on a side bar) and a bright line on the edge that faces the desktop. The see-through itself is the window's.
     pub fn apply_aero(&mut self, edge: Edge, width: f32, height: f32, scale: f32) {
         self.background.a = AERO_TINT;
+        self.edge_line = Some(scale.round().max(1.0));
+        for label in &mut self.labels {
+            label.color.a = label.color.a.max(AERO_TEXT);
+        }
         let bar = Rect {
             left: 0.0,
             top: 0.0,
@@ -932,6 +942,7 @@ pub fn build_scene_with_widgets(
         icons,
         labels,
         hot: None,
+        edge_line: None,
     }
 }
 
@@ -1450,6 +1461,17 @@ mod tests {
             .fills
             .iter()
             .any(|f| f.color.g > 0.8 && f.color.r < 0.3));
+    }
+
+    #[test]
+    fn glass_outlines_and_brightens_faint_titles() {
+        let bg = Color::rgb(0.0, 0.0, 0.0);
+        let mut scene = build_scene(Edge::Left, 200.0, 400.0, 2.0, bg, (1, 2), &[], &[]);
+        scene.labels[0].color.a = MINIMIZED_OPACITY;
+        assert_eq!(scene.edge_line, None);
+        scene.apply_aero(Edge::Left, 200.0, 400.0, 2.0);
+        assert_eq!(scene.edge_line, Some(2.0));
+        assert_eq!(scene.labels[0].color.a, AERO_TEXT);
     }
 
     #[test]
