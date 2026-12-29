@@ -1,14 +1,15 @@
 use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
+use std::ops::Range;
 
 use jtb_core::buttons::{
     bar_layout_with_plan, close_rect, hit_test, plan_widgets, row_rect, tray_icon_rect, BarLayout,
 };
 use jtb_core::config::{BarConfig, Button, Config, GlassKind, RendererKind, TitleScroll};
 use jtb_core::drag::{drag_block_range, DragSprings};
+use jtb_core::intro::Motion;
 use jtb_core::layout::{corner_insets, edge_offsets, Slot};
 use jtb_core::scene::{
-    build_scene_with_widgets, hot_tint, start_art_size, ButtonView, Color, Drag, StartView,
+    build_scene_with_widgets, hot_tint, start_art_size, ButtonView, Color, Drag, Rect, StartView,
     HOT_PLAIN,
 };
 use jtb_core::scroll::TitleScroller;
@@ -263,7 +264,7 @@ pub fn build(planned: Vec<Planned>, flush: bool, config: &Config) {
                 SetTimer(Some(hwnd), TIMER_INTRO, INTRO_TICK_MS, None);
             }
             // A bar made again in the middle of a fold still has to finish it.
-            if GROUP_RIPPLE.with_borrow(Option::is_some) {
+            if !GROUP_MOTIONS.with_borrow(Vec::is_empty) {
                 SetTimer(Some(hwnd), TIMER_GROUP, INTRO_TICK_MS, None);
             }
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
@@ -491,29 +492,35 @@ fn intro_tick(hwnd: HWND) {
     }
 }
 
-/// The ripple of one group's buttons as it folds or unfolds.
-#[derive(Clone)]
-struct GroupRipple {
+/// One group whose buttons are folding or unfolding.
+struct GroupMotion {
     key: String,
-    folding: bool,
-    elapsed: f32,
+    motion: Motion,
     last: Option<std::time::Instant>,
-    /// How long it plays on the bar with the most of the group's buttons.
-    length: f32,
-    /// From when on the rows are at rest, and the next group may start.
-    settled: f32,
+    /// The most of the group's buttons on any bar.
+    count: usize,
 }
 
 thread_local! {
-    static GROUP_RIPPLE: RefCell<Option<GroupRipple>> = const { RefCell::new(None) };
-    /// Groups clicked while another one was moving, in the order they are to follow it.
-    static GROUP_QUEUE: RefCell<VecDeque<String>> = const { RefCell::new(VecDeque::new()) };
+    static GROUP_MOTIONS: RefCell<Vec<GroupMotion>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Starts the ripple of the group `key`; false when no bar shows any of its buttons.
+fn bar_windows() -> Vec<HWND> {
+    BARS.with_borrow(|bars| bars.iter().map(|b| b.hwnd).collect())
+}
+
+fn animate_groups() {
+    for hwnd in bar_windows() {
+        unsafe {
+            SetTimer(Some(hwnd), TIMER_GROUP, INTRO_TICK_MS, None);
+            let _ = InvalidateRect(Some(hwnd), None, false);
+        }
+    }
+}
+
+/// Starts the group `key` folding or unfolding; false when no bar shows any of its buttons.
 pub fn ripple_group(key: &str, folding: bool) -> bool {
-    let hwnds: Vec<HWND> = BARS.with_borrow(|bars| bars.iter().map(|b| b.hwnd).collect());
-    let count = hwnds
+    let count = bar_windows()
         .iter()
         .map(|&hwnd| crate::group_children(task_monitor_of(hwnd), key).len())
         .max()
@@ -521,79 +528,95 @@ pub fn ripple_group(key: &str, folding: bool) -> bool {
     if count == 0 {
         return false;
     }
-    let length = if folding {
-        jtb_core::intro::fold_ms(count)
-    } else {
-        jtb_core::intro::duration_ms(count)
-    };
-    GROUP_RIPPLE.set(Some(GroupRipple {
-        key: key.to_string(),
-        folding,
-        elapsed: 0.0,
-        last: None,
-        length,
-        settled: if folding {
-            length
-        } else {
-            jtb_core::intro::wave_ms(count)
-        },
-    }));
-    for hwnd in hwnds {
-        unsafe {
-            SetTimer(Some(hwnd), TIMER_GROUP, INTRO_TICK_MS, None);
-            let _ = InvalidateRect(Some(hwnd), None, false);
-        }
-    }
+    GROUP_MOTIONS.with_borrow_mut(|motions| {
+        motions.push(GroupMotion {
+            key: key.to_string(),
+            motion: Motion::new(folding),
+            last: None,
+            count,
+        });
+    });
+    animate_groups();
     true
 }
 
-/// Keeps a click for later while a group's rows are moving; a second one takes it back. False
-/// when the fold can change at once.
-pub fn queue_group(key: &str) -> bool {
-    let moving = GROUP_RIPPLE.with_borrow(|r| r.as_ref().is_some_and(|r| r.elapsed < r.settled));
-    if moving {
-        GROUP_QUEUE.with_borrow_mut(|queue| match queue.iter().position(|k| k == key) {
-            Some(at) => {
-                queue.remove(at);
-            }
-            None => queue.push_back(key.to_string()),
-        });
+/// Turns a moving group around where it is; false when it is not moving.
+pub fn reverse_group(key: &str) -> bool {
+    let turned = GROUP_MOTIONS.with_borrow_mut(|motions| {
+        let group = motions.iter_mut().find(|g| g.key == key)?;
+        group.motion.reverse(group.count);
+        Some(())
+    });
+    if turned.is_some() {
+        animate_groups();
     }
-    moving
+    turned.is_some()
 }
 
 fn group_tick(hwnd: HWND) {
-    let finished = GROUP_RIPPLE.with_borrow_mut(|ripple| {
-        let r = ripple.as_mut()?;
-        let now = std::time::Instant::now();
-        let step = r
-            .last
-            .map_or(0.0, |at| now.duration_since(at).as_secs_f32() * 1000.0);
-        r.elapsed += step.min(INTRO_MAX_STEP_MS);
-        r.last = Some(now);
-        let waiting = GROUP_QUEUE.with_borrow(|queue| !queue.is_empty());
-        if r.elapsed < if waiting { r.settled } else { r.length } {
-            return None;
-        }
-        ripple.take()
+    let now = std::time::Instant::now();
+    let folded: Vec<String> = GROUP_MOTIONS.with_borrow_mut(|motions| {
+        let mut folded = Vec::new();
+        motions.retain_mut(|group| {
+            let step = group
+                .last
+                .map_or(0.0, |at| now.duration_since(at).as_secs_f32() * 1000.0);
+            group.motion.elapsed += step.min(INTRO_MAX_STEP_MS);
+            group.last = Some(now);
+            let done = group.motion.elapsed >= group.motion.length(group.count);
+            if done && group.motion.folding {
+                folded.push(group.key.clone());
+            }
+            !done
+        });
+        folded
     });
-    if let Some(done) = finished {
-        if done.folding {
-            crate::finish_fold(&done.key);
-        }
-        while GROUP_RIPPLE.with_borrow(Option::is_none) {
-            let Some(next) = GROUP_QUEUE.with_borrow_mut(VecDeque::pop_front) else {
-                break;
-            };
-            crate::start_fold(&next);
-        }
+    for key in folded {
+        crate::finish_fold(&key);
     }
     unsafe {
-        if GROUP_RIPPLE.with_borrow(Option::is_none) {
+        if GROUP_MOTIONS.with_borrow(Vec::is_empty) {
             let _ = KillTimer(Some(hwnd), TIMER_GROUP);
         }
         let _ = InvalidateRect(Some(hwnd), None, false);
     }
+}
+
+/// The buttons of the moving groups on one bar, with each group's motion.
+fn moving_groups(monitor: Option<RECT>) -> Vec<(Range<usize>, Motion)> {
+    let moving: Vec<(String, Motion)> = GROUP_MOTIONS.with_borrow(|motions| {
+        let each = motions.iter().map(|g| (g.key.clone(), g.motion));
+        each.collect()
+    });
+    moving
+        .into_iter()
+        .map(|(key, motion)| (crate::group_children(monitor, &key), motion))
+        .filter(|(children, _)| !children.is_empty())
+        .collect()
+}
+
+/// Where the `rows` of a bar are drawn while the groups of `moving` move.
+fn moved_rows(
+    hwnd: HWND,
+    bar: AppBar,
+    rows: &[Rect],
+    moving: &[(Range<usize>, Motion)],
+) -> Vec<Rect> {
+    let groups: Vec<_> = moving
+        .iter()
+        .filter(|(g, _)| g.end <= rows.len())
+        .map(|(g, motion)| (g.clone(), motion.closed(g.len())))
+        .collect();
+    let left = jtb_core::intro::rows_left(rows.len(), &groups);
+    let layout = |count: f32| layout_for(hwnd, bar, (count as usize).max(2)).rows;
+    // Between two whole layouts, so that a squeezed bar resizes without a step.
+    let sample: Vec<_> = layout(left.floor())
+        .into_iter()
+        .zip(layout(left.ceil()))
+        .map(|(a, b)| jtb_core::intro::between(a, b, left.fract()))
+        .collect();
+    let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
+    jtb_core::intro::squeeze(rows, &sample, &groups, scale, bar.edge().is_horizontal())
 }
 
 /// True when reserving again has not given a bar its space back.
@@ -994,73 +1017,30 @@ fn paint(hwnd: HWND, bar: AppBar) {
             .collect();
         jtb_core::intro::ripple(&mut scene, &bounds, elapsed, scale);
     }
-    let group = GROUP_RIPPLE
-        .with_borrow(Clone::clone)
-        .filter(|_| intro.is_none());
+    let moving = if intro.is_none() {
+        moving_groups(monitor)
+    } else {
+        Vec::new()
+    };
     let mut rippling = intro.is_some();
-    if let Some(group) = group {
-        let children = crate::group_children(monitor, &group.key);
-        let (first, end) = (children.start, children.end);
-        let bounds: Vec<_> = children
-            .filter_map(|i| Some((views.get(i)?, row_rects.get(i)?)))
+    if !moving.is_empty() {
+        let from: Vec<_> = views
+            .iter()
+            .zip(&row_rects)
             .map(|(view, row)| row_rect(bar.edge(), *row, view.child, scale))
             .collect();
-        // A fold is the first wave played backwards.
-        let at = if group.folding {
-            (jtb_core::intro::wave_ms(bounds.len()) - group.elapsed).max(0.0)
-        } else {
-            group.elapsed
-        };
-        if !bounds.is_empty() {
-            rippling |= group.folding || at < jtb_core::intro::duration_ms(bounds.len());
-            jtb_core::intro::ripple_over(&mut scene, &bounds, at, scale);
-            // How far the bar is towards its folded layout, where full bars have taller rows.
-            let closed = if group.folding {
-                jtb_core::intro::follow(bounds.len(), group.elapsed)
-            } else {
-                1.0 - jtb_core::intro::room(bounds.len(), at)
+        for (children, motion) in &moving {
+            let Some(bounds) = from.get(children.clone()) else {
+                continue;
             };
-            let folded = layout_for(hwnd, bar, views.len() - bounds.len()).rows;
-            let from: Vec<_> = views
-                .iter()
-                .zip(&row_rects)
-                .map(|(view, row)| row_rect(bar.edge(), *row, view.child, scale))
-                .collect();
-            let moved = |i: usize, j: usize| {
-                let to = folded.get(j).copied().unwrap_or(row_rects[i]);
-                let to = row_rect(bar.edge(), to, views[i].child, scale);
-                jtb_core::intro::between(from[i], to, closed)
-            };
-            // The group's own buttons keep their size and stay behind its header.
-            let header = first.saturating_sub(1);
-            let (dx, dy) = from.get(header).map_or((0.0, 0.0), |was| {
-                let now = moved(header, header);
-                if bar.edge().is_horizontal() {
-                    (now.right - was.right, 0.0)
-                } else {
-                    (0.0, now.bottom - was.bottom)
-                }
-            });
-            let to: Vec<_> = (0..from.len())
-                .map(|i| {
-                    if i < first {
-                        moved(i, i)
-                    } else if i >= end {
-                        moved(i, i - (end - first))
-                    } else {
-                        jtb_core::scene::Rect {
-                            left: from[i].left + dx,
-                            top: from[i].top + dy,
-                            right: from[i].right + dx,
-                            bottom: from[i].bottom + dy,
-                        }
-                    }
-                })
-                .collect();
-            // After the ripple, which would take anything moved over a group button for a part
-            // of it.
-            jtb_core::intro::relayout(&mut scene, &from, &to);
+            let at = motion.at(bounds.len());
+            rippling |= motion.folding || at < jtb_core::intro::duration_ms(bounds.len());
+            jtb_core::intro::ripple_over(&mut scene, bounds, at, scale);
         }
+        // After the ripple, which would take anything moved over a group button for a part
+        // of it.
+        let to = moved_rows(hwnd, bar, &from, &moving);
+        jtb_core::intro::relayout(&mut scene, &from, &to);
     }
     // The ripple has the hover light while it plays.
     let lit = hover.filter(|_| !dragging && !rippling).and_then(|i| {
@@ -1342,6 +1322,18 @@ fn note_start_rect(hwnd: HWND, bar: AppBar) {
     });
 }
 
+/// The button under a point, where it is drawn now.
+fn hit_row(hwnd: HWND, bar: AppBar, rows: &[Rect], x: f32, y: f32) -> Option<usize> {
+    let moving = moving_groups(task_monitor_of(hwnd));
+    if moving.is_empty() {
+        return hit_test(rows, x, y);
+    }
+    // Rows sliding up are drawn over the buttons still going, so the last one wins.
+    let mut drawn = moved_rows(hwnd, bar, rows, &moving);
+    drawn.reverse();
+    hit_test(&drawn, x, y).map(|at| drawn.len() - 1 - at)
+}
+
 fn hit_at(hwnd: HWND, bar: AppBar, lparam: LPARAM) -> Hit {
     let (width, height) = client_size(hwnd);
     let (bx, by) = point_of(lparam);
@@ -1350,7 +1342,7 @@ fn hit_at(hwnd: HWND, bar: AppBar, lparam: LPARAM) -> Hit {
     let layout = layout_of(hwnd, bar);
     if let Some(at) = hit_test(&layout.tray, x, y) {
         Hit::Tray(at)
-    } else if let Some(at) = hit_test(&layout.rows, x, y) {
+    } else if let Some(at) = hit_row(hwnd, bar, &layout.rows, x, y) {
         Hit::Button(at)
     } else {
         let clock_fmt = crate::clock_format();

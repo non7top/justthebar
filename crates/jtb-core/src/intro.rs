@@ -1,6 +1,9 @@
 //! The ripple that plays when the app starts: the buttons appear one by one down the bar, then a
 //! swell with the hover light runs back up and down once more.
 
+use std::ops::Range;
+
+use crate::buttons::GAP;
 use crate::scene::{Rect, Scene, HOT_PLAIN};
 
 /// Milliseconds one button takes to appear, and later to swell and settle.
@@ -156,6 +159,136 @@ pub fn relayout(scene: &mut Scene, from: &[Rect], to: &[Rect]) {
             hot.bounds = mapped(hot.bounds, old, new);
         }
     }
+}
+
+/// Time in which a fold or unfold turned around mid-way gets onto its new course.
+const TURN_MS: f32 = 250.0;
+
+/// One group folding or unfolding.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Motion {
+    pub folding: bool,
+    pub elapsed: f32,
+    /// How far off its course it was when turned around, and when that was; fades out.
+    carry: f32,
+    since: f32,
+}
+
+impl Motion {
+    pub fn new(folding: bool) -> Self {
+        Motion {
+            folding,
+            elapsed: 0.0,
+            carry: 0.0,
+            since: 0.0,
+        }
+    }
+
+    fn course(&self, buttons: usize) -> f32 {
+        if self.folding {
+            follow(buttons, self.elapsed)
+        } else {
+            1.0 - room(buttons, self.elapsed)
+        }
+    }
+
+    /// How much of the group's room is closed, from 0 to 1.
+    pub fn closed(&self, buttons: usize) -> f32 {
+        let left = (1.0 - (self.elapsed - self.since) / TURN_MS).clamp(0.0, 1.0);
+        (self.course(buttons) + self.carry * left * left).clamp(0.0, 1.0)
+    }
+
+    /// Where the ripple over the buttons is; a fold is the first wave played backwards.
+    pub fn at(&self, buttons: usize) -> f32 {
+        if self.folding {
+            (wave_ms(buttons) - self.elapsed).max(0.0)
+        } else {
+            self.elapsed
+        }
+    }
+
+    pub fn length(&self, buttons: usize) -> f32 {
+        if self.folding {
+            fold_ms(buttons)
+        } else {
+            duration_ms(buttons)
+        }
+    }
+
+    /// Turns around from where the buttons and the rows are now.
+    pub fn reverse(&mut self, buttons: usize) {
+        let closed = self.closed(buttons);
+        let at = self.at(buttons).min(wave_ms(buttons));
+        self.folding = !self.folding;
+        self.elapsed = if self.folding {
+            wave_ms(buttons) - at
+        } else {
+            at
+        };
+        self.since = self.elapsed;
+        self.carry = closed - self.course(buttons);
+    }
+}
+
+/// How many buttons' worth of rows are left while `groups`, each the rows under a header and how
+/// much of them is closed, are moving.
+pub fn rows_left(rows: usize, groups: &[(Range<usize>, f32)]) -> f32 {
+    let gone: f32 = groups.iter().map(|(g, c)| g.len() as f32 * c).sum();
+    rows as f32 - gone
+}
+
+/// Where the `rows` of a bar with every group open are while `groups` move. `sample` is the
+/// layout for `rows_left` buttons, at least two of them. The buttons of a moving group keep their
+/// size and go with their header; only the length along the bar changes.
+pub fn squeeze(
+    rows: &[Rect],
+    sample: &[Rect],
+    groups: &[(Range<usize>, f32)],
+    scale: f32,
+    horizontal: bool,
+) -> Vec<Rect> {
+    let start = |r: &Rect| if horizontal { r.left } else { r.top };
+    let end = |r: &Rect| if horizontal { r.right } else { r.bottom };
+    let along = |r: Rect, from: f32, to: f32| {
+        if horizontal {
+            Rect {
+                left: from,
+                right: to,
+                ..r
+            }
+        } else {
+            Rect {
+                top: from,
+                bottom: to,
+                ..r
+            }
+        }
+    };
+    let Some(&second) = sample.get(1) else {
+        return rows.to_vec();
+    };
+    let length = end(&second) - start(&second);
+    let pitch = length + GAP * scale;
+    let mut out: Vec<Rect> = Vec::with_capacity(rows.len());
+    for (i, &row) in rows.iter().enumerate() {
+        let group = groups.iter().find(|(g, _)| g.contains(&i));
+        let header = group.and_then(|(g, _)| g.start.checked_sub(1));
+        if let Some(header) = header {
+            let by = end(&out[header]) - end(&rows[header]);
+            out.push(along(row, start(&row) + by, end(&row) + by));
+        } else if i == 0 {
+            out.push(along(row, start(&sample[0]), end(&sample[0])));
+        } else {
+            let gone: f32 = groups
+                .iter()
+                .filter(|(g, _)| g.end <= i)
+                .map(|(g, c)| g.len() as f32 * c)
+                .sum();
+            let from = start(&second) + (i as f32 - gone - 1.0) * pitch;
+            out.push(along(row, from, from + length));
+        }
+    }
+    out
 }
 
 /// Draws `scene` as it looks `elapsed` milliseconds into the ripple over `buttons`, in bar order.
@@ -348,6 +481,45 @@ mod tests {
         assert!((follow(4, hit) - 1.0).abs() < 1e-4);
         assert!(follow(4, hit + BOUNCE_MS / 2.0) < 0.95);
         assert!((follow(4, fold_ms(4)) - 1.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn moving_groups_close_their_room_together() {
+        // Two groups of two under their headers, then one plain row, 10 long and 2 apart.
+        let row = |i: usize| rect(i as f32 * 12.0, i as f32 * 12.0 + 10.0);
+        let rows: Vec<_> = (0..7).map(row).collect();
+        let tops = |closed: [f32; 2]| -> Vec<f32> {
+            let groups = [(1..3, closed[0]), (4..6, closed[1])];
+            squeeze(&rows, &rows[..2], &groups, 1.0, false)
+                .iter()
+                .map(|r| r.top)
+                .collect()
+        };
+        assert_eq!(tops([0.0, 0.0]), [0.0, 12.0, 24.0, 36.0, 48.0, 60.0, 72.0]);
+        // The closing buttons stay under their header; what follows slides over them.
+        assert_eq!(tops([1.0, 0.0]), [0.0, 12.0, 24.0, 12.0, 24.0, 36.0, 48.0]);
+        assert_eq!(tops([0.5, 1.0])[3], 24.0);
+        assert_eq!(tops([0.5, 1.0])[6], 36.0);
+        assert_eq!(rows_left(7, &[(1..3, 0.5), (4..6, 1.0)]), 4.0);
+    }
+
+    #[test]
+    fn turning_around_starts_from_where_it_is() {
+        for start in [true, false] {
+            for elapsed in [0.0, 100.0, 300.0, 600.0, 900.0] {
+                let mut motion = Motion::new(start);
+                motion.elapsed = elapsed;
+                let (closed, at) = (motion.closed(6), motion.at(6).min(wave_ms(6)));
+                motion.reverse(6);
+                assert!(
+                    (motion.closed(6) - closed).abs() < 1e-4,
+                    "{start} {elapsed}"
+                );
+                assert!((motion.at(6) - at).abs() < 1e-3);
+                motion.elapsed = motion.length(6);
+                assert_eq!(motion.closed(6), if start { 0.0 } else { 1.0 });
+            }
+        }
     }
 
     #[test]
