@@ -135,7 +135,8 @@ impl AppBar {
             Edge::Left => abd.rc.right = abd.rc.left + self.thickness,
             Edge::Right => abd.rc.left = abd.rc.right - self.thickness,
         }
-        unsafe { SHAppBarMessage(ABM_SETPOS, &mut abd) };
+        let answer = unsafe { SHAppBarMessage(ABM_SETPOS, &mut abd) };
+        let granted = abd.rc;
         // SETPOS trims the long side again, so widen the window itself afterwards.
         let mut rc = abd.rc;
         self.set_span(&mut rc);
@@ -155,8 +156,8 @@ impl AppBar {
             let _ = GetWindowRect(self.hwnd, &mut window);
         }
         format!(
-            "monitor={:?} queried={:?} set={:?} window={:?}",
-            self.monitor, queried, rc, window
+            "monitor={:?} queried={:?} setpos answer {answer} granted={:?} set={:?} window={:?}",
+            self.monitor, queried, granted, rc, window
         )
     }
 
@@ -192,7 +193,8 @@ impl AppBar {
         let mut abd = data(self.hwnd);
         abd.uEdge = abe(self.edge);
         abd.rc = rc;
-        unsafe { SHAppBarMessage(ABM_SETPOS, &mut abd) };
+        let answer = unsafe { SHAppBarMessage(ABM_SETPOS, &mut abd) };
+        let granted = abd.rc;
         unsafe {
             let _ = SetWindowPos(
                 self.hwnd,
@@ -204,7 +206,10 @@ impl AppBar {
                 SWP_NOACTIVATE,
             );
         }
-        format!("flush monitor={:?} set={:?}", self.monitor, rc)
+        format!(
+            "flush monitor={:?} setpos answer {answer} granted={granted:?} set={:?}",
+            self.monitor, rc
+        )
     }
 
     /// Handles the appbar callback message: `notification` is the wParam, `value` the lParam.

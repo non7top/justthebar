@@ -2197,7 +2197,10 @@ extern "system" fn control_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
                     // Explorer keeps its taskbar out of a fullscreen app's way; hiding and
                     // showing it again meanwhile set off display changes in a game.
                     if !bar::fullscreen_active() && explorer::enforce_hidden() {
-                        log("explorer taskbar was visible, hid it again");
+                        log(&format!(
+                            "explorer taskbar was visible, hid it again; {}",
+                            jtb_win::fullscreen::describe_foreground()
+                        ));
                     }
                 }
                 TIMER_CLOCK => {
