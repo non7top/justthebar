@@ -23,6 +23,11 @@ pub struct WidgetState {
 }
 
 impl WidgetState {
+    /// Whether it is laid out as an icon before its name, with anything else listed under it.
+    pub fn listed(&self) -> bool {
+        !self.detail.is_empty() || self.symbol == glyph(VPN_GLYPH)
+    }
+
     /// Whether there is an icon or glyph, as opposed to text alone.
     pub fn has_art(&self) -> bool {
         self.icon.is_some() || !self.symbol.is_empty()
@@ -50,6 +55,8 @@ impl WidgetState {
     }
 }
 
+const VPN_GLYPH: u32 = 0xE705;
+
 /// Size of an icon on the bar, in pixels at 100% scale.
 pub const ICON: f32 = 20.0;
 const VOLUME_ICON: f32 = 26.0;
@@ -67,9 +74,7 @@ pub const SIDE_THICK: f32 = 28.0;
 pub const STACKED_THICK: f32 = PAD + ICON + 1.0 + LABEL_LINE + PAD;
 /// Thickness of the row of a widget with two lines of text.
 pub const LINE_THICK: f32 = 2.0 * LABEL_LINE + 2.0 * PAD;
-/// A cell with two lines under its icon.
-pub const STACKED_LINES_THICK: f32 = STACKED_THICK + LABEL_LINE;
-/// The narrowest cell worth two lines; longer ones are cut short.
+/// The narrowest cell a listed widget's text is shown in; longer lines are cut short.
 pub const MIN_LINES_WIDTH: f32 = 70.0;
 
 /// How long a widget is along the bar in each layout: icon and label side by side, the label under
@@ -89,7 +94,7 @@ impl WidgetSizes {
 
 /// The lengths (pixels at 100% scale) of a widget whose label measures `label_width` pixels.
 pub fn sizes(state: &WidgetState, label_width: f32) -> WidgetSizes {
-    if !state.detail.is_empty() {
+    if state.listed() {
         // `label_width` is that of the longer line.
         let own = ICON + GAP + label_width + SLACK + 2.0 * PAD;
         return WidgetSizes {
@@ -318,36 +323,51 @@ pub fn openvpn_profile(config: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-/// The VPN glyph, green while connected and grey otherwise. `adapter` is the connected one's
-/// name and whether it has the default route; `profile` what it is connected to, when known.
-pub fn vpn_state(adapter: Option<(&str, bool)>, profile: Option<&str>) -> WidgetState {
-    let label = adapter
-        .map_or("VPN off", |(name, _)| profile.unwrap_or(name))
-        .to_string();
-    let detail = match adapter {
-        Some((_, true)) => "default gw: yes",
-        Some((_, false)) => "default gw: no",
-        None => "not connected",
-    }
-    .to_string();
-    let (tooltip, tint) = match (adapter, profile) {
-        (Some((name, _)), Some(profile)) => (
-            format!("VPN: {profile} ({name}), {detail}"),
-            [0x6C, 0xCB, 0x5F],
-        ),
-        (Some((name, _)), None) => (
-            format!("VPN: connected ({name}), {detail}"),
-            [0x6C, 0xCB, 0x5F],
-        ),
-        (None, _) => ("VPN: not connected".to_string(), [0x8A, 0x8A, 0x8A]),
+/// The VPN glyph before the name of what has the default route: green when that is a VPN, else
+/// grey before the `local` network. `beside` are the connections without the default route.
+fn route_state(
+    default: Option<&str>,
+    local: &str,
+    beside: &[&str],
+    tooltip: String,
+) -> WidgetState {
+    let detail = if beside.is_empty() {
+        String::new()
+    } else {
+        format!("\u{21B3} {}", beside.join(", "))
     };
     WidgetState {
         icon: None,
-        symbol: glyph(0xE705),
-        label,
+        symbol: glyph(VPN_GLYPH),
+        label: default.unwrap_or(local).to_string(),
         tooltip,
         detail,
-        tint: Some(tint),
+        tint: Some(if default.is_some() {
+            [0x6C, 0xCB, 0x5F]
+        } else {
+            [0x8A, 0x8A, 0x8A]
+        }),
+    }
+}
+
+/// `adapter` is the connected VPN adapter's name and whether it has the default route; `profile`
+/// what it is connected to, when known.
+pub fn vpn_state(adapter: Option<(&str, bool)>, profile: Option<&str>, local: &str) -> WidgetState {
+    let Some((name, default)) = adapter else {
+        let tooltip = format!("VPN: not connected, default route: {local}");
+        return route_state(None, local, &[], tooltip);
+    };
+    let what = profile.unwrap_or(name);
+    if default {
+        route_state(
+            Some(what),
+            local,
+            &[],
+            format!("VPN: {what} ({name}), default route"),
+        )
+    } else {
+        let tooltip = format!("VPN: {what} ({name}), default route: {local}");
+        route_state(None, local, &[what], tooltip)
     }
 }
 
@@ -372,55 +392,40 @@ pub fn exit_state(exit: Option<&Exit>, dim: bool) -> WidgetState {
 
 /// The VPN widget while Throne has something running; none when it is idle, which leaves the
 /// adapters to say.
-pub fn throne_state(status: &throne::Status) -> Option<WidgetState> {
+pub fn throne_state(status: &throne::Status, local: &str) -> Option<WidgetState> {
     if status.state == "idle" {
         return None;
     }
-    let running = status.state == "running";
-    // Tun and the system proxy only take the traffic in; the routing profile says where it goes,
-    // and a `direct` profile is no tunnel of its own.
-    let through = status
-        .routing
-        .as_ref()
-        .and_then(|r| r.default_outbound)
-        .map(|outbound| {
-            outbound == throne::PROXY && status.profile_type.as_deref() != Some("direct")
-        });
-    // Endpoints run beside the profile; without the default route they are all that is connected.
-    let mut names: Vec<&str> = status.profile.as_deref().into_iter().collect();
-    if let Some(routing) = status.routing.as_ref() {
-        if through == Some(false) && !routing.endpoint_names.is_empty() {
-            names.clear();
+    // Tun only takes the traffic in; the routing profile says where it goes, and a `direct`
+    // profile is no tunnel of its own.
+    let direct = status.profile_type.as_deref() == Some("direct");
+    let through = status.state == "running"
+        && status.tun
+        && !direct
+        && status.routing.as_ref().and_then(|r| r.default_outbound) == Some(throne::PROXY);
+    let profile = status.profile.as_deref().unwrap_or("Throne");
+    let default = through.then_some(profile);
+
+    let connecting = format!("{}...", status.state);
+    let mut beside: Vec<&str> = Vec::new();
+    if status.state != "running" {
+        beside.push(&connecting);
+    } else {
+        if let Some(routing) = status.routing.as_ref() {
+            beside.extend(routing.endpoint_names.iter().map(String::as_str));
         }
-        for name in &routing.endpoint_names {
-            if !names.contains(&name.as_str()) {
-                names.push(name);
-            }
+        if through {
+            beside.retain(|name| *name != profile);
+        } else if beside.is_empty() && !direct {
+            beside.push(profile);
         }
     }
-    let label = match names.join(" + ") {
-        joined if joined.is_empty() => "Throne".to_string(),
-        joined => joined,
-    };
-    let detail = match (running, status.tun, status.system_proxy, through) {
-        (false, ..) => format!("{}...", status.state),
-        (true, false, false, _) | (true, _, _, Some(false)) => "default gw: no".to_string(),
-        (true, true, _, Some(true)) => "default gw: yes".to_string(),
-        (true, true, _, None) => "Tun on".to_string(),
-        (true, false, true, _) => "system proxy only".to_string(),
-    };
-    Some(WidgetState {
-        icon: None,
-        symbol: glyph(0xE705),
-        tooltip: format!("Throne: {label}, {detail}"),
-        label,
-        detail,
-        tint: Some(if running {
-            [0x6C, 0xCB, 0x5F]
-        } else {
-            [0x8A, 0x8A, 0x8A]
-        }),
-    })
+    let route = default.unwrap_or(local);
+    let mut tooltip = format!("Throne: default route: {route}");
+    if !beside.is_empty() {
+        tooltip = format!("{tooltip}, also {}", beside.join(", "));
+    }
+    Some(route_state(default, local, &beside, tooltip))
 }
 
 /// The input language indicator: the language code in capitals, two letters such as `EN` (three
@@ -518,64 +523,52 @@ mod tests {
     }
 
     #[test]
-    fn vpn_state_says_whether_it_is_connected() {
-        let on = vpn_state(Some(("tap", false)), None);
-        let off = vpn_state(None, Some("stale"));
-        assert_eq!(on.tooltip, "VPN: connected (tap), default gw: no");
-        assert_eq!(on.label, "tap");
-        assert_eq!(off.tooltip, "VPN: not connected");
-        assert_eq!(
-            (off.label.as_str(), off.detail.as_str()),
-            ("VPN off", "not connected")
-        );
-        assert_eq!(on.symbol, off.symbol);
+    fn the_vpn_row_leads_with_what_has_the_default_route() {
+        let off = vpn_state(None, Some("stale"), "home");
+        assert_eq!((off.label.as_str(), off.detail.as_str()), ("home", ""));
+        let on = vpn_state(Some(("tap", true)), Some("office"), "home");
+        assert_eq!((on.label.as_str(), on.detail.as_str()), ("office", ""));
         assert_ne!(on.tint, off.tint);
+        let beside = vpn_state(Some(("tap", false)), None, "home");
+        assert_eq!(beside.label, "home");
+        assert_eq!(beside.detail, "\u{21B3} tap");
+        assert_eq!(beside.tint, off.tint);
+        assert!(off.listed());
     }
 
     #[test]
-    fn the_vpn_row_names_the_profile_and_the_default_route() {
-        let state = vpn_state(Some(("tap", true)), Some("office"));
-        assert_eq!(state.label, "office");
-        assert_eq!(state.detail, "default gw: yes");
-    }
-
-    #[test]
-    fn throne_overrides_the_adapters_only_while_it_runs() {
-        let status = |state: &str, tun, outbound: Option<i64>| throne::Status {
+    fn throne_lists_its_endpoints_under_the_default_route() {
+        let status = |state: &str, tun, outbound: i64, endpoints: &[&str]| throne::Status {
             state: state.to_string(),
             profile: Some("de".to_string()),
             tun,
             system_proxy: !tun,
             profile_type: None,
             route: Some(1),
-            routing: outbound.map(|outbound| throne::Routing {
+            routing: Some(throne::Routing {
                 kind: "rules".to_string(),
                 default_outbound: Some(outbound),
                 endpoints: Vec::new(),
-                endpoint_names: Vec::new(),
+                endpoint_names: endpoints.iter().map(|e| e.to_string()).collect(),
             }),
         };
-        let detail = |tun, outbound| {
-            throne_state(&status("running", tun, outbound))
-                .unwrap()
-                .detail
+        let rows = |status: &throne::Status| {
+            let state = throne_state(status, "home").unwrap();
+            (state.label, state.detail)
         };
-        assert_eq!(throne_state(&status("idle", true, None)), None);
-        assert_eq!(detail(true, Some(throne::PROXY)), "default gw: yes");
-        assert_eq!(detail(true, Some(-2)), "default gw: no");
-        assert_eq!(detail(true, None), "Tun on");
-        assert_eq!(detail(false, Some(throne::PROXY)), "system proxy only");
-        assert_eq!(detail(false, Some(-2)), "default gw: no");
-
-        let mut overlay = status("running", true, Some(-2));
-        overlay.routing.as_mut().unwrap().endpoint_names = vec!["lab".to_string()];
-        let state = throne_state(&overlay).unwrap();
-        assert_eq!(state.label, "lab");
-        overlay.routing.as_mut().unwrap().default_outbound = Some(throne::PROXY);
-        assert_eq!(throne_state(&overlay).unwrap().label, "de + lab");
-        let mut placeholder = status("running", true, Some(throne::PROXY));
+        let row = |label: &str, detail: &str| (label.to_string(), detail.to_string());
+        assert_eq!(throne_state(&status("idle", true, -1, &[]), "home"), None);
+        let through = status("running", true, throne::PROXY, &["lab"]);
+        assert_eq!(rows(&through), row("de", "\u{21B3} lab"));
+        let bypass = status("running", true, -2, &["lab"]);
+        assert_eq!(rows(&bypass), row("home", "\u{21B3} lab"));
+        let alone = status("running", false, throne::PROXY, &[]);
+        assert_eq!(rows(&alone), row("home", "\u{21B3} de"));
+        let mut placeholder = status("running", true, throne::PROXY, &[]);
         placeholder.profile_type = Some("direct".to_string());
-        assert_eq!(throne_state(&placeholder).unwrap().detail, "default gw: no");
+        assert_eq!(rows(&placeholder), row("home", ""));
+        let connecting = status("connecting", true, throne::PROXY, &[]);
+        assert_eq!(rows(&connecting), row("home", "\u{21B3} connecting..."));
     }
 
     #[test]

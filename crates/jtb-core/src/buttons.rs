@@ -1,6 +1,6 @@
 use crate::config::ButtonStyle;
 use crate::scene::Rect;
-use crate::widget::{LINE_THICK, MIN_LINES_WIDTH, SIDE_THICK, STACKED_LINES_THICK, STACKED_THICK};
+use crate::widget::{LINE_THICK, MIN_LINES_WIDTH, SIDE_THICK, STACKED_THICK};
 use crate::Edge;
 
 const CLOCK_LONG: f32 = 80.0;
@@ -345,11 +345,17 @@ pub fn plan_containers(
         tiers: Vec::new(),
     };
     let mut current = None;
-    for (&row, &(cells, [side, stacked, compact], two_lines)) in rows.iter().zip(views) {
+    for (&row, &(cells, [side, stacked, compact], listed)) in rows.iter().zip(views) {
         let cell = (room - GAP * scale * (cells as f32 - 1.0)) / cells.max(1) as f32;
-        let tier = if edge.is_horizontal() || side * scale <= cell {
+        // A listed widget keeps its layout in a narrow cell and has its text cut short.
+        let need = if listed {
+            side.min(MIN_LINES_WIDTH)
+        } else {
+            side
+        };
+        let tier = if edge.is_horizontal() || need * scale <= cell {
             WidgetTier::SideBySide
-        } else if stacked.min(if two_lines { MIN_LINES_WIDTH } else { stacked }) * scale <= cell {
+        } else if !listed && stacked * scale <= cell {
             WidgetTier::Stacked
         } else {
             WidgetTier::GlyphOnly
@@ -360,9 +366,6 @@ pub fn plan_containers(
         if current != Some(row) {
             current = Some(row);
             plan.rows.push((STACKED_THICK, cells));
-        }
-        if let (true, WidgetTier::Stacked, Some(row)) = (two_lines, tier, plan.rows.last_mut()) {
-            row.0 = STACKED_LINES_THICK;
         }
     }
     plan
@@ -752,11 +755,10 @@ mod tests {
     }
 
     #[test]
-    fn two_lines_go_under_the_icon_in_a_narrow_cell() {
+    fn a_listed_widget_keeps_its_layout_in_a_narrow_cell() {
         let views = [(1, [200.0, 90.0, 200.0], true)];
         let narrow = plan_containers(Edge::Left, 120.0, 1.0, &[0], &views);
-        assert_eq!(narrow.tiers, [WidgetTier::Stacked]);
-        assert_eq!(narrow.rows, [(STACKED_LINES_THICK, 1)]);
+        assert_eq!(narrow.tiers, [WidgetTier::SideBySide]);
         let sliver = plan_containers(Edge::Left, 60.0, 1.0, &[0], &views);
         assert_eq!(sliver.tiers, [WidgetTier::GlyphOnly]);
     }

@@ -19,7 +19,7 @@ left of the clock). A change applies while the bar runs. An unknown name is skip
 | `exit-flag` | the flag and country code of the address the internet sees (the address is in the tooltip), looked up at `https://www.cloudflare.com/cdn-cgi/trace` when the widget starts, when the network or VPN changes and every 15 minutes; blinks for 3 seconds when it changed; `?` while unknown | nothing |
 | `language` | the two letter code of the input language of the foreground window, such as `EN` (three letters for a language that has no two letter code) | opens a menu of the installed keyboard layouts; the choice is applied to the window that had the focus |
 | `network` | Wi-Fi signal bars, a plug for a cable, a globe when offline | opens the Windows quick settings |
-| `vpn` | on the bar a row of its own: a VPN glyph, the profile (else adapter) name or `VPN off`, and under it whether it has the default route (`default gw: yes` or `no`); the glyph is green while a VPN adapter is up (OpenVPN, WireGuard, Wintun, Tailscale, AnyConnect, Fortinet or a Windows VPN) and grey otherwise; the tooltip also names the adapter. The profile name is known only for OpenVPN Connect | opens OpenVPN Connect if it is installed, else the VPN page of Windows settings |
+| `vpn` | on the bar a row of its own: a VPN glyph and the name of what has the default route, green when that is a VPN (the profile, else the adapter), grey when it is not (the Wi-Fi name, or `Ethernet`); under it, after `↳`, the VPNs that are up without the default route (OpenVPN, WireGuard, Wintun, Tailscale, AnyConnect, Fortinet or a Windows VPN); the tooltip also names the adapter. The profile name is known only for OpenVPN Connect | opens OpenVPN Connect if it is installed, else the VPN page of Windows settings |
 | `volume` | three bars drawn by the bar, lit from the left by the level in red, green and orange, or all dim with a red slash when muted or at 0% (the percentage is in the tooltip) | opens the Windows quick settings |
 
 `vpn` can also follow [Throne](https://github.com/throneproj/Throne): turn on its remote API (it is
@@ -29,8 +29,9 @@ off by default), right click the `vpn` widget and paste the key there. In `jtb.j
 "throne": { "key": "...", "port": 9095 }
 ```
 
-While Throne has a profile running, the row shows its name and whether unmatched traffic goes through it (`default gw:
-yes` needs Tun on and a routing profile whose default outbound is the proxy), and a click does nothing. The routing profile's VPN endpoints are named after the profile (`main + office`), or on their own when unmatched traffic does not go through the profile. Only the status is read, from `127.0.0.1`.
+While Throne has a profile running, the row's first line is that profile when unmatched traffic goes
+through it (Tun on and a routing profile whose default outbound is the proxy), else the local
+network; the routing profile's VPN endpoints are listed under it. A click does nothing. Only the status is read, from `127.0.0.1`.
 
 Planned: a calendar on the clock, memory and CPU, weather.
 
@@ -53,7 +54,7 @@ Rows of 1 to 6 equal cells for the widgets on the bar. When `jtb.json` has any, 
 ```
 
 A row with `"bar": 1` is on the second bar of `bars` (counting from 0); without it the row is on the
-bar with the notification area. Rows and widgets can be dragged onto any bar.
+bar with the notification area. Widgets and new rows can be dragged onto any bar; a widget dropped on the free part of another bar gets a row of its own there.
 
 `null` leaves a cell empty and a name may appear more than once. A widget takes the richest form its
 cell holds: icon and text side by side, the text under the icon, or the icon alone. All rows on a
