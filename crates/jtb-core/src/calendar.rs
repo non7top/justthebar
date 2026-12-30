@@ -244,7 +244,7 @@ pub struct View {
     pub pointer: Option<(f32, f32)>,
 }
 
-fn shade(value: f32, alpha: f32) -> Color {
+pub(crate) fn shade(value: f32, alpha: f32) -> Color {
     Color {
         r: value,
         g: value,
@@ -304,6 +304,50 @@ fn full_date(date: Date) -> String {
     format!("{} {}, {}", formatted("%A, %B", date), date.day, date.year)
 }
 
+/// The flyout's glass and rim: the sheen and a gloss down to near `panel_top`, then what `inner`
+/// adds, then the border.
+pub(crate) fn glass_frame(
+    scene: &mut Scene,
+    (width, height): (f32, f32),
+    panel_top: f32,
+    aero: bool,
+    scale: f32,
+    inner: impl FnOnce(&mut Scene),
+) {
+    let line = scale.round().max(1.0);
+    let whole = rect(0.0, 0.0, width, height);
+    if aero {
+        // The sheen of a side bar, as on the previews.
+        scene.apply_aero(Edge::Right, width, height, scale);
+        let gloss = (panel_top * 0.55).round();
+        let border = |i: u32| (gloss * i as f32 / GLOSS_STRIPS as f32).round();
+        scene.fills.extend((0..GLOSS_STRIPS).map(|i| Fill {
+            rect: Rect {
+                top: border(i),
+                bottom: border(i + 1),
+                ..whole
+            },
+            color: shade(1.0, 0.22 - 0.16 * i as f32 / GLOSS_STRIPS as f32),
+            round: None,
+        }));
+    }
+    inner(scene);
+    let radius = RADIUS * scale;
+    for (inset, color) in [(0.0, shade(0.0, 0.65)), (line, shade(1.0, 0.45))] {
+        scene.strokes.push(Stroke {
+            rect: Rect {
+                left: inset,
+                top: inset,
+                right: width - inset,
+                bottom: height - inset,
+            },
+            radius: radius - inset,
+            width: line,
+            color,
+        });
+    }
+}
+
 /// The flyout on `background`, as glass when `aero`; `scale` is dpi / 96.
 pub fn scene(layout: &Layout, view: View, background: Color, aero: bool, scale: f32) -> Scene {
     let s = layout.scale;
@@ -322,55 +366,33 @@ pub fn scene(layout: &Layout, view: View, background: Color, aero: bool, scale: 
         panels: Vec::new(),
         panes: Vec::new(),
     };
-    let (width, height) = (layout.width, layout.height);
-    let whole = rect(0.0, 0.0, width, height);
-    if aero {
-        // The sheen of a side bar, as on the previews.
-        scene.apply_aero(Edge::Right, width, height, scale);
-        let gloss = (layout.panel.top * 0.55).round();
-        let border = |i: u32| (gloss * i as f32 / GLOSS_STRIPS as f32).round();
-        scene.fills.extend((0..GLOSS_STRIPS).map(|i| Fill {
-            rect: Rect {
-                top: border(i),
-                bottom: border(i + 1),
-                ..whole
-            },
-            color: shade(1.0, 0.22 - 0.16 * i as f32 / GLOSS_STRIPS as f32),
-            round: None,
-        }));
-    }
     let panel = Round {
         bounds: layout.panel,
         radius: 4.0 * s,
     };
-    scene.fills.push(Fill {
-        rect: layout.panel,
-        // A little darker than the frame, so that the days read on glass.
-        color: shade(0.0, if aero { 0.12 } else { 0.25 }),
-        round: Some(panel),
-    });
-    if !aero {
-        scene.strokes.push(Stroke {
-            rect: layout.panel,
-            radius: panel.radius,
-            width: line,
-            color: shade(1.0, 0.12),
-        });
-    }
-    let radius = RADIUS * scale;
-    for (inset, color) in [(0.0, shade(0.0, 0.65)), (line, shade(1.0, 0.45))] {
-        scene.strokes.push(Stroke {
-            rect: Rect {
-                left: inset,
-                top: inset,
-                right: width - inset,
-                bottom: height - inset,
-            },
-            radius: radius - inset,
-            width: line,
-            color,
-        });
-    }
+    glass_frame(
+        &mut scene,
+        (layout.width, layout.height),
+        layout.panel.top,
+        aero,
+        scale,
+        |scene| {
+            scene.fills.push(Fill {
+                rect: layout.panel,
+                // A little darker than the frame, so that the days read on glass.
+                color: shade(0.0, if aero { 0.12 } else { 0.25 }),
+                round: Some(panel),
+            });
+            if !aero {
+                scene.strokes.push(Stroke {
+                    rect: layout.panel,
+                    radius: panel.radius,
+                    width: line,
+                    color: shade(1.0, 0.12),
+                });
+            }
+        },
+    );
     scene.labels.push(label(
         layout.title,
         full_date(view.today),
@@ -443,7 +465,13 @@ pub fn scene(layout: &Layout, view: View, background: Color, aero: bool, scale: 
 }
 
 /// The hover glow of the bar's buttons.
-fn light(scene: &mut Scene, rect: Rect, pointer: Option<(f32, f32)>, s: f32, scale: f32) {
+pub(crate) fn light(
+    scene: &mut Scene,
+    rect: Rect,
+    pointer: Option<(f32, f32)>,
+    s: f32,
+    scale: f32,
+) {
     scene.fills.push(Fill {
         rect,
         color: shade(1.0, 0.10),
