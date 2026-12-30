@@ -15,14 +15,16 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 /// What can be dragged onto the bar: a widget's name, or a new row.
-const WIDGETS: [&str; 9] = [
+const WIDGETS: [&str; 11] = [
     "ai-usage",
     "battery",
+    "clock",
     "exit-flag",
     "media",
     "memory",
     "language",
     "network",
+    "start",
     "volume",
     "vpn",
 ];

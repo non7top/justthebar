@@ -1,14 +1,14 @@
 use crate::config::ButtonStyle;
 use crate::scene::Rect;
-use crate::widget::{LINE_THICK, MIN_LINES_WIDTH, SIDE_THICK, STACKED_THICK};
+use crate::widget::{
+    CELL_GAP as GAP, LINE_THICK, MIN_LINES_WIDTH, PANEL_PAD as PAD, SIDE_THICK, STACKED_THICK,
+};
 use crate::Edge;
 
 const CLOCK_LONG: f32 = 80.0;
 const CLOCK_SHORT: f32 = 30.0;
 const BUTTON_MAX_LONG: f32 = 180.0;
 const BUTTON_VERTICAL_LONG: f32 = 30.0;
-const PAD: f32 = 4.0;
-const GAP: f32 = 2.0;
 /// How far a window under a group header is indented on side bars.
 const CHILD_INDENT: f32 = 10.5;
 /// Side of one notification area cell, and of the icon in it.

@@ -9,7 +9,7 @@ use crate::buttons::{
 use crate::clock::{self, Align, Line, Time};
 use crate::config::ButtonStyle;
 use crate::icon::Icon;
-use crate::widget::{self, WidgetSizes};
+use crate::widget::{self, ClockFace, WidgetSizes};
 use crate::Edge;
 
 /// Font size of a label drawn on an icon, as a factor of the bar's.
@@ -173,6 +173,10 @@ pub struct WidgetView {
     /// The icon goes before the first line, and `detail` under that line.
     pub listed: bool,
     pub hovered: bool,
+    /// Set on the clock widget, drawn as lines of text.
+    pub clock: Option<ClockFace>,
+    /// Set on the Start widget, drawn as the Start button.
+    pub start: Option<StartView>,
 }
 
 /// What one task button shows.
@@ -524,8 +528,8 @@ const MAX_CELL_FACTOR: f32 = 1.6;
 
 /// How much a widget's content can be enlarged to fill its cell.
 fn cell_factor(cell: Rect, scale: f32, tier: WidgetTier, view: &WidgetView) -> f32 {
-    // A listed widget is not enlarged.
-    if view.listed {
+    // A listed widget and the parts of the bar are not enlarged.
+    if view.listed || view.clock.is_some() || view.start.is_some() {
         return 1.0;
     }
     let (length, height) = match tier {
@@ -542,7 +546,11 @@ fn cell_factor(cell: Rect, scale: f32, tier: WidgetTier, view: &WidgetView) -> f
 pub fn widget_plan(edge: Edge, width: f32, scale: f32, widgets: &[WidgetView]) -> WidgetPlan {
     let sizes: Vec<[f32; 3]> = widgets.iter().map(|w| w.sizes.array()).collect();
     if widgets.iter().all(|w| w.row.is_none()) {
-        let lines: Vec<bool> = widgets.iter().map(|w| w.listed).collect();
+        // Parts of the bar do not fit the thickness of the others.
+        let lines: Vec<bool> = widgets
+            .iter()
+            .map(|w| w.listed || w.clock.is_some() || w.start.is_some())
+            .collect();
         return plan_widgets_with_lines(edge, width, scale, &sizes, &lines);
     }
     let views: Vec<(usize, [f32; 3], bool)> = widgets
@@ -557,7 +565,81 @@ pub fn widget_plan(edge: Edge, width: f32, scale: f32, widgets: &[WidgetView]) -
         .iter()
         .map(|w| w.row.map_or(0, |(row, _)| row))
         .collect();
-    plan_containers(edge, width, scale, &rows, &views)
+    let mut plan = plan_containers(edge, width, scale, &rows, &views);
+    let mut at = 0;
+    for (i, view) in widgets.iter().enumerate() {
+        at += usize::from(i > 0 && rows[i] != rows[i - 1]);
+        if let Some(clock) = &view.clock {
+            plan.rows[at].0 = plan.rows[at].0.max(clock.tall as f32);
+        }
+        if let Some(start) = &view.start {
+            // As on its own: the art's size, but never wider than its cell.
+            let cells = plan.rows[at].1.max(1) as f32;
+            let room = (width / scale - 2.0 * widget::PANEL_PAD - widget::CELL_GAP * (cells - 1.0))
+                / cells;
+            plan.rows[at].0 = plan.rows[at].0.max(room.min(start.size));
+        }
+    }
+    plan
+}
+
+/// The Start art in `rect`: pressed, or the hot frame mixed over the normal one.
+fn draw_start(icons: &mut Vec<IconDraw>, rect: Rect, start: &StartView, frames: &[Arc<Icon>; 3]) {
+    let mut draw = |frame: &Arc<Icon>, opacity: f32| {
+        icons.push(IconDraw {
+            rect: fit(rect, frame.width, frame.height),
+            icon: Arc::clone(frame),
+            opacity,
+        });
+    };
+    if start.pressed {
+        draw(&frames[2], 1.0);
+    } else {
+        draw(&frames[0], 1.0);
+        if start.blend > 0.0 {
+            draw(&frames[1], start.blend.min(1.0));
+        }
+    }
+}
+
+/// The four squares of a Start button without art.
+fn start_mark(mark: Rect, scale: f32) -> [Fill; 4] {
+    let half = (mark.right - mark.left) / 2.0;
+    let gap = scale.max(1.0);
+    [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)].map(|(col, row)| {
+        let left = mark.left + col * half + if col > 0.0 { gap / 2.0 } else { 0.0 };
+        let top = mark.top + row * half + if row > 0.0 { gap / 2.0 } else { 0.0 };
+        Fill {
+            rect: Rect {
+                left,
+                top,
+                right: left + half - gap / 2.0,
+                bottom: top + half - gap / 2.0,
+            },
+            color: START_MARK,
+            round: None,
+        }
+    })
+}
+
+/// The clock's lines, sharing the height of `rect`.
+fn clock_labels(rect: Rect, lines: &[Line], font_scale: f32) -> impl Iterator<Item = Label> + '_ {
+    let row = (rect.bottom - rect.top) / lines.len().max(1) as f32;
+    lines.iter().enumerate().map(move |(i, line)| Label {
+        rect: Rect {
+            top: rect.top + i as f32 * row,
+            bottom: rect.top + (i + 1) as f32 * row,
+            ..rect
+        },
+        text: line.text.clone(),
+        color: Color::rgb(1.0, 1.0, 1.0),
+        align: line.align,
+        font_scale,
+        scroll_x: 0.0,
+        marquee: None,
+        opacity: 1.0,
+        button: None,
+    })
 }
 
 /// Like `build_scene`, with widgets on the bar itself, just before the tray cells, and the clock
@@ -580,26 +662,7 @@ pub fn build_scene_with_widgets(
     let mut fills = Vec::new();
     let mut icons = Vec::new();
     let clock_box = clock_rect_sized(edge, width, height, scale, clock_extent);
-    let row = (clock_box.bottom - clock_box.top) / clock.len().max(1) as f32;
-    let mut labels: Vec<Label> = clock
-        .iter()
-        .enumerate()
-        .map(|(i, line)| Label {
-            rect: Rect {
-                top: clock_box.top + i as f32 * row,
-                bottom: clock_box.top + (i + 1) as f32 * row,
-                ..clock_box
-            },
-            text: line.text.clone(),
-            color: white,
-            align: line.align,
-            font_scale: 1.0,
-            scroll_x: 0.0,
-            marquee: None,
-            opacity: 1.0,
-            button: None,
-        })
-        .collect();
+    let mut labels: Vec<Label> = clock_labels(clock_box, clock, 1.0).collect();
     let plan = widget_plan(edge, width, scale, widgets);
     let mut panels = Vec::new();
     let layout = bar_layout_with_plan(
@@ -674,12 +737,47 @@ pub fn build_scene_with_widgets(
                     round: None,
                 });
             }
-        } else if view.hovered && !(view.listed && view.row.is_some()) {
+        } else if view.hovered
+            && !(view.listed && view.row.is_some())
+            && view.start.as_ref().is_none_or(|s| s.frames.is_none())
+        {
             fills.push(Fill {
                 rect: *cell,
                 color: Color { a: 0.22, ..white },
                 round: None,
             });
+        }
+        if let Some(start) = &view.start {
+            let (width, height) = (cell.right - cell.left, cell.bottom - cell.top);
+            match &start.frames {
+                Some(frames) => {
+                    let side = (start.size * scale).min(width).min(height);
+                    let (left, top) = (cell.left + (width - side) / 2.0, cell.top);
+                    let top = top + (height - side) / 2.0;
+                    let square = Rect {
+                        left,
+                        top,
+                        right: left + side,
+                        bottom: top + side,
+                    };
+                    draw_start(&mut icons, square, start, frames);
+                }
+                None => fills.extend(start_mark(tray_icon_rect(*cell, scale), scale)),
+            }
+            continue;
+        }
+        if let Some(clock) = &view.clock {
+            let mut rect = *cell;
+            if !edge.is_horizontal() {
+                // Kept together in the middle of a row made taller by its neighbours.
+                let spare = (cell.bottom - cell.top - clock.tall as f32 * scale).max(0.0);
+                rect.top += spare / 2.0;
+                rect.bottom -= spare / 2.0;
+            }
+            let text = (view.sizes.compact * scale).max(1.0);
+            let shrink = ((cell.right - cell.left) / text).min(1.0);
+            labels.extend(clock_labels(rect, &clock.lines, shrink));
+            continue;
         }
         let has_label = !view.label.is_empty();
         // A widget in a container grows with its cell.
@@ -900,21 +998,7 @@ pub fn build_scene_with_widgets(
     for (i, rect, button) in order {
         if let Some(frames) = button.start.as_ref().and_then(|s| s.frames.as_ref()) {
             let start = button.start.as_ref().expect("checked above");
-            let mut draw = |frame: &Arc<Icon>, opacity: f32| {
-                icons.push(IconDraw {
-                    rect: fit(rect, frame.width, frame.height),
-                    icon: Arc::clone(frame),
-                    opacity,
-                });
-            };
-            if start.pressed {
-                draw(&frames[2], 1.0);
-            } else {
-                draw(&frames[0], 1.0);
-                if start.blend > 0.0 {
-                    draw(&frames[1], start.blend.min(1.0));
-                }
-            }
+            draw_start(&mut icons, rect, start, frames);
             continue;
         }
         let base_rect = row_rect(edge, rect, button.child, scale);
@@ -980,23 +1064,7 @@ pub fn build_scene_with_widgets(
             }
         }
         if button.start.is_some() {
-            let mark = icon_rect(rect, scale);
-            let half = (mark.right - mark.left) / 2.0;
-            let gap = scale.max(1.0);
-            for (col, row) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
-                let left = mark.left + col * half + if col > 0.0 { gap / 2.0 } else { 0.0 };
-                let top = mark.top + row * half + if row > 0.0 { gap / 2.0 } else { 0.0 };
-                fills.push(Fill {
-                    rect: Rect {
-                        left,
-                        top,
-                        right: left + half - gap / 2.0,
-                        bottom: top + half - gap / 2.0,
-                    },
-                    color: START_MARK,
-                    round: None,
-                });
-            }
+            fills.extend(start_mark(icon_rect(rect, scale), scale));
         }
         let dragged = button.drag == Drag::Source && !button.lifted;
         if dragged {
@@ -1172,6 +1240,104 @@ pub fn build_scene_with_widgets(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn clock_view(row: Option<(usize, usize)>, format: &str) -> WidgetView {
+        let state = widget::clock_state(format, &Time::hm(9, 5));
+        WidgetView {
+            symbol: None,
+            label: String::new(),
+            detail: String::new(),
+            row,
+            outlined: false,
+            target: false,
+            sizes: widget::sizes(&state, 35.0),
+            icon_size: widget::ICON,
+            icon_aspect: 1.0,
+            label_on_icon: false,
+            listed: false,
+            hovered: false,
+            clock: state.clock,
+            start: None,
+        }
+    }
+
+    fn start_view(row: (usize, usize), frames: Option<[Arc<Icon>; 3]>) -> WidgetView {
+        WidgetView {
+            row: Some(row),
+            sizes: WidgetSizes {
+                side: 54.0,
+                stacked: 54.0,
+                compact: 54.0,
+            },
+            start: Some(StartView {
+                frames,
+                blend: 0.0,
+                pressed: false,
+                size: 54.0,
+            }),
+            clock: None,
+            ..clock_view(None, "")
+        }
+    }
+
+    #[test]
+    fn a_start_widget_is_a_square_as_large_as_its_row_allows() {
+        let art = Some([frame(1), frame(2), frame(3)]);
+        for (width, cells, side) in [(100.0, 1, 54.0), (40.0, 1, 32.0)] {
+            let views = vec![start_view((0, cells), art.clone()); cells];
+            let scene = build_scene_with_widgets(
+                Edge::Left,
+                width,
+                600.0,
+                1.0,
+                Color::rgb(0.0, 0.0, 0.0),
+                &[],
+                0.0,
+                &[],
+                &[],
+                &views,
+                ButtonStyle::default(),
+            );
+            let drawn = scene.icons[0].rect;
+            assert_eq!(drawn.right - drawn.left, side);
+            assert_eq!(drawn.bottom - drawn.top, side);
+        }
+    }
+
+    #[test]
+    fn a_clock_widget_makes_its_side_bar_row_tall_enough() {
+        let views = [clock_view(Some((0, 1)), r"%H\n%M\n%S\n%d")];
+        let plan = widget_plan(Edge::Left, 100.0, 1.0, &views);
+        assert_eq!(plan.rows, [(81.0, 1)]);
+        let short = [clock_view(Some((0, 1)), "%H:%M")];
+        let plan = widget_plan(Edge::Left, 100.0, 1.0, &short);
+        assert_eq!(plan.rows, [(widget::STACKED_THICK, 1)]);
+    }
+
+    #[test]
+    fn a_clock_widget_draws_its_lines_and_shrinks_in_a_narrow_cell() {
+        let draw = |cells: usize| {
+            build_scene_with_widgets(
+                Edge::Left,
+                100.0,
+                600.0,
+                1.0,
+                Color::rgb(0.0, 0.0, 0.0),
+                &[],
+                0.0,
+                &[],
+                &[],
+                &vec![clock_view(Some((0, cells)), "%H:%M"); cells],
+                ButtonStyle::default(),
+            )
+        };
+        let wide = draw(1);
+        assert_eq!(wide.labels.len(), 1);
+        assert_eq!(wide.labels[0].text, "09:05");
+        assert_eq!(wide.labels[0].font_scale, 1.0);
+        assert_eq!(wide.labels[0].rect.bottom - wide.labels[0].rect.top, 30.0);
+        assert!(draw(4).labels[0].font_scale < 1.0);
+    }
 
     #[test]
     fn hex_colors() {

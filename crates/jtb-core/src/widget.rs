@@ -1,4 +1,5 @@
 //! What the built-in bar widgets show, as plain data. Reading the system is up to the app.
+use crate::clock;
 use crate::config::{WidgetConfig, WidgetPlace};
 use crate::exitip::Exit;
 use crate::throne;
@@ -20,6 +21,35 @@ pub struct WidgetState {
     pub tooltip: String,
     /// Color of the glyph (red, green, blue); none draws it in the bar's text color.
     pub tint: Option<[u8; 3]>,
+    /// Set on the clock widget, which shows these lines instead of an icon and label.
+    pub clock: Option<ClockFace>,
+}
+
+/// The clock as a widget: its lines and, in pixels at 100% scale, its length on a top or bottom
+/// bar and its height on a side bar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClockFace {
+    pub lines: Vec<clock::Line>,
+    pub long: u32,
+    pub tall: u32,
+}
+
+/// The clock widget at `time`, in the `clock.format` of the config.
+pub fn clock_state(format: &str, time: &clock::Time) -> WidgetState {
+    let date = clock::render("%A, %d %B %Y", time);
+    WidgetState {
+        icon: None,
+        symbol: String::new(),
+        label: String::new(),
+        detail: String::new(),
+        tooltip: date.into_iter().map(|line| line.text).collect(),
+        tint: None,
+        clock: Some(ClockFace {
+            lines: clock::render(format, time),
+            long: clock::extent(format, true) as u32,
+            tall: clock::extent(format, false) as u32,
+        }),
+    }
 }
 
 impl WidgetState {
@@ -74,6 +104,9 @@ const BATTERY_ICON: f32 = 18.0;
 const FLAG_ICON: f32 = 15.0;
 /// Space around a widget's content, and between its icon and label.
 pub const PAD: f32 = 2.0;
+/// Space kept at the sides of a side bar's rows, and between their cells.
+pub const PANEL_PAD: f32 = 4.0;
+pub const CELL_GAP: f32 = 2.0;
 pub const GAP: f32 = 3.0;
 /// Height of a label line under the icon in the stacked layout.
 pub const LABEL_LINE: f32 = 19.0;
@@ -102,8 +135,30 @@ impl WidgetSizes {
     }
 }
 
+/// The Start button as a widget. It has no icon or label: the bar draws its art.
+pub fn start_state() -> WidgetState {
+    WidgetState {
+        icon: None,
+        symbol: String::new(),
+        label: String::new(),
+        detail: String::new(),
+        tooltip: String::new(),
+        tint: None,
+        clock: None,
+    }
+}
+
 /// The lengths (pixels at 100% scale) of a widget whose label measures `label_width` pixels.
 pub fn sizes(state: &WidgetState, label_width: f32) -> WidgetSizes {
+    if let Some(face) = &state.clock {
+        // `compact` is the text itself, which a narrow cell shrinks to.
+        let long = face.long as f32;
+        return WidgetSizes {
+            side: long,
+            stacked: long,
+            compact: label_width + 2.0 * PAD,
+        };
+    }
     if state.listed() {
         let label_width = label_width.min(LISTED_LABEL);
         // `label_width` is that of the longer line.
@@ -163,6 +218,7 @@ pub fn memory_state(ram: (u64, u64), vram: Option<(u64, u64)>) -> WidgetState {
         detail: String::new(),
         tooltip,
         tint: None,
+        clock: None,
     }
 }
 
@@ -236,6 +292,7 @@ pub fn battery_state(percent: u8, power: Power) -> WidgetState {
         detail: String::new(),
         tooltip: format!("Battery: {percent}%{note}"),
         tint: None,
+        clock: None,
     }
 }
 
@@ -266,6 +323,7 @@ pub fn volume_state(percent: u8, muted: bool) -> WidgetState {
         detail: String::new(),
         tooltip,
         tint: None,
+        clock: None,
     }
 }
 
@@ -321,6 +379,7 @@ pub fn network_state(network: &Network) -> WidgetState {
         detail: String::new(),
         tooltip,
         tint,
+        clock: None,
     }
 }
 
@@ -382,6 +441,7 @@ fn route_state(
         label: default.unwrap_or(local).to_string(),
         tooltip,
         detail,
+        clock: None,
         tint: Some(if default.is_some() {
             [0x6C, 0xCB, 0x5F]
         } else {
@@ -427,6 +487,7 @@ pub fn exit_state(exit: Option<&Exit>, dim: bool) -> WidgetState {
             |e| format!("Exit IP: {} ({})", e.ip, code(e)),
         ),
         tint: None,
+        clock: None,
     }
 }
 
@@ -484,6 +545,7 @@ pub fn media_state(title: &str, artist: &str, paused: bool) -> WidgetState {
         detail: artist.to_string(),
         tooltip,
         tint: None,
+        clock: None,
     }
 }
 
@@ -502,6 +564,7 @@ pub fn language_state(iso_code: &str) -> WidgetState {
         label: code,
         detail: String::new(),
         tint: None,
+        clock: None,
     }
 }
 
@@ -730,6 +793,17 @@ mod tests {
                 vram: Some(18)
             })
         );
+    }
+
+    #[test]
+    fn the_clock_widget_is_as_long_as_the_fixed_clock() {
+        let time = clock::Time::hm(9, 5);
+        let state = clock_state("%H:%M", &time);
+        let face = state.clock.clone().unwrap();
+        assert_eq!(face.lines[0].text, "09:05");
+        assert_eq!((face.long, face.tall), (80, 30));
+        assert_eq!(sizes(&state, 35.0).side, 80.0);
+        assert_eq!(sizes(&state, 35.0).compact, 39.0);
     }
 
     #[test]

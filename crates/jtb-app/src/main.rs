@@ -536,7 +536,10 @@ pub fn start_editing() {
         let names = config
             .widgets
             .iter()
-            .filter(|w| w.place == jtb_core::config::WidgetPlace::Bar)
+            .filter(|w| {
+                w.place == jtb_core::config::WidgetPlace::Bar
+                    || jtb_core::containers::is_fixed_part(&w.name)
+            })
             .map(|w| w.name.as_str());
         let mut rows = jtb_core::containers::from_names(names);
         if rows.is_empty() {
@@ -777,6 +780,14 @@ pub fn widget_menu(hwnd: HWND, at: usize) {
     if editing() {
         return;
     }
+    if is_start_cell(at) {
+        start_context_menu(hwnd);
+        return;
+    }
+    if widget_at(at) == Some(jtb_core::containers::CLOCK) {
+        bar_menu(hwnd);
+        return;
+    }
     if widget_at(at) == Some("media") {
         media_menu(hwnd);
         return;
@@ -854,6 +865,27 @@ pub fn edit_config(change: impl FnOnce(&mut serde_json::Value)) {
         Ok(()) => poll_config(),
         Err(e) => log(&format!("widgets: the change is not saved: {e}")),
     }
+}
+
+/// Whether cell `at` holds a part of the bar that was made a widget.
+pub fn is_part_cell(at: usize) -> bool {
+    widget_at(at).is_some_and(jtb_core::containers::is_fixed_part)
+}
+
+/// A click on a part of the bar in a cell; unlike an icon's, a quick second one counts.
+pub fn click_part(at: usize) {
+    if let Some(at) = at.checked_sub(tray_cell_count()).filter(|_| !editing()) {
+        widgets::click(at);
+    }
+}
+
+/// The length of the clock at the end of a bar (pixels at 100% scale along it); none when the
+/// clock was made a widget.
+pub fn fixed_clock_extent(horizontal: bool) -> f32 {
+    if widgets::clock_placed() {
+        return 0.0;
+    }
+    jtb_core::clock::extent(&clock_format(), horizontal)
 }
 
 /// The icon drawn in cell `at` of the notification area (the cells follow `tray_views`).
@@ -1219,6 +1251,21 @@ fn load_start_art(image: &str) -> Option<StartFrames> {
     Some([icon(art.normal), icon(art.hot), icon(art.pressed)])
 }
 
+/// The Start button at rest.
+pub(crate) fn start_view(config: &StartConfig) -> StartView {
+    StartView {
+        frames: start_frames(&config.image),
+        blend: 0.0,
+        pressed: false,
+        size: config.size as f32,
+    }
+}
+
+/// Opens the menu for the Start widget, whose place was noted before the click.
+pub(crate) fn open_start() {
+    run_start(&current_config().start);
+}
+
 fn start_row(config: &StartConfig) -> (ButtonView, Click) {
     let view = ButtonView {
         title: config.label.clone(),
@@ -1238,12 +1285,7 @@ fn start_row(config: &StartConfig) -> (ButtonView, Click) {
         offset_x: 0.0,
         offset_y: 0.0,
         lifted: false,
-        start: Some(StartView {
-            frames: start_frames(&config.image),
-            blend: 0.0,
-            pressed: false,
-            size: config.size as f32,
-        }),
+        start: Some(start_view(config)),
         icon: None,
     };
     (view, Click::Start)
@@ -1614,15 +1656,20 @@ fn build_bar(at: BarRef, config: &Config, pins: &[PinConfig]) -> Vec<(ButtonView
             })
             .collect::<Vec<_>>()
     });
-    if config.start.enabled {
+    if config.start.enabled && !widgets::start_placed() {
         bar.insert(0, start_row(&config.start));
     }
     bar
 }
 
-/// Whether the bars show a Start button.
+/// Whether the bars have a Start button as their first button.
 pub fn start_enabled() -> bool {
-    current_config().start.enabled
+    current_config().start.enabled && !widgets::start_placed()
+}
+
+/// Whether cell `at` holds the Start widget.
+pub fn is_start_cell(at: usize) -> bool {
+    widget_at(at) == Some(jtb_core::containers::START)
 }
 
 /// What the bar on `monitor` shows, one entry per button.

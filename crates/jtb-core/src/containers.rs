@@ -2,7 +2,29 @@
 //! rows in order; empty cells count.
 use serde::{Deserialize, Serialize};
 
+use crate::config::WidgetConfig;
+
 pub const MAX_CELLS: usize = 6;
+
+/// The clock as a widget; unlike the others, a bar shows it at its end while it is not placed.
+pub const CLOCK: &str = "clock";
+/// The Start button as a widget; unplaced, it is at the start of every bar.
+pub const START: &str = "start";
+
+/// Whether `name` is a part that every bar has at a fixed place until it is made a widget.
+pub fn is_fixed_part(name: &str) -> bool {
+    name == CLOCK || name == START
+}
+
+/// Whether the config puts `name` among the widgets on a bar: in a row, or without rows in the
+/// flat list.
+pub fn placed(widgets: &[WidgetConfig], rows: &[Container], name: &str) -> bool {
+    if rows.is_empty() {
+        widgets.iter().any(|w| w.name == name)
+    } else {
+        rows.iter().any(|r| r.slots().any(|n| n == Some(name)))
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -309,6 +331,19 @@ mod tests {
                     .collect(),
             })
             .collect()
+    }
+
+    #[test]
+    fn a_part_is_placed_by_a_row_or_without_rows_by_the_list() {
+        let list = [WidgetConfig {
+            name: CLOCK.to_string(),
+            place: Default::default(),
+        }];
+        assert!(!placed(&[], &[], CLOCK));
+        assert!(placed(&list, &[], CLOCK));
+        // Rows replace the list.
+        assert!(!placed(&list, &rows(&[&["a"]]), CLOCK));
+        assert!(placed(&[], &rows(&[&["a", "clock"]]), CLOCK));
     }
 
     #[test]

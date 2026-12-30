@@ -867,6 +867,26 @@ pub fn press_start_at_cursor() {
         crate::note_start_press(false);
         note_start_rect(hwnd, bar);
         crate::click_row(bar_ref(hwnd), 0, Button::Left);
+        return;
+    }
+    // The Start widget may be on some bars only: the one on this monitor, else the first.
+    let all: Vec<(HWND, AppBar)> =
+        BARS.with_borrow(|bars| bars.iter().map(|b| (b.hwnd, b.bar)).collect());
+    let mut with_start: Vec<(HWND, AppBar, usize)> = all
+        .into_iter()
+        .filter_map(|(hwnd, bar)| {
+            let cells = crate::bar_cells(bar_index(hwnd));
+            let at = cells.into_iter().find(|&at| crate::is_start_cell(at))?;
+            Some((hwnd, bar, at))
+        })
+        .collect();
+    with_start.sort_by_key(|&(hwnd, ..)| unsafe {
+        MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) != monitor
+    });
+    if let Some(&(hwnd, bar, at)) = with_start.first() {
+        crate::note_start_press(false);
+        note_start_cell(hwnd, bar, at);
+        crate::open_start();
     }
 }
 
@@ -935,11 +955,9 @@ fn with_renderer(hwnd: HWND, f: impl FnOnce(&mut dyn Renderer) -> Result<()>) {
     }
 }
 
-fn paint(hwnd: HWND, bar: AppBar) {
-    let (width, height) = client_size(hwnd);
-    let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
+pub fn local_time() -> jtb_core::clock::Time {
     let time = unsafe { GetLocalTime() };
-    let clock_time = jtb_core::clock::Time {
+    jtb_core::clock::Time {
         year: time.wYear,
         month: time.wMonth,
         weekday: time.wDayOfWeek,
@@ -947,10 +965,18 @@ fn paint(hwnd: HWND, bar: AppBar) {
         hour: time.wHour,
         minute: time.wMinute,
         second: time.wSecond,
+    }
+}
+
+fn paint(hwnd: HWND, bar: AppBar) {
+    let (width, height) = client_size(hwnd);
+    let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
+    let clock_extent = crate::fixed_clock_extent(bar.edge().is_horizontal());
+    let clock_lines = if clock_extent > 0.0 {
+        jtb_core::clock::render(&crate::clock_format(), &local_time())
+    } else {
+        Vec::new()
     };
-    let clock_fmt = crate::clock_format();
-    let clock_lines = jtb_core::clock::render(&clock_fmt, &clock_time);
-    let clock_extent = jtb_core::clock::extent(&clock_fmt, bar.edge().is_horizontal());
     let (hover, press, dragging, link_drag, drag_pos, blend, index, tray_hover, close) = BARS
         .with_borrow(|bars| {
             bars.iter()
@@ -988,7 +1014,13 @@ fn paint(hwnd: HWND, bar: AppBar) {
         .filter(|_| link_drag)
         .and_then(|from| hover.filter(|to| crate::can_link(at, from, *to)));
     let tray_views = crate::tray_views(index, tray_hover);
-    let widget_views = crate::widget_views(index, tray_views.len(), tray_hover);
+    let mut widget_views = crate::widget_views(index, tray_views.len(), tray_hover);
+    let held = BARS.with_borrow(|bars| bars.iter().find(|b| b.hwnd == hwnd)?.widget_press);
+    let held = held.is_some_and(|(cell, ..)| crate::is_start_cell(cell));
+    for start in widget_views.iter_mut().filter_map(|v| v.start.as_mut()) {
+        start.blend = blend;
+        start.pressed = held;
+    }
     let row_rects = layout_of(hwnd, bar).rows;
     let raw_views = crate::bar_views(at);
     let drag_block = dragged_from
@@ -1342,11 +1374,15 @@ fn scroll_tick(hwnd: HWND) {
 /// Moves the Start button's blend one tick toward hot (pointer on it) or normal, and stops the
 /// timer once it got there.
 fn fade_step(hwnd: HWND) {
+    let fixed = crate::start_enabled();
+    let cell = BARS.with_borrow(|bars| bars.iter().find(|b| b.hwnd == hwnd)?.tray_hover);
+    let on_widget = cell.is_some_and(crate::is_start_cell);
     let settled = BARS.with_borrow_mut(|bars| {
         let Some(bar) = bars.iter_mut().find(|b| b.hwnd == hwnd) else {
             return true;
         };
-        let target = if bar.hover == Some(0) { 1.0 } else { 0.0 };
+        let hot = on_widget || (fixed && bar.hover == Some(0));
+        let target = if hot { 1.0 } else { 0.0 };
         let next = if bar.start_blend < target {
             (bar.start_blend + FADE_STEP).min(target)
         } else {
@@ -1393,8 +1429,7 @@ fn layout_for(hwnd: HWND, bar: AppBar, count: usize) -> BarLayout {
     let tray = crate::tray_views(index, None);
     let widgets = crate::widget_views(index, tray.len(), None);
     let plan = widget_plan(bar.edge(), width as f32, scale, &widgets);
-    let clock_fmt = crate::clock_format();
-    let clock_extent = jtb_core::clock::extent(&clock_fmt, bar.edge().is_horizontal());
+    let clock_extent = crate::fixed_clock_extent(bar.edge().is_horizontal());
     bar_layout_with_plan(
         bar.edge(),
         width as f32,
@@ -1456,9 +1491,21 @@ pub fn tray_icon_screen_rect(index: usize, at: usize) -> Option<RECT> {
 
 /// Tells the app where the Start button is on screen, so the menu can be opened next to it.
 fn note_start_rect(hwnd: HWND, bar: AppBar) {
-    let Some(rect) = layout_of(hwnd, bar).rows.first().copied() else {
-        return;
-    };
+    if let Some(rect) = layout_of(hwnd, bar).rows.first().copied() {
+        note_start_place(hwnd, bar, rect);
+    }
+}
+
+/// Like `note_start_rect`, for the Start widget in cell `at`.
+fn note_start_cell(hwnd: HWND, bar: AppBar, at: usize) {
+    let cells = crate::bar_cells(bar_index(hwnd));
+    let local = cells.iter().position(|&c| c == at);
+    if let Some(rect) = local.and_then(|i| layout_of(hwnd, bar).tray.get(i).copied()) {
+        note_start_place(hwnd, bar, rect);
+    }
+}
+
+fn note_start_place(hwnd: HWND, bar: AppBar, rect: Rect) {
     let origin = bar_screen_origin(hwnd);
     let mut window = RECT::default();
     unsafe {
@@ -1498,8 +1545,7 @@ fn hit_at(hwnd: HWND, bar: AppBar, lparam: LPARAM) -> Hit {
     } else if let Some(at) = hit_row(hwnd, bar, &layout.rows, x, y) {
         Hit::Button(at)
     } else {
-        let clock_fmt = crate::clock_format();
-        let clock_extent = jtb_core::clock::extent(&clock_fmt, bar.edge().is_horizontal());
+        let clock_extent = crate::fixed_clock_extent(bar.edge().is_horizontal());
         let clock = jtb_core::buttons::clock_rect_sized(
             bar.edge(),
             width as f32,
@@ -1507,7 +1553,8 @@ fn hit_at(hwnd: HWND, bar: AppBar, lparam: LPARAM) -> Hit {
             scale,
             clock_extent,
         );
-        if x >= clock.left && x <= clock.right && y >= clock.top && y <= clock.bottom {
+        let inside = x >= clock.left && x <= clock.right && y >= clock.top && y <= clock.bottom;
+        if clock_extent > 0.0 && inside {
             Hit::Clock
         } else {
             Hit::Nothing
@@ -2005,6 +2052,9 @@ fn hover_to(hwnd: HWND, hover: Option<usize>, tray: Option<usize>) -> Option<usi
             .is_some_and(|b| b.hover != hover)
     });
     let closable = moved.then(|| hover.is_some_and(|i| row_is_closable(hwnd, i)));
+    let was = BARS.with_borrow(|bars| bars.iter().find(|b| b.hwnd == hwnd)?.tray_hover);
+    let widget_changed =
+        was.is_some_and(crate::is_start_cell) != tray.is_some_and(crate::is_start_cell);
     let (changed, start_tracking, hot_changed, before, slide, stop_scroll) =
         BARS.with_borrow_mut(|bars| {
             let Some(bar) = bars.iter_mut().find(|b| b.hwnd == hwnd) else {
@@ -2048,7 +2098,7 @@ fn hover_to(hwnd: HWND, hover: Option<usize>, tray: Option<usize>) -> Option<usi
         }
     }
     // Re-arming the timer on every mouse move would keep it from ever firing.
-    if hot_changed && crate::start_enabled() {
+    if widget_changed || (hot_changed && crate::start_enabled()) {
         unsafe {
             SetTimer(Some(hwnd), TIMER_START_FADE, FADE_TICK_MS, None);
         }
@@ -2126,6 +2176,10 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                             let (x, y) = point_of(lparam);
                             set_widget_press(hwnd, Some((at, x, y)));
                             SetCapture(hwnd);
+                            if crate::is_start_cell(at) {
+                                crate::note_start_press(true);
+                                let _ = InvalidateRect(Some(hwnd), None, false);
+                            }
                         } else {
                             crate::tray_press(at, Side::Left);
                         }
@@ -2162,6 +2216,9 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                         return LRESULT(0);
                     }
                     if let Some((from, _, _)) = widget_press {
+                        if crate::is_start_cell(from) {
+                            let _ = InvalidateRect(Some(hwnd), None, false);
+                        }
                         jtb_win::shell::set_arrow_cursor();
                         crate::arrange_widgets(false);
                         match hit_at(hwnd, bar, lparam) {
@@ -2173,6 +2230,12 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                                 }
                             }
                             Hit::Tray(to) if widget_dragging => crate::drop_widget(from, to),
+                            Hit::Tray(to) if to == from && crate::is_part_cell(from) => {
+                                if crate::is_start_cell(from) {
+                                    note_start_cell(hwnd, bar, from);
+                                }
+                                crate::click_part(from);
+                            }
                             Hit::Tray(to) if to == from => {
                                 crate::tray_press(from, Side::Left);
                             }
