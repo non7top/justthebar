@@ -1157,7 +1157,15 @@ fn paint(hwnd: HWND, bar: AppBar) {
             scene.panels.iter().find(holds).copied()
         });
         if let Some(panel) = under {
-            scene.hot_track(panel, at, HOT_PLAIN, scale);
+            // Colored by the icon or cover on it, as a task button is by its icon.
+            let inside = |r: &Rect| r.left >= panel.left && r.right <= panel.right;
+            let level = |r: &Rect| r.top >= panel.top && r.bottom <= panel.bottom;
+            let icon = scene
+                .icons
+                .iter()
+                .find(|i| inside(&i.rect) && level(&i.rect));
+            let tint = icon.map_or(HOT_PLAIN, |i| hot_tint(&i.icon));
+            scene.hot_track(panel, at, tint, scale);
         }
     }
     let mut timer_edge = None;

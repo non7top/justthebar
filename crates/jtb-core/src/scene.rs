@@ -686,7 +686,7 @@ pub fn build_scene_with_widgets(
                     round: None,
                 });
             }
-        } else if view.hovered {
+        } else if view.hovered && !(view.listed && view.row.is_some()) {
             fills.push(Fill {
                 rect: *cell,
                 color: Color { a: 0.22, ..white },
