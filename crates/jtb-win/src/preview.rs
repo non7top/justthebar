@@ -17,11 +17,11 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, GetCursorPos, GetWindowRect, GetWindowTextW, KillTimer,
-    LoadCursorW, RegisterClassW, SetTimer, SetWindowPos, ShowWindow, HWND_TOPMOST, IDC_ARROW,
-    MA_NOACTIVATE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE, WM_ERASEBKGND, WM_LBUTTONUP,
-    WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_PAINT, WM_TIMER, WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos, GetWindowRect, GetWindowTextW,
+    KillTimer, LoadCursorW, RegisterClassW, SetTimer, SetWindowPos, ShowWindow, HWND_TOPMOST,
+    IDC_ARROW, MA_NOACTIVATE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE, WM_ERASEBKGND, WM_LBUTTONUP,
+    WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_PAINT, WM_TIMER, WNDCLASSW, WS_EX_NOREDIRECTIONBITMAP,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 const TIMER_WATCH: usize = 1;
@@ -38,6 +38,8 @@ struct Item {
 #[derive(Default)]
 struct State {
     window: Option<HWND>,
+    /// Whether `window` was made to be drawn by composition alone.
+    composed: bool,
     items: Vec<Item>,
     layout: Option<PreviewLayout>,
     /// The button the popup belongs to, in screen pixels.
@@ -81,7 +83,7 @@ pub fn visible() -> bool {
     STATE.with_borrow(|s| !s.items.is_empty())
 }
 
-fn create() -> Option<HWND> {
+fn create(composed: bool) -> Option<HWND> {
     unsafe {
         let instance = GetModuleHandleW(None).ok()?;
         let class = WNDCLASSW {
@@ -93,7 +95,11 @@ fn create() -> Option<HWND> {
         };
         RegisterClassW(&class);
         CreateWindowExW(
-            WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+            if composed {
+                WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP
+            } else {
+                WS_EX_TOPMOST | WS_EX_TOOLWINDOW
+            },
             w!("JustTheBarPreview"),
             None,
             WS_POPUP,
@@ -119,13 +125,30 @@ fn unregister(items: Vec<Item>) {
 }
 
 /// Shows the windows next to the bar button at `anchor`, which is on the bar at `edge`. With no
-/// windows to show, an open popup is left to close by itself.
-pub fn show(windows: &[isize], anchor: RECT, edge: Edge, scale: f32, events: Events) {
+/// windows to show, an open popup is left to close by itself. A `composed` popup has no surface
+/// of its own, so `events.paint` has to draw it through DirectComposition.
+pub fn show(
+    windows: &[isize],
+    anchor: RECT,
+    edge: Edge,
+    scale: f32,
+    composed: bool,
+    events: Events,
+) {
     if windows.is_empty() {
         return;
     }
     hide();
-    let Some(window) = STATE.with_borrow(|s| s.window).or_else(create) else {
+    let (mut kept, was_composed) = STATE.with_borrow(|s| (s.window, s.composed));
+    // The style that says how a window is drawn can only be set when it is made.
+    if was_composed != composed {
+        if let Some(window) = kept.take() {
+            unsafe {
+                let _ = DestroyWindow(window);
+            }
+        }
+    }
+    let Some(window) = kept.or_else(|| create(composed)) else {
         return;
     };
     let mut items = Vec::new();
@@ -146,7 +169,7 @@ pub fn show(windows: &[isize], anchor: RECT, edge: Edge, scale: f32, events: Eve
         });
     }
     if items.is_empty() {
-        STATE.with_borrow_mut(|s| s.window = Some(window));
+        STATE.with_borrow_mut(|s| (s.window, s.composed) = (Some(window), composed));
         return;
     }
     let mut info = MONITORINFO {
@@ -191,6 +214,7 @@ pub fn show(windows: &[isize], anchor: RECT, edge: Edge, scale: f32, events: Eve
     STATE.with_borrow_mut(|s| {
         *s = State {
             window: Some(window),
+            composed,
             items,
             layout: Some(layout),
             anchor,
