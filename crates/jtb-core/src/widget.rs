@@ -1,5 +1,6 @@
 //! What the built-in bar widgets show, as plain data. Reading the system is up to the app.
 use crate::config::{WidgetConfig, WidgetPlace};
+use crate::throne;
 use crate::widgeticon::WidgetIcon;
 use serde_json::Value;
 
@@ -343,6 +344,34 @@ pub fn vpn_state(adapter: Option<(&str, bool)>, profile: Option<&str>) -> Widget
     }
 }
 
+/// The VPN widget while Throne has something running; none when it is idle, which leaves the
+/// adapters to say.
+pub fn throne_state(status: &throne::Status) -> Option<WidgetState> {
+    if status.state == "idle" {
+        return None;
+    }
+    let running = status.state == "running";
+    let label = status.profile.as_deref().unwrap_or("Throne").to_string();
+    let detail = match (running, status.tun, status.system_proxy) {
+        (false, ..) => format!("{}...", status.state),
+        (true, true, _) => "default gateway: yes".to_string(),
+        (true, false, true) => "system proxy only".to_string(),
+        (true, false, false) => "default gateway: no".to_string(),
+    };
+    Some(WidgetState {
+        icon: None,
+        symbol: glyph(0xE705),
+        tooltip: format!("Throne: {label}, {detail}"),
+        label,
+        detail,
+        tint: Some(if running {
+            [0x6C, 0xCB, 0x5F]
+        } else {
+            [0x8A, 0x8A, 0x8A]
+        }),
+    })
+}
+
 /// The input language indicator: the language code in capitals, two letters such as `EN` (three
 /// for a language that has no two letter code).
 pub fn language_state(iso_code: &str) -> WidgetState {
@@ -457,6 +486,21 @@ mod tests {
         let state = vpn_state(Some(("tap", true)), Some("office"));
         assert_eq!(state.label, "office");
         assert_eq!(state.detail, "default gateway: yes");
+    }
+
+    #[test]
+    fn throne_overrides_the_adapters_only_while_it_runs() {
+        let status = |state: &str, tun| throne::Status {
+            state: state.to_string(),
+            profile: Some("de".to_string()),
+            tun,
+            system_proxy: !tun,
+        };
+        assert_eq!(throne_state(&status("idle", true)), None);
+        let tun = throne_state(&status("running", true)).unwrap();
+        assert_eq!(tun.detail, "default gateway: yes");
+        let proxy = throne_state(&status("running", false)).unwrap();
+        assert_eq!(proxy.detail, "system proxy only");
     }
 
     #[test]

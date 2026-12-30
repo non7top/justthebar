@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 serde_json.workspace = true
+getrandom.workspace = true
 jtb-core = { path = "../jtb-core" }
 jtb-win = { path = "../jtb-win" }
 jtb-ui = { path = "../jtb-ui" }

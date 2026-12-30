@@ -21,6 +21,16 @@ left of the clock). A change applies while the bar runs. An unknown name is skip
 | `vpn` | on the bar a row of its own: a VPN glyph, the profile (else adapter) name or `VPN off`, and under it whether it has the default route (`default gateway: yes` or `no`); the glyph is green while a VPN adapter is up (OpenVPN, WireGuard, Wintun, Tailscale, AnyConnect, Fortinet or a Windows VPN) and grey otherwise; the tooltip also names the adapter. The profile name is known only for OpenVPN Connect | opens OpenVPN Connect if it is installed, else the VPN page of Windows settings |
 | `volume` | three bars drawn by the bar, lit from the left by the level in red, green and orange, or all dim with a red slash when muted or at 0% (the percentage is in the tooltip) | opens the Windows quick settings |
 
+`vpn` can also follow [Throne](https://github.com/throneproj/Throne): turn on its remote API (it is
+off by default) and put the key it shows in `jtb.json`:
+
+```json
+"throne": { "key": "...", "port": 9095 }
+```
+
+While Throne has a profile running, the row shows its name and whether Tun is on (`default gateway:
+yes`), and a click does nothing. Only the status is read, from `127.0.0.1`.
+
 Planned: a calendar on the clock, memory and CPU, weather.
 
 Drag a widget onto another to move it there; dropped on one in the other place (bar or tray), it

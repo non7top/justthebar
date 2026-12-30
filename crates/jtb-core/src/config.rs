@@ -403,6 +403,24 @@ impl Default for ActivityConfig {
 }
 
 /// The only config file version this build understands.
+/// How to reach a Throne on this machine, for the VPN widget.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ThroneConfig {
+    /// The key of Throne's remote API; empty leaves Throne alone.
+    pub key: String,
+    pub port: u16,
+}
+
+impl Default for ThroneConfig {
+    fn default() -> Self {
+        ThroneConfig {
+            key: String::new(),
+            port: 9095,
+        }
+    }
+}
+
 pub const CONFIG_VERSION: u32 = 1;
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -421,6 +439,7 @@ pub struct Config {
     /// Built-in widgets (`battery`, `language`, ...) shown in the notification area of the tray
     /// bar, left to right, next to the clock.
     pub widgets: Vec<WidgetConfig>,
+    pub throne: ThroneConfig,
     pub pins: Vec<PinConfig>,
     pub groups: Vec<GroupConfig>,
     pub activity: ActivityConfig,
@@ -446,6 +465,7 @@ impl Default for Config {
                     place: WidgetPlace::Bar,
                 })
                 .collect(),
+            throne: ThroneConfig::default(),
             pins: Vec::new(),
             groups: Vec::new(),
             activity: ActivityConfig::default(),

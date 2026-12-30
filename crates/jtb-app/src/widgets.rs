@@ -161,6 +161,8 @@ impl Widget for Network {
 
 #[derive(Default)]
 struct Vpn {
+    /// Whether Throne is what is shown, so that a click does not open another client.
+    throne: bool,
     /// The profile in OpenVPN Connect's config, with the file time it was read at.
     profile: Option<(SystemTime, Option<String>)>,
 }
@@ -184,6 +186,11 @@ impl Widget for Vpn {
     }
 
     fn state(&mut self) -> Option<WidgetState> {
+        let throne = crate::throne::status().and_then(|s| widget::throne_state(&s));
+        self.throne = throne.is_some();
+        if throne.is_some() {
+            return throne;
+        }
         let adapter = system::vpn();
         let profile = match &adapter {
             Some(vpn) if widget::is_openvpn_adapter(&vpn.description) => self.profile(),
@@ -198,7 +205,7 @@ impl Widget for Vpn {
     }
 
     fn click(&mut self) -> Option<Action> {
-        Some(Action::Vpn)
+        (!self.throne).then_some(Action::Vpn)
     }
 }
 

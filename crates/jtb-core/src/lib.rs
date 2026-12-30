@@ -15,6 +15,7 @@ pub mod settings;
 pub mod startart;
 pub mod state;
 pub mod tasks;
+pub mod throne;
 pub mod tray;
 pub mod traypacket;
 pub mod widget;
