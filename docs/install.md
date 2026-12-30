@@ -1,13 +1,13 @@
 # Install and update
 
 Download `jtb-<version>-windows-x64-setup.exe` from the release page and run it. It installs for the
-current user to `%LOCALAPPDATA%\Programs\JustTheBar`, with no admin rights, and adds a Start menu
+current user to `%LOCALAPPDATA%\Programs\PryBar`, with no admin rights, and adds a Start menu
 shortcut and an Apps entry that uninstalls it.
 
 ## Updating
 
 Run the newer setup over the old one. If a bar is running, the installer quits it (`jtb-app.exe --quit`),
-replaces the files and, on the last page, offers "Restart JustTheBar". A silent update
+replaces the files and, on the last page, offers "Restart PryBar". A silent update
 (`setup.exe /S`) restarts the bar by itself when it was running. `jtb.json` and the logs are kept.
 
 `jtb-app.exe --version` prints the installed version. The zip holds the same files without an

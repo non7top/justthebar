@@ -10,7 +10,7 @@ numeric=$(printf '%s' "$version" | sed -n 's/^\([0-9][0-9]*\)\.\([0-9][0-9]*\)\.
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 cp "$dist/jtb-app.exe" "$dist/jtb_hook.dll" "$stage/"
-cp "$root"/scripts/*.cmd "$root/LICENSE" "$root/NOTICE" "$root/config/jtb.example.json" "$stage/"
+cp "$root"/scripts/*.cmd "$root/LICENSE" "$root/NOTICE" "$root/config/jtb.example.json" "$root/assets/prybar.ico" "$stage/"
 set -- -V2 "-DVERSION=$version" "-DVERSION_NUMERIC=${numeric:-0.0.0.0}" "-DSTAGE=$stage" "-DOUTFILE=$(realpath "$out")"
 if [ -n "${PROVENANCE_REPO:-}" ]; then
   set -- "$@" "-DPROVENANCE_REPO=$PROVENANCE_REPO"

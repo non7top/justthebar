@@ -2,7 +2,7 @@
 
 ## Setup
 
-- Windows 10/11 desktop. A custom taskbar (Rust, Win32, "justthebar") runs as AppBars on several
+- Windows 10/11 desktop. A custom taskbar (Rust, Win32, "PryBar") runs as AppBars on several
   screen edges, while explorer.exe keeps running with its own taskbar set to auto-hide (so
   Explorer's Shell_TrayWnd is a hidden 48 px strip at the bottom, 0,1032,1920,1080 on a
   1920x1080 screen).

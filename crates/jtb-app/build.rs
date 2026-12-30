@@ -8,6 +8,7 @@ use std::path::PathBuf;
 // library, which runs inside it, then skips its per-monitor DPI handling.
 fn main() {
     println!("cargo:rerun-if-changed=jtb-app.manifest");
+    println!("cargo:rerun-if-changed=../../assets/prybar.ico");
     println!("cargo:rerun-if-changed=../build-support/versioninfo.rs");
     versioninfo::rerun_on_env_change();
     println!("cargo:rustc-env=JTB_VERSION={}", versioninfo::version());
@@ -16,10 +17,12 @@ fn main() {
     }
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"))
         .join("jtb-app.manifest");
+    let icon = manifest.with_file_name("../../assets/prybar.ico");
     let script = format!(
-        "1 24 \"{}\"\n{}",
+        "1 24 \"{}\"\n1 ICON \"{}\"\n{}",
         manifest.display().to_string().replace('\\', "/"),
-        versioninfo::resource_script("JustTheBar taskbar replacement")
+        icon.display().to_string().replace('\\', "/"),
+        versioninfo::resource_script("PryBar taskbar replacement")
     );
     let object = versioninfo::compile(&script, "jtb-app-resources");
     println!("cargo:rustc-link-arg-bins={}", object.display());

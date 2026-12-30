@@ -17,15 +17,17 @@ Unicode true
   !define OUTFILE "jtb-setup.exe"
 !endif
 
-!define NAME "JustTheBar"
-!define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\JustTheBar"
+!define NAME "PryBar"
+; The registry keys keep the first name so that an existing install upgrades in place.
+!define ID "JustTheBar"
+!define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${ID}"
 !define CONTROL_CLASS "JustTheBarControl"
 
 Name "${NAME}"
 OutFile "${OUTFILE}"
 RequestExecutionLevel user
 InstallDir "$LOCALAPPDATA\Programs\${NAME}"
-InstallDirRegKey HKCU "Software\${NAME}" "InstallDir"
+InstallDirRegKey HKCU "Software\${ID}" "InstallDir"
 SetCompressor /SOLID lzma
 BrandingText "${NAME} ${VERSION}"
 
@@ -44,6 +46,8 @@ VIAddVersionKey /LANG=1033 "FileDescription" "${NAME} installer"
 Var WasRunning
 
 !define MUI_ABORTWARNING
+!define MUI_ICON "${STAGE}\prybar.ico"
+!define MUI_UNICON "${STAGE}\prybar.ico"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "${STAGE}\LICENSE"
 !insertmacro MUI_PAGE_DIRECTORY
@@ -126,10 +130,11 @@ Section "Install"
   File "${STAGE}\LICENSE"
   File "${STAGE}\NOTICE"
 
+  Delete "$SMPROGRAMS\${ID}.lnk"
   CreateShortcut "$SMPROGRAMS\${NAME}.lnk" "$INSTDIR\jtb-app.exe" "" "$INSTDIR\jtb-app.exe" 0
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
-  WriteRegStr HKCU "Software\${NAME}" "InstallDir" "$INSTDIR"
+  WriteRegStr HKCU "Software\${ID}" "InstallDir" "$INSTDIR"
   WriteRegStr HKCU "${UNKEY}" "DisplayName" "${NAME}"
   WriteRegStr HKCU "${UNKEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${UNKEY}" "Publisher" "non7top"
@@ -157,5 +162,5 @@ Section "Uninstall"
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\${NAME}.lnk"
   DeleteRegKey HKCU "${UNKEY}"
-  DeleteRegKey HKCU "Software\${NAME}"
+  DeleteRegKey HKCU "Software\${ID}"
 SectionEnd
