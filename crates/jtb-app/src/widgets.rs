@@ -3,13 +3,14 @@
 use std::cell::RefCell;
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, OnceLock};
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 use jtb_core::config::{WidgetConfig, WidgetPlace};
 use jtb_core::containers::Container;
 use jtb_core::icon::Icon;
 use jtb_core::scene::WidgetView;
 use jtb_core::settings::{Kind, OptionSpec};
+use jtb_core::usage;
 use jtb_core::widget::{self, WidgetState};
 use jtb_core::widgeticon;
 use jtb_win::{glyph, media, memory, system};
@@ -459,6 +460,58 @@ impl Widget for Memory {
     }
 }
 
+static USAGE_OPTIONS: [OptionSpec; 1] = [OptionSpec {
+    path: "ai_usage.file",
+    kind: Kind::File,
+    description: "File the status lines of Claude Code and agy write",
+    default: "",
+}];
+
+#[derive(Default)]
+struct AiUsage {
+    /// The path, when it was read, and its text or why there is none.
+    read: Option<(String, Instant, Result<String, String>)>,
+}
+
+impl Widget for AiUsage {
+    fn name(&self) -> &'static str {
+        "ai-usage"
+    }
+
+    fn title(&self) -> &'static str {
+        "AI usage"
+    }
+
+    fn options(&self) -> &'static [OptionSpec] {
+        &USAGE_OPTIONS
+    }
+
+    fn state(&mut self) -> Option<WidgetState> {
+        /// The status lines write no more often than this.
+        const EVERY: Duration = Duration::from_secs(60);
+        let path = crate::current_config().ai_usage.file;
+        let fresh = |(of, at, _): &(String, Instant, _)| *of == path && at.elapsed() < EVERY;
+        if !self.read.as_ref().is_some_and(fresh) {
+            let text = if path.is_empty() {
+                Err("no file chosen; right click to choose one".to_string())
+            } else {
+                std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))
+            };
+            self.read = Some((path, Instant::now(), text));
+        }
+        let text = &self.read.as_ref()?.2;
+        let now = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        // Whole minutes, so that the widget is drawn again only once a minute.
+        Some(usage::usage_state(
+            text.as_deref().unwrap_or_default(),
+            now / 60 * 60,
+            text.as_ref().err().map(String::as_str),
+        ))
+    }
+}
+
 /// The widget of an empty container cell.
 struct Empty;
 
@@ -486,6 +539,7 @@ pub fn create(name: &str) -> Option<Box<dyn Widget>> {
         "exit-flag" => Some(Box::new(ExitFlag::default())),
         "media" => Some(Box::new(Media::default())),
         "memory" => Some(Box::new(Memory::default())),
+        "ai-usage" => Some(Box::new(AiUsage::default())),
         _ => None,
     }
 }
@@ -722,7 +776,7 @@ fn refresh_where(wanted: impl Fn(&dyn Widget) -> bool) -> bool {
             let hover = cell.widget.hover_picture();
             cell.shown = state.map(|state| show(state, picture, hover));
             // What plays is nobody's business in the log, and memory use changes all the time.
-            if matches!(cell.widget.name(), "media" | "memory") {
+            if matches!(cell.widget.name(), "media" | "memory" | "ai-usage") {
                 continue;
             }
             // A blink changes only the picture.

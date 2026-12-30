@@ -42,6 +42,7 @@ impl WidgetState {
             Some(WidgetIcon::Battery { .. }) => BATTERY_ICON,
             Some(WidgetIcon::Volume { .. }) => VOLUME_ICON,
             Some(WidgetIcon::Memory { .. }) => ICON,
+            Some(WidgetIcon::Usage { .. }) => VOLUME_ICON,
             Some(WidgetIcon::Flag { .. }) => FLAG_ICON,
             None => ICON,
         }

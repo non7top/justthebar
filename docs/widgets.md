@@ -20,6 +20,7 @@ left of the clock). A change applies while the bar runs. An unknown name is skip
 | `language` | the two letter code of the input language of the foreground window, such as `EN` (three letters for a language that has no two letter code) | opens a menu of the installed keyboard layouts; the choice is applied to the window that had the focus |
 | `network` | Wi-Fi signal bars, a plug for a cable, a globe when offline | opens the Windows quick settings |
 | `media` | what Windows shows on the lock screen as now playing: the cover (else a note) and the title, with the artist under it; the row is gone while nothing plays | plays or pauses, and the cover shows which while the pointer is on it; the mouse wheel turns the player's volume in the Windows mixer; right click: previous, next |
+| `ai-usage` | four thin bars: the 5 hour and 7 day limits of Claude Code, then those of agy. The fill is the share of the limit used and the white mark the share of the window gone; past the mark it is red, as the limit would run out before it resets. A reading over 10 minutes old is faded. The figures are in the tooltip | right click to choose the file (see below) |
 | `memory` | two thin bars filled with the share of memory (above) and of video memory (below) in use: green, yellow from 70%, red from 90%; the figures are in the tooltip. The video memory is that of the adapter with the most of its own | nothing |
 | `vpn` | on the bar a row of its own: a VPN glyph and the name of what has the default route, green when that is a VPN (the profile, else the adapter), grey when it is not (the Wi-Fi name, or `Ethernet`); under it, after `↳`, the VPNs that are up without the default route (OpenVPN, WireGuard, Wintun, Tailscale, AnyConnect, Fortinet or a Windows VPN); the tooltip also names the adapter. The profile name is known only for OpenVPN Connect | opens OpenVPN Connect if it is installed, else the VPN page of Windows settings |
 | `volume` | three bars drawn by the bar, lit from the left by the level in red, green and orange, or all dim with a red slash when muted or at 0% (the percentage is in the tooltip) | opens the Windows quick settings; the mouse wheel turns the volume up and down |
@@ -108,3 +109,13 @@ default place and leaves its buttons dead for a while, so the placement happens 
   from outside after it appears (`flyout.rs`). That works but flashes.
 
 Closing `jtb-app.exe` clears the target. A physical Win+A is never moved.
+
+## AI usage file
+
+The widget reads the file set in `ai_usage.file` once a minute. Each line is
+
+    tool window used resets written
+
+with `tool` `claude` or `agy`, `window` `5h` or `7d`, `used` in percent, and the reset and write
+times in seconds since 1970. The status line of each tool gets these figures and writes them; a
+writer replaces only the lines of its own tool, at most once a minute.

@@ -20,8 +20,19 @@ const ORANGE: Color = [1.0, 0.42, 0.17];
 const RED: Color = [0.97, 0.13, 0.20];
 const BLUE: Color = [0.20, 0.55, 1.0];
 
+/// One limit of the AI usage widget: the percent of it used and of its window gone by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UsageBar {
+    pub used: u8,
+    pub elapsed: u8,
+    /// The reading is old.
+    pub stale: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WidgetIcon {
+    /// Four thin bars, one per limit; none is an empty track.
+    Usage { bars: [Option<UsageBar>; 4] },
     /// A battery on its side filled to `percent`; the bolt shows the power cable is connected.
     Battery { percent: u8, power: Power },
     /// Three bars lit by level, left to right; all dim with a slash when muted.
@@ -39,7 +50,7 @@ impl WidgetIcon {
         match self {
             WidgetIcon::Battery { .. } => BATTERY_WIDTH / GRID,
             WidgetIcon::Volume { .. } => 1.0,
-            WidgetIcon::Memory { .. } => MEMORY_WIDTH / GRID,
+            WidgetIcon::Memory { .. } | WidgetIcon::Usage { .. } => MEMORY_WIDTH / GRID,
             WidgetIcon::Flag { .. } => 4.0 / 3.0,
         }
     }
@@ -58,7 +69,7 @@ pub fn render(icon: &WidgetIcon) -> Bitmap {
     }
     let width = match icon {
         WidgetIcon::Battery { .. } => BATTERY_WIDTH,
-        WidgetIcon::Memory { .. } => MEMORY_WIDTH,
+        WidgetIcon::Memory { .. } | WidgetIcon::Usage { .. } => MEMORY_WIDTH,
         WidgetIcon::Volume { .. } | WidgetIcon::Flag { .. } => GRID,
     };
     let mut canvas = Canvas::new(width);
@@ -66,6 +77,7 @@ pub fn render(icon: &WidgetIcon) -> Bitmap {
         WidgetIcon::Battery { percent, power } => battery(&mut canvas, *percent, *power),
         WidgetIcon::Volume { level, muted } => volume(&mut canvas, *level, *muted),
         WidgetIcon::Memory { ram, vram } => memory(&mut canvas, *ram, *vram),
+        WidgetIcon::Usage { bars } => usage(&mut canvas, bars),
         WidgetIcon::Flag { .. } => unreachable!("a flag is decoded, not drawn"),
     }
     canvas.into_bitmap()
@@ -142,6 +154,32 @@ fn battery(canvas: &mut Canvas, percent: u8, power: Power) {
 }
 
 const DIM: f32 = 0.28;
+
+/// The fill is what is used, the white mark how much of the window is gone; past the mark the
+/// fill is red, as the limit would run out before it resets.
+fn usage(canvas: &mut Canvas, bars: &[Option<UsageBar>; 4]) {
+    // The wider gap parts the two tools.
+    for (top, bar) in [1.0, 8.0, 19.0, 26.0].into_iter().zip(bars) {
+        let bottom = top + 5.0;
+        canvas.paint(WHITE, DIM, &rrect(0.0, top, MEMORY_WIDTH, bottom, 1.5));
+        let Some(bar) = bar else {
+            continue;
+        };
+        let strength = if bar.stale { 0.45 } else { 1.0 };
+        let at = |percent: u8| MEMORY_WIDTH * f32::from(percent.min(100)) / 100.0;
+        let (used, gone) = (at(bar.used), at(bar.elapsed));
+        if used > 0.0 {
+            let color = if used > gone { RED } else { GREEN };
+            canvas.paint(color, strength, &rrect(0.0, top, used, bottom, 1.5));
+            if used > gone && gone > 0.0 {
+                canvas.paint(GREEN, strength, &rrect(0.0, top, gone, bottom, 1.5));
+            }
+        }
+        let mark = gone.clamp(1.25, MEMORY_WIDTH - 1.25);
+        let tick = rrect(mark - 1.25, top - 1.0, mark + 1.25, bottom + 1.0, 0.5);
+        canvas.paint(WHITE, strength, &tick);
+    }
+}
 
 /// Memory above and video memory below: green, yellow from 70 percent, red from 90.
 fn memory(canvas: &mut Canvas, ram: u8, vram: Option<u8>) {

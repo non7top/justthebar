@@ -15,6 +15,8 @@ pub enum Kind {
         max: i64,
     },
     Text,
+    /// The path of a file, with a button to pick it.
+    File,
     /// Text that is masked where it is typed.
     Secret,
     /// String whose newlines are shown and typed as `\n` in single-line controls.
@@ -351,7 +353,7 @@ pub fn parse(kind: Kind, text: &str) -> Result<Value, String> {
                 Err(format!("must be {min} to {max}"))
             }
         }
-        Kind::Text | Kind::Secret => Ok(Value::String(text.to_string())),
+        Kind::Text | Kind::File | Kind::Secret => Ok(Value::String(text.to_string())),
         Kind::Multiline => Ok(Value::String(text.replace("\\n", "\n"))),
         Kind::Choice(words) => {
             if words.contains(&text) {

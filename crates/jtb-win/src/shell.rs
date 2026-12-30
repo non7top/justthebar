@@ -320,3 +320,26 @@ fn stamp_link_badge(bgra: &mut [u8], cx: u32, cy: u32) {
         }
     }
 }
+
+/// The system's window for choosing a file that exists; none when it is cancelled.
+pub fn pick_file(owner: windows::Win32::Foundation::HWND) -> Option<String> {
+    use windows::core::{w, PWSTR};
+    use windows::Win32::UI::Controls::Dialogs::{
+        GetOpenFileNameW, OFN_FILEMUSTEXIST, OFN_HIDEREADONLY, OFN_NOCHANGEDIR, OPENFILENAMEW,
+    };
+    let mut path = [0u16; 512];
+    let mut options = OPENFILENAMEW {
+        lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner: owner,
+        lpstrFilter: w!("Text files\0*.txt\0All files\0*.*\0"),
+        lpstrFile: PWSTR(path.as_mut_ptr()),
+        nMaxFile: path.len() as u32,
+        Flags: OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR,
+        ..Default::default()
+    };
+    if !unsafe { GetOpenFileNameW(&mut options) }.as_bool() {
+        return None;
+    }
+    let length = path.iter().position(|&c| c == 0).unwrap_or(path.len());
+    Some(String::from_utf16_lossy(&path[..length]))
+}
