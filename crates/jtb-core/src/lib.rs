@@ -1,6 +1,7 @@
 pub mod about;
 pub mod activity;
 pub mod buttons;
+pub mod calendar;
 pub mod clock;
 pub mod config;
 pub mod containers;
