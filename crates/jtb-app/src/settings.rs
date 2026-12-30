@@ -1,5 +1,5 @@
 //! The advanced options window: a table of every option in `jtb_core::settings::SCHEMA` with its
-//! value and description. Double click (or Enter) edits a value, Save writes `jtb.json` and the
+//! value and description. Double click (or Enter) edits a value, Save writes `prybar.json` and the
 //! running bars pick the file up.
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;

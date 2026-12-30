@@ -1,7 +1,7 @@
 # Widgets
 
 Widgets show a piece of system state, with a tooltip on hover and an action on a left click. Pick
-them in `jtb.json`, in the order they should appear:
+them in `prybar.json`, in the order they should appear:
 
 ```json
 "widgets": ["language", "network", "volume", "battery"]
@@ -32,7 +32,7 @@ left of the clock). A change applies while the bar runs. An unknown name is skip
 | `weather` | the condition icon (a moon for the sun at night; it moves while the pointer is on it) and the temperature, or a panel on a wide side bar (see below); the tooltip has the place, the condition, feels-like, wind and today's high and low | right click to choose the place and units; middle click on a side bar: collapse or expand the panel |
 
 `vpn` can also follow [Throne](https://github.com/throneproj/Throne): turn on its remote API (it is
-off by default), right click the `vpn` widget and paste the key there. In `jtb.json` it is:
+off by default), right click the `vpn` widget and paste the key there. In `prybar.json` it is:
 
 ```json
 "throne": { "key": "...", "port": 9095 }
@@ -45,7 +45,7 @@ network; the routing profile's VPN endpoints are listed under it. A click does n
 Planned: CPU.
 
 Drag a widget onto another to move it there; dropped on one in the other place (bar or tray), it
-moves to that place. The new order is written to `jtb.json`.
+moves to that place. The new order is written to `prybar.json`.
 
 A right click on a widget opens its settings; the window is built from the options the widget
 declares (`ai-usage`, `vpn` and `weather`).
@@ -53,10 +53,10 @@ declares (`ai-usage`, `vpn` and `weather`).
 ## Containers
 
 Taking the `clock`, `start`, `tasks` or `tray` widget off the bars removes that part: it does not
-return to its old place, and `jtb.json` lists it in `removed_parts`. Drag it back from the widgets
+return to its old place, and `prybar.json` lists it in `removed_parts`. Drag it back from the widgets
 window.
 
-Rows of 1 to 6 equal cells for the widgets on the bar. When `jtb.json` has any, they replace the
+Rows of 1 to 6 equal cells for the widgets on the bar. When `prybar.json` has any, they replace the
 `widgets` entries placed on the bar (those placed in the tray stay):
 
 ```json
@@ -128,7 +128,7 @@ is placed next to the bar that was clicked. Moving it from outside after it is s
 default place and leaves its buttons dead for a while, so the placement happens inside
 `ShellHost.exe`:
 
-- `crates/jtb-hook` builds `jtb_hook.dll`. The app copies it to `%TEMP%\jtb-hook-<hash>.dll`,
+- `crates/jtb-hook` builds `prybar_hook.dll`. The app copies it to `%TEMP%\prybar-hook-<hash>.dll`,
   installs it as a one-shot `WH_CALLWNDPROC` hook on the flyout's thread and the DLL subclasses the
   window. The subclass rewrites the position in `WM_WINDOWPOSCHANGING`, only x on a side bar.
 - A loaded DLL stays in `ShellHost.exe`. Each build has its own message name and subclass id, taken
@@ -137,10 +137,10 @@ default place and leaves its buttons dead for a while, so the placement happens 
   it is hidden.
 - A second click while it is open sends no Win+A: the click already dismisses the flyout, and
   Win+A would open it again.
-- Without `jtb_hook.dll` next to the exe, or if the hook does not attach, the app moves the window
+- Without `prybar_hook.dll` next to the exe, or if the hook does not attach, the app moves the window
   from outside after it appears (`flyout.rs`). That works but flashes.
 
-Closing `jtb-app.exe` clears the target. A physical Win+A is never moved.
+Closing `prybar.exe` clears the target. A physical Win+A is never moved.
 
 ## The large cover
 
@@ -151,7 +151,7 @@ tooltip and the pause mark under the pointer work as before. The rows above and 
 room, and a widget sharing the row moves under the square. Without a cover the note stands in the
 middle. While widgets are being arranged in containers the normal row is shown.
 
-The choice is saved in `jtb.json` as `"media": { "big_cover": true }`. Top and bottom bars ignore it,
+The choice is saved in `prybar.json` as `"media": { "big_cover": true }`. Top and bottom bars ignore it,
 and a middle click does nothing there.
 
 ## ASUS hardware

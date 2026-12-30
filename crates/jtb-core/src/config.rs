@@ -624,7 +624,7 @@ mod tests {
 
     #[test]
     fn example_file_parses_and_matches_the_defaults() {
-        let example = include_str!("../../../config/jtb.example.json");
+        let example = include_str!("../../../config/prybar.example.json");
         let config = Config::parse(example).unwrap();
         assert_eq!(config.version, CONFIG_VERSION);
         assert_eq!(

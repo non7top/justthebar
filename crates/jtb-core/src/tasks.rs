@@ -416,7 +416,7 @@ mod tests {
         }
 
         fn file(&self) -> std::path::PathBuf {
-            self.0.join("jtb.windows.json")
+            self.0.join("prybar.windows.json")
         }
     }
 

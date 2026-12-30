@@ -6,7 +6,7 @@ use crate::activity::NotificationRule;
 use crate::config::{GroupConfig, PinConfig};
 use crate::grouping::{entry_matches, file_name, file_stem};
 
-/// What the app itself changes while running, kept apart from the user's `jtb.json`.
+/// What the app itself changes while running, kept apart from the user's `prybar.json`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct State {
@@ -324,7 +324,7 @@ impl State {
         changed
     }
 
-    /// Dissolves a paired group by name without modifying `jtb.json`.
+    /// Dissolves a paired group by name without modifying `prybar.json`.
     pub fn unpair_group(&mut self, config_groups: &[GroupConfig], group_name: &str) -> bool {
         let before_len = self.groups.len();
         self.groups

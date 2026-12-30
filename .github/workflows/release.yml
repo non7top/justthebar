@@ -73,11 +73,11 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
-          name: jtb-app
+          name: prybar
           path: dist
 
       - name: Package like make deploy
-        run: zip -j "jtb-$TAG-windows-x64.zip" dist/jtb-app.exe dist/jtb_hook.dll scripts/*.cmd scripts/jtb.json
+        run: zip -j "prybar-$TAG-windows-x64.zip" dist/prybar.exe dist/prybar_hook.dll scripts/*.cmd scripts/prybar.json
 
       - name: Install NSIS
         run: |
@@ -89,23 +89,23 @@ jobs:
       - name: Build the installer
         env:
           PROVENANCE_REPO: ${{ github.repository }}
-        run: installer/build.sh "${TAG#v}" dist "dist/jtb-$TAG-windows-x64-setup.exe"
+        run: installer/build.sh "${TAG#v}" dist "dist/prybar-$TAG-windows-x64-setup.exe"
 
       - name: Collect the release files
         run: |
-          mv "jtb-$TAG-windows-x64.zip" dist/
+          mv "prybar-$TAG-windows-x64.zip" dist/
           cd dist
-          sha256sum jtb-app.exe jtb_hook.dll "jtb-$TAG-windows-x64.zip" "jtb-$TAG-windows-x64-setup.exe" > SHA256SUMS
+          sha256sum prybar.exe prybar_hook.dll "prybar-$TAG-windows-x64.zip" "prybar-$TAG-windows-x64-setup.exe" > SHA256SUMS
 
       # Attestation is by digest, so nothing may rewrite these files after this step.
       - name: Attest build provenance (Sigstore)
         uses: actions/attest-build-provenance@v4.2.2
         with:
           subject-path: |
-            dist/jtb-app.exe
-            dist/jtb_hook.dll
-            dist/jtb-*-windows-x64.zip
-            dist/jtb-*-windows-x64-setup.exe
+            dist/prybar.exe
+            dist/prybar_hook.dll
+            dist/prybar-*-windows-x64.zip
+            dist/prybar-*-windows-x64-setup.exe
             dist/SHA256SUMS
 
       - uses: sigstore/cosign-installer@v4.1.4
@@ -113,11 +113,11 @@ jobs:
       # Keyless: the job's OIDC token buys a short-lived Fulcio cert and the signature goes to Rekor, so no key is held.
       - name: Sign the release files (cosign, keyless)
         run: |
-          for f in dist/jtb-app.exe dist/jtb_hook.dll dist/jtb-*-windows-x64.zip dist/jtb-*-windows-x64-setup.exe dist/SHA256SUMS; do
+          for f in dist/prybar.exe dist/prybar_hook.dll dist/prybar-*-windows-x64.zip dist/prybar-*-windows-x64-setup.exe dist/SHA256SUMS; do
             cosign sign-blob --yes --bundle "$f.cosign.bundle" "$f"
           done
 
       - name: Attach to the release
         run: |
           gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes
-          gh release upload "$TAG" --clobber dist/jtb-app.exe dist/jtb_hook.dll dist/jtb-*-windows-x64.zip dist/jtb-*-windows-x64-setup.exe dist/SHA256SUMS dist/*.cosign.bundle
+          gh release upload "$TAG" --clobber dist/prybar.exe dist/prybar_hook.dll dist/prybar-*-windows-x64.zip dist/prybar-*-windows-x64-setup.exe dist/SHA256SUMS dist/*.cosign.bundle

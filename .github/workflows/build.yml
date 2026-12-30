@@ -117,10 +117,10 @@ jobs:
         id: upload
         uses: actions/upload-artifact@v7
         with:
-          name: jtb-app
+          name: prybar
           path: |
-            target/x86_64-pc-windows-gnu/release/jtb-app.exe
-            target/x86_64-pc-windows-gnu/release/jtb_hook.dll
+            target/x86_64-pc-windows-gnu/release/prybar.exe
+            target/x86_64-pc-windows-gnu/release/prybar_hook.dll
           if-no-files-found: error
 
   comment:
@@ -143,7 +143,7 @@ jobs:
         run: |
           marker='<!-- jtb-build -->'
           if [ "$RESULT" = success ]; then
-            body="$marker"$'\n'"Build $VERSION passed for ${SHA:0:7}: [jtb-app.exe and jtb_hook.dll]($ARTIFACT_URL), [run]($RUN_URL)."
+            body="$marker"$'\n'"Build $VERSION passed for ${SHA:0:7}: [prybar.exe and prybar_hook.dll]($ARTIFACT_URL), [run]($RUN_URL)."
           else
             body="$marker"$'\n'"Build ${RESULT} for ${SHA:0:7}, see the [run]($RUN_URL)."
           fi

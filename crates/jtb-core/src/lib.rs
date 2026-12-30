@@ -14,6 +14,7 @@ pub mod icon;
 pub mod intro;
 pub mod layout;
 pub mod media;
+pub mod oldfiles;
 pub mod preview;
 pub mod scene;
 pub mod scroll;

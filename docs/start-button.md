@@ -6,7 +6,7 @@ button is hidden together with the auto-hidden Explorer taskbar, which is why th
 
 ## Turn it on
 
-In `jtb.json`:
+In `prybar.json`:
 
 ```json
 "start": {
@@ -56,7 +56,7 @@ Win key keeps working. If the library cannot be loaded or lacks the functions, t
 it looks up belong to Open-Shell 4.4.198; another version may need a change here.
 
 The menu takes its scale from the monitor of the clicked bar (a 1-pixel anchor window is moved
-there before each open). That only works because `jtb-app.exe` carries a `supportedOS` manifest
+there before each open). That only works because `prybar.exe` carries a `supportedOS` manifest
 (`crates/jtb-app/jtb-app.manifest`, compiled by `build.rs` with `x86_64-w64-mingw32-windres`):
 without it Windows reports version 6.2 and Open-Shell skips its per-monitor DPI code.
 
@@ -87,9 +87,9 @@ one for your own use:
 1. Download a Start button image from the Classic Shell forum, board "Start Buttons":
    <https://www.classicshell.net/forum/viewforum.php?f=18>
    Many posts are a strip of three frames, normal, hot and pressed.
-2. Save it as `start-button.png` next to `jtb-app.exe`, or set `start.image` to another file name
+2. Save it as `start-button.png` next to `prybar.exe`, or set `start.image` to another file name
    (relative to the exe folder) or to an absolute path.
-3. Restart `jtb-app.exe`. The image is read once per run.
+3. Restart `prybar.exe`. The image is read once per run.
 
-If the file is missing or is not a usable strip, the app logs why in `jtb.log` and draws the
+If the file is missing or is not a usable strip, the app logs why in `prybar.log` and draws the
 square version.

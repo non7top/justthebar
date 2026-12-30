@@ -134,7 +134,7 @@ fn uptime() -> std::time::Duration {
     START.get_or_init(std::time::Instant::now).elapsed()
 }
 
-/// Appends a line, prefixed with milliseconds since start and the process id, to `jtb.log` next to the exe;
+/// Appends a line, prefixed with milliseconds since start and the process id, to `prybar.log` next to the exe;
 /// failures are ignored.
 /// Runs `work`, and says so in the log when it held up the thread long enough to see.
 fn timed(what: &str, work: impl FnOnce()) {
@@ -155,7 +155,7 @@ fn timed(what: &str, work: impl FnOnce()) {
 fn log(line: &str) {
     use std::io::Write;
     let ms = uptime().as_millis();
-    let Some(path) = exe_sibling("jtb.log") else {
+    let Some(path) = exe_sibling("prybar.log") else {
         return;
     };
     if let Ok(mut file) = std::fs::OpenOptions::new()
@@ -227,7 +227,7 @@ fn mtime(path: &PathBuf) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
-/// Loads `jtb.json`; a missing file means defaults, a broken one is an error.
+/// Loads `prybar.json`; a missing file means defaults, a broken one is an error.
 fn load_config(path: &PathBuf) -> std::result::Result<Config, String> {
     match std::fs::read_to_string(path) {
         Ok(text) => Config::parse(&text),
@@ -1169,7 +1169,7 @@ pub(crate) fn clock_months() -> u32 {
 }
 
 fn state_file() -> Option<PathBuf> {
-    exe_sibling("jtb.state.json")
+    exe_sibling("prybar.state.json")
 }
 
 fn load_state() {
@@ -1193,7 +1193,7 @@ fn save_state() {
 }
 
 fn order_file() -> Option<PathBuf> {
-    exe_sibling("jtb.windows.json")
+    exe_sibling("prybar.windows.json")
 }
 
 fn load_order() -> Vec<SavedWindow> {
@@ -2063,7 +2063,7 @@ pub fn can_link(at: BarRef, from: usize, to: usize) -> bool {
     matches!((src, dst), (Some(s), Some(d)) if s.key != d.key)
 }
 
-/// Pairs the executable(s) of button `from` into button `to`'s group in `jtb.state.json`.
+/// Pairs the executable(s) of button `from` into button `to`'s group in `prybar.state.json`.
 pub fn link(at: BarRef, from: usize, to: usize) {
     if from == to {
         return;
@@ -2664,7 +2664,7 @@ fn print_version() {
             }
         }
     }
-    println!("jtb-app {}", env!("JTB_VERSION"));
+    println!("prybar {}", env!("JTB_VERSION"));
 }
 
 fn main() -> Result<()> {
@@ -2717,6 +2717,12 @@ fn main() -> Result<()> {
         args.quit_after_secs,
         args.restore_explorer
     ));
+    // Not before the returns above: a running older version still reads the old names.
+    if let Ok(exe) = std::env::current_exe() {
+        for failed in jtb_core::oldfiles::rename(&exe) {
+            log(&failed);
+        }
+    }
     load_state();
     if args.restore_explorer {
         let state = explorer::restore();
@@ -2729,7 +2735,7 @@ fn main() -> Result<()> {
     let (config, config_path) = match args.edge {
         Some(edge) => (Config::single(edge, false), None),
         None => {
-            let path = exe_sibling("jtb.json");
+            let path = exe_sibling("prybar.json");
             let config = match path.as_ref().map(load_config) {
                 Some(Ok(config)) => config,
                 Some(Err(e)) => {

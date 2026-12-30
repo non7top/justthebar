@@ -1,5 +1,5 @@
 @echo off
 echo Restoring the Explorer taskbar.
-"%~dp0jtb-app.exe" --restore-explorer
+"%~dp0prybar.exe" --restore-explorer
 echo.
 pause

@@ -8,6 +8,6 @@ fn main() {
         return;
     }
     let script = versioninfo::resource_script("PryBar flyout hook");
-    let object = versioninfo::compile(&script, "jtb-hook-resources");
+    let object = versioninfo::compile(&script, "prybar-hook-resources");
     println!("cargo:rustc-link-arg-cdylib={}", object.display());
 }

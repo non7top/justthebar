@@ -14,7 +14,7 @@ Unicode true
   !error "pass -DSTAGE=<dir with the files to install>"
 !endif
 !ifndef OUTFILE
-  !define OUTFILE "jtb-setup.exe"
+  !define OUTFILE "prybar-setup.exe"
 !endif
 
 !define NAME "PryBar"
@@ -94,7 +94,7 @@ FunctionEnd
 
 Function StartBar
   SetOutPath "$INSTDIR"
-  Exec '"$INSTDIR\jtb-app.exe"'
+  Exec '"$INSTDIR\prybar.exe"'
 FunctionEnd
 
 Function FinishShow
@@ -114,24 +114,30 @@ FunctionEnd
 Section "Install"
   ; The running bar locks its exe, and any copy of the exe can signal it to quit.
   InitPluginsDir
-  File "/oname=$PLUGINSDIR\jtb-app.exe" "${STAGE}\jtb-app.exe"
-  Push "$PLUGINSDIR\jtb-app.exe"
+  File "/oname=$PLUGINSDIR\prybar.exe" "${STAGE}\prybar.exe"
+  Push "$PLUGINSDIR\prybar.exe"
   Call StopBar
 
   SetOutPath "$INSTDIR"
+  ${IfNot} ${FileExists} "$INSTDIR\prybar.json"
+    Rename "$INSTDIR\jtb.json" "$INSTDIR\prybar.json"
+  ${EndIf}
+  Delete "$INSTDIR\jtb-app.exe"
+  Delete "$INSTDIR\jtb_hook.dll"
+  Delete "$INSTDIR\jtb.example.json"
   SetOverwrite on
-  File "${STAGE}\jtb-app.exe"
-  File "${STAGE}\jtb_hook.dll"
+  File "${STAGE}\prybar.exe"
+  File "${STAGE}\prybar_hook.dll"
   File "${STAGE}\*.cmd"
-  File "${STAGE}\jtb.example.json"
+  File "${STAGE}\prybar.example.json"
   SetOverwrite off
-  File "/oname=jtb.json" "${STAGE}\jtb.example.json"
+  File "/oname=prybar.json" "${STAGE}\prybar.example.json"
   SetOverwrite on
   File "${STAGE}\LICENSE"
   File "${STAGE}\NOTICE"
 
   Delete "$SMPROGRAMS\${ID}.lnk"
-  CreateShortcut "$SMPROGRAMS\${NAME}.lnk" "$INSTDIR\jtb-app.exe" "" "$INSTDIR\jtb-app.exe" 0
+  CreateShortcut "$SMPROGRAMS\${NAME}.lnk" "$INSTDIR\prybar.exe" "" "$INSTDIR\prybar.exe" 0
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
   WriteRegStr HKCU "Software\${ID}" "InstallDir" "$INSTDIR"
@@ -140,22 +146,22 @@ Section "Install"
   WriteRegStr HKCU "${UNKEY}" "Publisher" "non7top"
   WriteRegStr HKCU "${UNKEY}" "URLInfoAbout" "https://github.com/non7top/justthebar"
   WriteRegStr HKCU "${UNKEY}" "InstallLocation" "$INSTDIR"
-  WriteRegStr HKCU "${UNKEY}" "DisplayIcon" "$INSTDIR\jtb-app.exe"
+  WriteRegStr HKCU "${UNKEY}" "DisplayIcon" "$INSTDIR\prybar.exe"
   WriteRegStr HKCU "${UNKEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
   WriteRegStr HKCU "${UNKEY}" "QuietUninstallString" '"$INSTDIR\uninstall.exe" /S'
   WriteRegDWORD HKCU "${UNKEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNKEY}" "NoRepair" 1
 SectionEnd
 
-; jtb.json, jtb.log and the dated logs are the user's and stay.
+; prybar.json, prybar.log and the dated logs are the user's and stay.
 Section "Uninstall"
-  Push "$INSTDIR\jtb-app.exe"
+  Push "$INSTDIR\prybar.exe"
   Call un.StopBar
 
-  Delete "$INSTDIR\jtb-app.exe"
-  Delete "$INSTDIR\jtb_hook.dll"
+  Delete "$INSTDIR\prybar.exe"
+  Delete "$INSTDIR\prybar_hook.dll"
   Delete "$INSTDIR\*.cmd"
-  Delete "$INSTDIR\jtb.example.json"
+  Delete "$INSTDIR\prybar.example.json"
   Delete "$INSTDIR\LICENSE"
   Delete "$INSTDIR\NOTICE"
   Delete "$INSTDIR\uninstall.exe"

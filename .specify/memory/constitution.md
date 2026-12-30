@@ -9,13 +9,13 @@
 The Explorer taskbar is hidden only while the app runs, and restored on exit, on panic, and by `--restore-explorer`. Nothing may make that harder. Placement and restore changes are logged.
 
 ### III. Config is a contract
-`jtb.json` is versioned, every key has a default, typos are rejected, and a broken edit keeps the last good config. Features that are not built yet may reserve keys, but a reserved key never changes meaning later.
+`prybar.json` is versioned, every key has a default, typos are rejected, and a broken edit keeps the last good config. Features that are not built yet may reserve keys, but a reserved key never changes meaning later.
 
 ### IV. Derived code is credited
 Logic ported from Cairo Desktop's ManagedShell (Apache-2.0) is marked in the file header and listed in `NOTICE`. The project is Apache-2.0.
 
 ### V. Small and observable
-No feature flags or abstractions for cases that do not exist yet. Behavior that depends on the live system (shell hook, z-order, work area) writes a line to `jtb.log` when it changes.
+No feature flags or abstractions for cases that do not exist yet. Behavior that depends on the live system (shell hook, z-order, work area) writes a line to `prybar.log` when it changes.
 
 ## Constraints
 

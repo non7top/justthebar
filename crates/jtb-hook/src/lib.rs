@@ -10,7 +10,7 @@
 //! there. The window's size is read when it is placed, because a new flyout window has none
 //! before its first show.
 //!
-//! A loaded DLL stays in `ShellHost.exe`, so every build is a file named `jtb-hook-<hash>.dll` and
+//! A loaded DLL stays in `ShellHost.exe`, so every build is a file named `prybar-hook-<hash>.dll` and
 //! takes its message name and subclass id from that hash: a newer build attaches next to an older
 //! one instead of talking to it.
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
@@ -68,7 +68,7 @@ fn identity() -> (u32, usize) {
         let hash = file
             .rsplit('\\')
             .next()
-            .and_then(|name| name.strip_prefix("jtb-hook-"))
+            .and_then(|name| name.strip_prefix("prybar-hook-"))
             .and_then(|name| name.strip_suffix(".dll"))
             .unwrap_or("unstaged")
             .to_string();
