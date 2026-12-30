@@ -223,7 +223,7 @@ pub const SCHEMA: &[OptionSpec] = &[
     OptionSpec {
         path: "widgets",
         kind: Kind::List,
-        description: "Widgets in order: battery, language, network, volume. Add :tray to a name to put it in the notification area.",
+        description: "Widgets in order: battery, language, network, volume, vpn. Add :tray to a name to put it in the notification area.",
         default: "language, network, volume, battery",
     },
     OptionSpec {

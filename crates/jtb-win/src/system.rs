@@ -1,5 +1,5 @@
 //! Small reads of system state for the bar widgets.
-use jtb_core::widget::{Network, Power};
+use jtb_core::widget::{is_vpn_adapter, Network, Power};
 use windows::Win32::Globalization::{GetLocaleInfoW, LOCALE_SISO639LANGNAME};
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use windows::Win32::UI::Input::KeyboardAndMouse::GetKeyboardLayout;
@@ -87,6 +87,15 @@ pub fn network() -> Network {
         return Network::Ethernet;
     }
     Network::Offline
+}
+
+/// The name and driver description of the first VPN adapter that is up; none when there is no VPN
+/// connection.
+pub fn vpn() -> Option<(String, String)> {
+    adapters()
+        .into_iter()
+        .find(|a| a.up && is_vpn_adapter(a.kind, &a.description))
+        .map(|a| (a.name, a.description))
 }
 
 /// One line per network adapter, for the log when the widget finds no connection.

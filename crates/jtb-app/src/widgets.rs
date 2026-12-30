@@ -2,6 +2,7 @@
 //! or as a small cell in the notification area; `jtb.json` picks which ones and where.
 use std::cell::RefCell;
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use jtb_core::config::{WidgetConfig, WidgetPlace};
 use jtb_core::icon::Icon;
@@ -24,6 +25,8 @@ pub enum Action {
     QuickSettings,
     /// The list of input languages.
     LanguageMenu,
+    /// The VPN client, or the VPN page of Windows settings.
+    Vpn,
 }
 
 pub trait Widget {
@@ -156,12 +159,67 @@ impl Widget for Network {
     }
 }
 
+#[derive(Default)]
+struct Vpn {
+    /// The profile in OpenVPN Connect's config, with the file time it was read at.
+    profile: Option<(SystemTime, Option<String>)>,
+}
+
+impl Vpn {
+    fn profile(&mut self) -> Option<String> {
+        let path = std::path::Path::new(&std::env::var_os("APPDATA")?)
+            .join(r"OpenVPN Connect\config.json");
+        let modified = std::fs::metadata(&path).ok()?.modified().ok()?;
+        if self.profile.as_ref().is_none_or(|(at, _)| *at != modified) {
+            let text = std::fs::read_to_string(&path).ok()?;
+            self.profile = Some((modified, widget::openvpn_profile(&text)));
+        }
+        self.profile.as_ref()?.1.clone()
+    }
+}
+
+impl Widget for Vpn {
+    fn name(&self) -> &'static str {
+        "vpn"
+    }
+
+    fn state(&mut self) -> Option<WidgetState> {
+        let adapter = system::vpn();
+        let profile = match &adapter {
+            Some((_, description)) if widget::is_openvpn_adapter(description) => self.profile(),
+            _ => None,
+        };
+        Some(widget::vpn_state(
+            adapter.as_ref().map(|(name, _)| name.as_str()),
+            profile.as_deref(),
+        ))
+    }
+
+    fn click(&mut self) -> Option<Action> {
+        Some(Action::Vpn)
+    }
+}
+
+fn open_vpn() {
+    let client = std::env::var_os("ProgramFiles")
+        .map(|dir| std::path::Path::new(&dir).join(r"OpenVPN Connect\OpenVPNConnect.exe"))
+        .filter(|exe| exe.is_file());
+    let target = match &client {
+        Some(exe) => exe.to_string_lossy().into_owned(),
+        None => "ms-settings:network-vpn".to_string(),
+    };
+    if !jtb_win::tasks::launch(&target, &[]) {
+        crate::log(&format!("widgets: cannot open {target}"));
+    }
+}
+
 fn create(name: &str) -> Option<Box<dyn Widget>> {
     match name {
         "battery" => Some(Box::new(Battery)),
         "volume" => Some(Box::new(Volume::default())),
         "network" => Some(Box::new(Network::default())),
         "language" => Some(Box::new(Language)),
+        "vpn" => Some(Box::new(Vpn::default())),
         _ => None,
     }
 }
@@ -359,6 +417,11 @@ pub fn bar_views(hovered: Option<usize>) -> Vec<WidgetView> {
     })
 }
 
+/// The name of the `at`th shown widget (tray ones first, then bar ones).
+pub fn name(at: usize) -> Option<&'static str> {
+    CELLS.with_borrow_mut(|cells| nth_shown(cells, at).map(|cell| cell.widget.name()))
+}
+
 /// The tooltip of the `at`th shown widget (tray ones first, then bar ones).
 pub fn tooltip(at: usize) -> Option<String> {
     CELLS.with_borrow_mut(|cells| {
@@ -398,6 +461,7 @@ pub fn click(at: usize) {
                 crate::log(&jtb_win::langmenu::show(&anchor));
             }
         }
+        Some(Action::Vpn) => open_vpn(),
         None => {}
     }
 }

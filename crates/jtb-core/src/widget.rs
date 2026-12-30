@@ -1,5 +1,7 @@
 //! What the built-in bar widgets show, as plain data. Reading the system is up to the app.
+use crate::config::{WidgetConfig, WidgetPlace};
 use crate::widgeticon::WidgetIcon;
+use serde_json::Value;
 
 /// One widget's current look: an icon (drawn by the bar, or a glyph of the symbol font) and/or a
 /// short label, plus its tooltip.
@@ -100,6 +102,47 @@ pub fn sizes(state: &WidgetState, label_width: f32) -> WidgetSizes {
 
 fn glyph(code: u32) -> String {
     char::from_u32(code).map(String::from).unwrap_or_default()
+}
+
+/// Moves widget `from` to the place of widget `to` in the config document `root`, taking over
+/// that one's `place` (bar or tray). `shown` is the list in effect when the document has none.
+/// False when nothing moved.
+pub fn move_widget(root: &mut Value, shown: &[WidgetConfig], from: &str, to: &str) -> bool {
+    let Some(root) = root.as_object_mut() else {
+        return false;
+    };
+    let list = root
+        .entry("widgets")
+        .or_insert_with(|| Value::Array(shown.iter().map(|w| entry(&w.name, w.place)).collect()));
+    let Some(list) = list.as_array_mut() else {
+        return false;
+    };
+    let name = |item: &Value| {
+        item.as_str()
+            .or_else(|| item.get("name")?.as_str())
+            .map(str::to_string)
+    };
+    let at = |wanted: &str| list.iter().position(|i| name(i).as_deref() == Some(wanted));
+    let (Some(source), Some(target)) = (at(from), at(to)) else {
+        return false;
+    };
+    if source == target {
+        return false;
+    }
+    let place = match list[target].get("place").and_then(Value::as_str) {
+        Some("tray") => WidgetPlace::Tray,
+        _ => WidgetPlace::Bar,
+    };
+    list.remove(source);
+    list.insert(target, entry(from, place));
+    true
+}
+
+fn entry(name: &str, place: WidgetPlace) -> Value {
+    match place {
+        WidgetPlace::Bar => Value::from(name),
+        WidgetPlace::Tray => serde_json::json!({ "name": name, "place": "tray" }),
+    }
 }
 
 /// Where the machine gets its power from.
@@ -212,6 +255,62 @@ pub fn network_state(network: &Network) -> WidgetState {
     }
 }
 
+/// Whether an adapter of this interface type and driver description carries a VPN while it is up.
+pub fn is_vpn_adapter(if_type: u32, description: &str) -> bool {
+    // PPP is what the VPN client built into Windows creates.
+    const PPP: u32 = 23;
+    const DRIVERS: [&str; 8] = [
+        "tap-windows",
+        "openvpn",
+        "wintun",
+        "wireguard",
+        "tailscale",
+        "anyconnect",
+        "fortinet",
+        "vpn",
+    ];
+    let description = description.to_lowercase();
+    if_type == PPP || DRIVERS.iter().any(|driver| description.contains(driver))
+}
+
+/// Whether the adapter is one OpenVPN uses, so that the profile of its client applies to it.
+pub fn is_openvpn_adapter(description: &str) -> bool {
+    let description = description.to_lowercase();
+    description.contains("openvpn") || description.contains("tap-windows")
+}
+
+/// The name of the connected profile in the text of OpenVPN Connect's `config.json`, which holds
+/// JSON documents as strings inside JSON.
+pub fn openvpn_profile(config: &str) -> Option<String> {
+    let nested = |value: &Value, key: &str| -> Option<Value> {
+        serde_json::from_str(value.get(key)?.as_str()?).ok()
+    };
+    let config: Value = serde_json::from_str(config).ok()?;
+    let status = nested(&nested(&config, "persist:root")?, "status")?;
+    let profile = status.get("connectedProfile")?;
+    ["profileDisplayName", "profileName"]
+        .iter()
+        .find_map(|key| profile.get(key)?.as_str().filter(|name| !name.is_empty()))
+        .map(str::to_string)
+}
+
+/// The VPN glyph, green while connected and grey otherwise; `adapter` names the connected one and
+/// `profile` what it is connected to, when that is known.
+pub fn vpn_state(adapter: Option<&str>, profile: Option<&str>) -> WidgetState {
+    let (tooltip, tint) = match (adapter, profile) {
+        (Some(name), Some(profile)) => (format!("VPN: {profile} ({name})"), [0x6C, 0xCB, 0x5F]),
+        (Some(name), None) => (format!("VPN: connected ({name})"), [0x6C, 0xCB, 0x5F]),
+        (None, _) => ("VPN: not connected".to_string(), [0x8A, 0x8A, 0x8A]),
+    };
+    WidgetState {
+        icon: None,
+        symbol: glyph(0xE705),
+        label: String::new(),
+        tooltip,
+        tint: Some(tint),
+    }
+}
+
 /// The input language indicator: the language code in capitals, two letters such as `EN` (three
 /// for a language that has no two letter code).
 pub fn language_state(iso_code: &str) -> WidgetState {
@@ -289,6 +388,87 @@ mod tests {
             network_state(&Network::Offline).tint,
             Some([0xFF, 0x99, 0xA4])
         );
+    }
+
+    #[test]
+    fn vpn_adapters_are_told_from_the_others() {
+        assert!(is_vpn_adapter(
+            6,
+            "TAP-Windows Adapter V9 for OpenVPN Connect"
+        ));
+        assert!(is_vpn_adapter(53, "OpenVPN Data Channel Offload"));
+        assert!(is_vpn_adapter(53, "WireGuard Tunnel"));
+        assert!(is_vpn_adapter(23, "Work"));
+        assert!(!is_vpn_adapter(6, "Intel(R) Ethernet Connection"));
+        assert!(!is_vpn_adapter(6, "Hyper-V Virtual Ethernet Adapter"));
+        assert!(!is_vpn_adapter(71, "Intel(R) Wi-Fi 6 AX201 160MHz"));
+    }
+
+    #[test]
+    fn vpn_state_says_whether_it_is_connected() {
+        let on = vpn_state(Some("Local Area Connection"), None);
+        let off = vpn_state(None, Some("stale"));
+        assert_eq!(on.tooltip, "VPN: connected (Local Area Connection)");
+        assert_eq!(off.tooltip, "VPN: not connected");
+        assert_eq!(on.symbol, off.symbol);
+        assert_ne!(on.tint, off.tint);
+    }
+
+    #[test]
+    fn the_vpn_tooltip_names_a_known_profile() {
+        let state = vpn_state(Some("Local Area Connection"), Some("office"));
+        assert_eq!(state.tooltip, "VPN: office (Local Area Connection)");
+    }
+
+    #[test]
+    fn the_openvpn_profile_is_read_from_the_nested_config() {
+        let config = |status: Value| {
+            let root = serde_json::json!({ "status": status.to_string() });
+            serde_json::json!({ "persist:root": root.to_string() }).to_string()
+        };
+        let connected =
+            serde_json::json!({ "connectedProfile": { "profileDisplayName": "office" } });
+        assert_eq!(
+            openvpn_profile(&config(connected)),
+            Some("office".to_string())
+        );
+        assert_eq!(openvpn_profile(&config(serde_json::json!({}))), None);
+        assert_eq!(openvpn_profile("not json"), None);
+    }
+
+    #[test]
+    fn a_dragged_widget_takes_the_target_position_and_place() {
+        let moved = |from, to| {
+            let mut root = serde_json::json!({
+                "widgets": ["language", "network", {"name": "battery", "place": "tray"}]
+            });
+            move_widget(&mut root, &[], from, to).then(|| root["widgets"].clone())
+        };
+        assert_eq!(
+            moved("network", "language"),
+            Some(serde_json::json!(["network", "language", {"name": "battery", "place": "tray"}]))
+        );
+        assert_eq!(
+            moved("language", "battery"),
+            Some(serde_json::json!([
+                "network",
+                {"name": "battery", "place": "tray"},
+                {"name": "language", "place": "tray"}
+            ]))
+        );
+        assert_eq!(moved("language", "language"), None);
+        assert_eq!(moved("language", "volume"), None);
+    }
+
+    #[test]
+    fn a_config_without_widgets_gets_the_shown_list() {
+        let shown = ["language", "network"].map(|name| WidgetConfig {
+            name: name.to_string(),
+            place: WidgetPlace::Bar,
+        });
+        let mut root = serde_json::json!({ "version": 1 });
+        assert!(move_widget(&mut root, &shown, "network", "language"));
+        assert_eq!(root["widgets"], serde_json::json!(["network", "language"]));
     }
 
     #[test]

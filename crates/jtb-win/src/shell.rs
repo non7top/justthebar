@@ -17,8 +17,9 @@ use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconIndirect, CreatePopupMenu, DestroyMenu, DrawIconEx, GetCursorPos,
     GetIconInfo, GetSystemMetrics, LoadCursorW, SetCursor, SetForegroundWindow, TrackPopupMenu,
-    DI_NORMAL, HCURSOR, HICON, HMENU, ICONINFO, IDC_ARROW, IDC_NO, MF_ENABLED, MF_GRAYED, MF_POPUP,
-    MF_SEPARATOR, MF_STRING, SM_CXCURSOR, SM_CYCURSOR, TPM_NONOTIFY, TPM_RETURNCMD,
+    DI_NORMAL, HCURSOR, HICON, HMENU, ICONINFO, IDC_ARROW, IDC_NO, IDC_SIZEALL, MF_ENABLED,
+    MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, SM_CXCURSOR, SM_CYCURSOR, TPM_NONOTIFY,
+    TPM_RETURNCMD,
 };
 
 fn until_nul(buf: &[u16]) -> String {
@@ -130,6 +131,10 @@ unsafe fn populate_menu(menu: HMENU, items: &[MenuItem<'_>]) {
 
 pub fn set_arrow_cursor() {
     set_stock_cursor(IDC_ARROW);
+}
+
+pub fn set_move_cursor() {
+    set_stock_cursor(IDC_SIZEALL);
 }
 
 pub fn set_no_cursor() {
