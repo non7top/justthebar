@@ -15,7 +15,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 /// What can be dragged onto the bar: a widget's name, or a new row.
-const WIDGETS: [&str; 11] = [
+const WIDGETS: [&str; 12] = [
     "ai-usage",
     "battery",
     "clock",
@@ -27,6 +27,7 @@ const WIDGETS: [&str; 11] = [
     "start",
     "volume",
     "vpn",
+    "weather",
 ];
 const ROWS: [(&str, usize); 3] = [
     ("New row: 1 cell", 1),

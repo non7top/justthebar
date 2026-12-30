@@ -9,6 +9,7 @@ mod preview;
 mod reveal;
 mod settings;
 mod throne;
+mod weather;
 mod widgetconfig;
 mod widgets;
 
@@ -1014,6 +1015,7 @@ fn poll_config() {
                 rest.widgets.clone_from(&config.widgets);
                 rest.containers.clone_from(&config.containers);
                 rest.throne.clone_from(&config.throne);
+                rest.weather.clone_from(&config.weather);
                 let widgets_only = rest == config;
                 state.config = config;
                 Some(widgets_only)

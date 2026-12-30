@@ -9,6 +9,7 @@ use crate::buttons::{
 use crate::clock::{self, Align, Line, Time};
 use crate::config::ButtonStyle;
 use crate::icon::Icon;
+use crate::weather;
 use crate::widget::{self, ClockFace, WidgetSizes};
 use crate::Edge;
 
@@ -177,6 +178,15 @@ pub struct WidgetView {
     pub clock: Option<ClockFace>,
     /// Set on the Start widget, drawn as the Start button.
     pub start: Option<StartView>,
+    /// Set on the weather widget once it has a reading.
+    pub panel: Option<PanelView>,
+}
+
+/// The weather panel and the bitmaps of its hours, in order.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PanelView {
+    pub face: weather::Panel,
+    pub icons: Vec<Arc<Icon>>,
 }
 
 /// What one task button shows.
@@ -547,9 +557,18 @@ pub fn widget_plan(edge: Edge, width: f32, scale: f32, widgets: &[WidgetView]) -
     let sizes: Vec<[f32; 3]> = widgets.iter().map(|w| w.sizes.array()).collect();
     if widgets.iter().all(|w| w.row.is_none()) {
         // Parts of the bar do not fit the thickness of the others.
-        let lines: Vec<bool> = widgets
+        let room = width - 2.0 * widget::PAD * scale;
+        let lines: Vec<f32> = widgets
             .iter()
-            .map(|w| w.listed || w.clock.is_some() || w.start.is_some())
+            .map(|w| {
+                if w.panel.is_some() && room >= widget::MIN_PANEL_WIDTH * scale {
+                    widget::PANEL_THICK
+                } else if w.listed || w.clock.is_some() || w.start.is_some() {
+                    widget::LINE_THICK
+                } else {
+                    0.0
+                }
+            })
             .collect();
         return plan_widgets_with_lines(edge, width, scale, &sizes, &lines);
     }
@@ -571,6 +590,14 @@ pub fn widget_plan(edge: Edge, width: f32, scale: f32, widgets: &[WidgetView]) -
         at += usize::from(i > 0 && rows[i] != rows[i - 1]);
         if let Some(clock) = &view.clock {
             plan.rows[at].0 = plan.rows[at].0.max(clock.tall as f32);
+        }
+        if view.panel.is_some() {
+            let cells = plan.rows[at].1.max(1) as f32;
+            let gaps = widget::GAP * scale * (cells - 1.0);
+            let cell = (width - 2.0 * widget::PAD * scale - gaps) / cells;
+            if cell >= widget::MIN_PANEL_WIDTH * scale {
+                plan.rows[at].0 = plan.rows[at].0.max(widget::PANEL_THICK);
+            }
         }
         if let Some(start) = &view.start {
             // As on its own: the art's size, but never wider than its cell.
@@ -620,6 +647,112 @@ fn start_mark(mark: Rect, scale: f32) -> [Fill; 4] {
             round: None,
         }
     })
+}
+
+/// Segoe UI's digits are about this wide, in ems; small text is shrunk by it to fit its column.
+const DIGIT_EM: f32 = 0.55;
+const HOUR_FONT: f32 = 0.85;
+const FONT_PX: f32 = 14.0;
+
+/// Whether `cell` on a side bar holds the weather panel.
+fn holds_panel(edge: Edge, cell: Rect, scale: f32) -> bool {
+    !edge.is_horizontal()
+        && cell.right - cell.left >= widget::MIN_PANEL_WIDTH * scale
+        // Rounding in the layout must not cost the panel its place.
+        && cell.bottom - cell.top >= widget::PANEL_THICK * scale - 0.5
+}
+
+/// The icon with the temperature, town and feels-like beside it, and the hours in columns below.
+fn draw_panel(
+    icons: &mut Vec<IconDraw>,
+    labels: &mut Vec<Label>,
+    cell: Rect,
+    scale: f32,
+    symbol: &Arc<Icon>,
+    panel: &PanelView,
+) {
+    let pad = widget::PAD * scale;
+    let line = widget::LABEL_LINE * scale;
+    let small = widget::HOUR_LINE * scale;
+    let height = widget::PANEL_THICK * scale;
+    let top = (cell.top + cell.bottom - height) / 2.0 + pad;
+    let (left, right) = (cell.left + pad, cell.right - pad);
+    let text = |rect: Rect, text: &str, align, font_scale| Label {
+        rect,
+        text: text.to_string(),
+        color: Color::rgb(1.0, 1.0, 1.0),
+        align,
+        font_scale,
+        scroll_x: 0.0,
+        marquee: None,
+        opacity: 1.0,
+        button: None,
+    };
+    let size = 2.0 * line;
+    icons.push(IconDraw {
+        rect: Rect {
+            left,
+            top,
+            right: left + size,
+            bottom: top + size,
+        },
+        icon: Arc::clone(symbol),
+        opacity: 1.0,
+    });
+    for (i, words) in [&panel.face.title, &panel.face.feels_like]
+        .into_iter()
+        .enumerate()
+    {
+        let top = top + i as f32 * line;
+        let rect = Rect {
+            left: left + size + widget::GAP * scale,
+            right,
+            top,
+            bottom: top + line,
+        };
+        labels.push(text(rect, words, Align::Left, 1.0));
+    }
+    let hours_top = top + size + widget::GAP * scale;
+    let column = (right - left) / panel.face.hours.len().max(5) as f32;
+    let shrunk = |words: &str| {
+        let wide = words.chars().count() as f32 * DIGIT_EM * FONT_PX * scale;
+        (column / wide.max(1.0)).min(HOUR_FONT)
+    };
+    let hours = panel.face.hours.iter().zip(&panel.icons);
+    for (i, (hour, icon)) in hours.enumerate() {
+        let left = left + i as f32 * column;
+        let right = left + column;
+        let row = |top: f32| Rect {
+            left,
+            right,
+            top,
+            bottom: top + small,
+        };
+        let icon_top = hours_top + small;
+        let side = (widget::HOUR_ICON * scale).min(column);
+        labels.push(text(
+            row(hours_top),
+            &hour.time,
+            Align::Center,
+            shrunk(&hour.time),
+        ));
+        icons.push(IconDraw {
+            rect: Rect {
+                left: (left + right - side) / 2.0,
+                right: (left + right + side) / 2.0,
+                top: icon_top,
+                bottom: icon_top + side,
+            },
+            icon: Arc::clone(icon),
+            opacity: 1.0,
+        });
+        labels.push(text(
+            row(icon_top + widget::HOUR_ICON * scale),
+            &hour.temperature,
+            Align::Center,
+            shrunk(&hour.temperature),
+        ));
+    }
 }
 
 /// The clock's lines, sharing the height of `rect`.
@@ -694,8 +827,13 @@ pub fn build_scene_with_widgets(
     let first_widget = layout.tray.len().saturating_sub(widgets.len());
     for (at, (cell, view)) in layout.tray[first_widget..].iter().zip(widgets).enumerate() {
         let tier = plan.tiers.get(at).copied().unwrap_or(plan.tier);
+        let panel = view
+            .panel
+            .as_ref()
+            .filter(|_| holds_panel(edge, *cell, scale));
+        let faced = (view.listed || panel.is_some()) && view.row.is_some();
         // A rounded face like a task button's, so that it gets the same edges and hover glow.
-        if view.listed && view.row.is_some() {
+        if faced {
             panels.push(*cell);
             fills.push(Fill {
                 rect: *cell,
@@ -737,10 +875,7 @@ pub fn build_scene_with_widgets(
                     round: None,
                 });
             }
-        } else if view.hovered
-            && !(view.listed && view.row.is_some())
-            && view.start.as_ref().is_none_or(|s| s.frames.is_none())
-        {
+        } else if view.hovered && !faced && view.start.as_ref().is_none_or(|s| s.frames.is_none()) {
             fills.push(Fill {
                 rect: *cell,
                 color: Color { a: 0.22, ..white },
@@ -808,6 +943,10 @@ pub fn build_scene_with_widgets(
             }
             continue;
         };
+        if let Some(panel) = panel {
+            draw_panel(&mut icons, &mut labels, *cell, scale, symbol, panel);
+            continue;
+        }
         if view.listed && tier != WidgetTier::GlyphOnly {
             let size = (view.icon_size * scale).min(cell.bottom - cell.top);
             let line = widget::LABEL_LINE * scale;
@@ -1258,6 +1397,7 @@ mod tests {
             hovered: false,
             clock: state.clock,
             start: None,
+            panel: None,
         }
     }
 
@@ -1337,6 +1477,99 @@ mod tests {
         assert_eq!(wide.labels[0].font_scale, 1.0);
         assert_eq!(wide.labels[0].rect.bottom - wide.labels[0].rect.top, 30.0);
         assert!(draw(4).labels[0].font_scale < 1.0);
+    }
+
+    fn weather_view(cells: usize) -> WidgetView {
+        let hour = |i: u32| weather::PanelHour {
+            time: format!("{i:02}:00"),
+            icon: crate::widgeticon::WidgetIcon::Weather {
+                sky: crate::widgeticon::Sky::Clear,
+                night: false,
+                stale: false,
+            },
+            temperature: "-12\u{B0}".to_string(),
+        };
+        WidgetView {
+            symbol: Some(frame(1)),
+            label: "-12\u{B0}".to_string(),
+            sizes: WidgetSizes {
+                side: 60.0,
+                stacked: 30.0,
+                compact: 30.0,
+            },
+            panel: Some(PanelView {
+                face: weather::Panel {
+                    title: "-12\u{B0} A town with a very long name".to_string(),
+                    feels_like: "Feels like -20\u{B0}".to_string(),
+                    hours: (1..=5).map(hour).collect(),
+                },
+                icons: (2..7).map(frame).collect(),
+            }),
+            clock: None,
+            ..clock_view(Some((0, cells)), "")
+        }
+    }
+
+    fn weather_scene(edge: Edge, width: f32, scale: f32, views: &[WidgetView]) -> Scene {
+        let (across, along) = (width, 800.0 * scale);
+        let (width, height) = if edge.is_horizontal() {
+            (along, 48.0 * scale)
+        } else {
+            (across, along)
+        };
+        build_scene_with_widgets(
+            edge,
+            width,
+            height,
+            scale,
+            Color::rgb(0.0, 0.0, 0.0),
+            &[],
+            0.0,
+            &[],
+            &[],
+            views,
+            ButtonStyle::default(),
+        )
+    }
+
+    #[test]
+    fn a_wide_side_bar_shows_the_weather_panel_inside_its_face() {
+        for scale in [1.0, 1.5] {
+            for row in [Some((0, 1)), None] {
+                let view = WidgetView {
+                    row,
+                    ..weather_view(1)
+                };
+                let scene = weather_scene(Edge::Right, 190.0 * scale, scale, &[view]);
+                assert_eq!(scene.icons.len(), 6);
+                assert_eq!(scene.labels.len(), 12);
+                assert_eq!(scene.panels.len(), usize::from(row.is_some()));
+                let rects = scene.icons.iter().map(|i| i.rect);
+                for rect in rects.chain(scene.labels.iter().map(|l| l.rect)) {
+                    assert!(rect.left >= 0.0 && rect.right <= 190.0 * scale);
+                    assert!(rect.bottom <= 800.0 * scale);
+                }
+                // The columns do not overlap, and their text is shrunk to fit them.
+                assert!(scene.labels[2].rect.right <= scene.labels[4].rect.left + 0.01);
+                assert!(scene.labels[2..].iter().all(|l| l.font_scale <= HOUR_FONT));
+                assert!(scene.labels.iter().all(|l| l.marquee.is_none()));
+            }
+        }
+    }
+
+    #[test]
+    fn a_narrow_cell_or_a_bottom_bar_shows_the_weather_icon_and_temperature() {
+        let narrow = weather_scene(Edge::Right, 190.0, 1.0, &vec![weather_view(2); 2]);
+        let slim = weather_scene(Edge::Right, 100.0, 1.0, &[weather_view(1)]);
+        let bottom = weather_scene(Edge::Bottom, 48.0, 1.0, &[weather_view(1)]);
+        for (scene, widgets) in [(narrow, 2), (slim, 1), (bottom, 1)] {
+            assert_eq!(scene.icons.len(), widgets);
+            assert_eq!(scene.labels.len(), widgets);
+            assert_eq!(scene.labels[0].text, "-12\u{B0}");
+            assert!(scene.panels.is_empty());
+        }
+        let plan = widget_plan(Edge::Right, 100.0, 1.0, &[weather_view(1)]);
+        assert_eq!(plan.rows, [(widget::STACKED_THICK, 1)]);
     }
 
     #[test]

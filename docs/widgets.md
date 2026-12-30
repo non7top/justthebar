@@ -26,6 +26,7 @@ left of the clock). A change applies while the bar runs. An unknown name is skip
 | `memory` | two thin bars filled with the share of memory (above) and of video memory (below) in use: green, yellow from 70%, red from 90%; the figures are in the tooltip. The video memory is that of the adapter with the most of its own | nothing |
 | `vpn` | on the bar a row of its own: a VPN glyph and the name of what has the default route, green when that is a VPN (the profile, else the adapter), grey when it is not (the Wi-Fi name, or `Ethernet`); under it, after `↳`, the VPNs that are up without the default route (OpenVPN, WireGuard, Wintun, Tailscale, AnyConnect, Fortinet or a Windows VPN); the tooltip also names the adapter. The profile name is known only for OpenVPN Connect | opens OpenVPN Connect if it is installed, else the VPN page of Windows settings |
 | `volume` | three bars drawn by the bar, lit from the left by the level in red, green and orange, or all dim with a red slash when muted or at 0% (the percentage is in the tooltip) | opens the Windows quick settings; the mouse wheel turns the volume up and down |
+| `weather` | the condition icon (a moon for the sun at night) and the temperature, or a panel on a wide side bar (see below); the tooltip has the place, the condition, feels-like, wind and today's high and low | right click to choose the place and units |
 
 `vpn` can also follow [Throne](https://github.com/throneproj/Throne): turn on its remote API (it is
 off by default), right click the `vpn` widget and paste the key there. In `jtb.json` it is:
@@ -38,13 +39,13 @@ While Throne has a profile running, the row's first line is that profile when un
 through it (Tun on and a routing profile whose default outbound is the proxy), else the local
 network; the routing profile's VPN endpoints are listed under it. A click does nothing. Only the status is read, from `127.0.0.1`.
 
-Planned: CPU, weather.
+Planned: CPU.
 
 Drag a widget onto another to move it there; dropped on one in the other place (bar or tray), it
 moves to that place. The new order is written to `jtb.json`.
 
 A right click on a widget opens its settings; the window is built from the options the widget
-declares (only `vpn` has any so far).
+declares (`ai-usage`, `vpn` and `weather`).
 
 ## Containers
 
@@ -137,3 +138,39 @@ The widget reads the file set in `ai_usage.file` once a minute. Each line is
 with `tool` `claude` or `agy`, `window` `5h` or `7d`, `used` in percent, and the reset and write
 times in seconds since 1970. The status line of each tool gets these figures and writes them; a
 writer replaces only the lines of its own tool, at most once a minute.
+
+## Weather
+
+```json
+"weather": { "place": "", "units": "celsius" }
+```
+
+`units` is `celsius` (wind in km/h) or `fahrenheit` (wind in mph).
+
+On a side bar, a cell at least 140 px wide at 100% scale shows a panel: the icon with the
+temperature, the town and the feels-like temperature, and under them the next five hours, each with
+its time at that place, condition icon and temperature. A long town name is cut short. In a narrower
+cell, on a top or bottom bar, in the notification area and before the first reading, the widget is
+the icon and temperature alone.
+
+With `place` empty the widget finds the location from the IP address, with no setting needed. The
+`exit-flag` lookup (Cloudflare) tells when the address changes, and
+[GeoJS](https://www.geojs.io/) turns the address into a city and coordinates. The result is the
+place the internet sees, so a VPN moves it; the tooltip names it. A `place` such as `Paris` or
+`Paris, France` is looked up with Open-Meteo's geocoding instead, and then neither Cloudflare nor
+GeoJS is asked.
+
+The weather is fetched over HTTPS every 15 minutes, and at once when the settings or the exit
+address change. After a failure the last reading stays, faded once it is 45 minutes old, and the
+fetch is tried again after 15 minutes or when the network changes. Coordinates are sent to two
+decimals. The address and the location are not logged.
+
+[Weather data by Open-Meteo.com](https://open-meteo.com/), under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); the values are rounded for display.
+Place names for a typed place come from [GeoNames](https://www.geonames.org/). Open-Meteo's free
+API is [for non-commercial use only](https://open-meteo.com/en/terms), with fewer than 10,000 calls
+a day, so do not use this widget for commercial purposes. GeoJS's
+[terms](https://www.geojs.io/tos/) forbid excessive use.
+
+The weather pictures are from [Meteocons](https://meteocons.com) by Bas Milius (MIT, see
+`assets/weather/LICENSE`).
