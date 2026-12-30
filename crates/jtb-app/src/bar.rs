@@ -31,13 +31,14 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_CONTROL,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetWindowRect, KillTimer,
-    LoadCursorW, RegisterClassW, RegisterWindowMessageW, SetTimer, SetWindowPos, ShowWindow,
-    HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, MA_NOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SW_SHOWNOACTIVATE, WM_ACTIVATE, WM_CAPTURECHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
-    WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SIZE, WM_TIMER, WM_WINDOWPOSCHANGED, WNDCLASSW,
-    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetForegroundWindow,
+    GetWindowRect, IsWindowVisible, KillTimer, LoadCursorW, RegisterClassW, RegisterWindowMessageW,
+    SetTimer, SetWindowPos, ShowWindow, HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, MA_NOACTIVATE,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_SHOWNOACTIVATE, WM_ACTIVATE, WM_CAPTURECHANGED,
+    WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
+    WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SIZE,
+    WM_TIMER, WM_WINDOWPOSCHANGED, WNDCLASSW, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_POPUP,
 };
 
 use crate::{log, reveal};
@@ -131,6 +132,8 @@ thread_local! {
     static BARS: RefCell<Vec<BarWindow>> = const { RefCell::new(Vec::new()) };
     static BEHIND_FULLSCREEN: RefCell<Vec<HWND>> = const { RefCell::new(Vec::new()) };
     static LAST_FULLSCREEN: Cell<Option<std::time::Instant>> = const { Cell::new(None) };
+    /// The window that last made a bar step back.
+    static FULLSCREEN_WINDOW: Cell<Option<HWND>> = const { Cell::new(None) };
     static RESERVE_TICKS: Cell<u32> = const { Cell::new(0) };
     static RESERVE_TRIES: Cell<u32> = const { Cell::new(0) };
     /// Milliseconds into the ripple, and when its last tick was; `None` when it is not playing.
@@ -407,6 +410,9 @@ pub fn follow_fullscreen() -> Option<String> {
     use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, GWL_EXSTYLE, HWND_BOTTOM};
     let hwnds: Vec<HWND> = BARS.with_borrow(|bars| bars.iter().map(|b| b.hwnd).collect());
     let covered = jtb_win::fullscreen::covered_monitor(&hwnds);
+    if covered.is_some() {
+        FULLSCREEN_WINDOW.set(Some(unsafe { GetForegroundWindow() }));
+    }
     let mut line = None;
     for &hwnd in &hwnds {
         let mut info = MONITORINFO {
@@ -469,17 +475,21 @@ pub fn follow_fullscreen() -> Option<String> {
     line
 }
 
-/// True while a fullscreen window covers a monitor that has a bar, and for a few seconds after:
-/// a game's window keeps losing and regaining the foreground while it starts, and shell changes
-/// made in those gaps (new work areas, bars made again) upset it.
+/// True while a fullscreen window covers a monitor that has a bar, and for a few seconds after
+/// if that window stays: a starting game keeps losing the foreground, and shell changes made in
+/// those gaps upset it. A screenshot overlay is gone at once.
 pub fn fullscreen_active() -> bool {
     let now = BEHIND_FULLSCREEN.with_borrow(|hidden| !hidden.is_empty());
     if now {
         LAST_FULLSCREEN.set(Some(std::time::Instant::now()));
     }
-    now || LAST_FULLSCREEN
+    let stays = FULLSCREEN_WINDOW
         .get()
-        .is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(6))
+        .is_some_and(|window| unsafe { IsWindowVisible(window) }.as_bool());
+    now || stays
+        && LAST_FULLSCREEN
+            .get()
+            .is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(6))
 }
 
 /// Plays the start-up ripple on the bars made from now on. Its clock starts with their first
