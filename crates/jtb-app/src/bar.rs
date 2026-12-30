@@ -2345,12 +2345,17 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
             WM_MBUTTONUP => {
                 if let Some(bar) = bar {
                     if let Hit::Tray(at) = hit_at(hwnd, bar, lparam) {
-                        let media = crate::widget_at(at) == Some("media");
-                        if media && !crate::editing() && !bar.edge().is_horizontal() {
-                            jtb_win::tooltip::hide();
-                            crate::toggle_big_cover();
-                        } else {
-                            crate::tray_mouse(at, Mouse::Up(Side::Middle));
+                        let toggle: Option<fn()> = match crate::widget_at(at) {
+                            Some("media") => Some(crate::toggle_big_cover),
+                            Some("weather") => Some(crate::toggle_weather_panel),
+                            _ => None,
+                        };
+                        match toggle {
+                            Some(toggle) if !crate::editing() && !bar.edge().is_horizontal() => {
+                                jtb_win::tooltip::hide();
+                                toggle();
+                            }
+                            _ => crate::tray_mouse(at, Mouse::Up(Side::Middle)),
                         }
                     }
                 }

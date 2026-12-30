@@ -1779,6 +1779,33 @@ mod tests {
     }
 
     #[test]
+    fn a_collapsed_weather_widget_is_a_small_row_on_a_wide_side_bar() {
+        for row in [Some((0, 1)), None] {
+            let view = WidgetView {
+                row,
+                panel: None,
+                ..weather_view(1)
+            };
+            let views = std::slice::from_ref(&view);
+            let scene = weather_scene(Edge::Right, 190.0, 1.0, views);
+            assert_eq!(scene.icons.len(), 1);
+            assert_eq!(scene.labels.len(), 1);
+            assert_eq!(scene.labels[0].text, "-12\u{B0}");
+            assert!(scene.panels.is_empty());
+        }
+        let plan = widget_plan(
+            Edge::Right,
+            190.0,
+            1.0,
+            &[WidgetView {
+                panel: None,
+                ..weather_view(1)
+            }],
+        );
+        assert!(plan.rows[0].0 < widget::PANEL_THICK);
+    }
+
+    #[test]
     fn a_narrow_cell_or_a_bottom_bar_shows_the_weather_icon_and_temperature() {
         let narrow = weather_scene(Edge::Right, 190.0, 1.0, &vec![weather_view(2); 2]);
         let slim = weather_scene(Edge::Right, 100.0, 1.0, &[weather_view(1)]);

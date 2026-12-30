@@ -429,6 +429,8 @@ pub struct WeatherConfig {
     /// Empty locates by the IP address.
     pub place: String,
     pub units: crate::weather::Units,
+    /// The widget keeps to its icon and temperature; a middle click on it writes this.
+    pub collapsed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -752,6 +754,13 @@ mod tests {
             ]
         );
         assert!(Config::parse(r#"{"widgets": [{"name": "x", "place": "left"}]}"#).is_err());
+    }
+
+    #[test]
+    fn the_weather_panel_is_expanded_until_saved_collapsed() {
+        assert!(!Config::parse("{}").unwrap().weather.collapsed);
+        let saved = Config::parse(r#"{"weather": {"collapsed": true}}"#).unwrap();
+        assert!(saved.weather.collapsed);
     }
 
     #[test]
