@@ -130,6 +130,18 @@ pub enum Placing<'a> {
         at: usize,
         bar: Option<usize>,
     },
+    /// A widget from elsewhere, in a new one-cell row.
+    NewRow {
+        name: &'a str,
+        at: usize,
+        bar: Option<usize>,
+    },
+    /// The widget of slot `from` moving into a new one-cell row on another bar.
+    Split {
+        from: usize,
+        at: usize,
+        bar: Option<usize>,
+    },
 }
 
 /// The rows as they would be after `placing`, and the slots that show what was placed.
@@ -149,8 +161,30 @@ pub fn preview(rows: &[Container], placing: Placing) -> Option<(Vec<Container>, 
             let first = rows[..at].iter().map(|r| r.cells).sum::<usize>();
             (first..first + rows[at].cells).collect()
         }
+        Placing::NewRow { name, at, bar } => {
+            vec![new_row_with(&mut rows, at, bar, name.to_string())]
+        }
+        Placing::Split { from, at, bar } => {
+            let name = cell(&mut rows, from)?.take()?;
+            let source = row_of(&rows, from)?;
+            let mut at = at.min(rows.len());
+            // A one-cell row left empty goes with its widget.
+            if rows[source].cells == 1 {
+                rows.remove(source);
+                at -= usize::from(source < at);
+            }
+            vec![new_row_with(&mut rows, at, bar, name)]
+        }
     };
     Some((rows, marked))
+}
+
+/// Adds a one-cell row holding `name`; returns its slot.
+fn new_row_with(rows: &mut Vec<Container>, at: usize, bar: Option<usize>, name: String) -> usize {
+    let at = at.min(rows.len());
+    add_row(rows, at, 1, bar);
+    rows[at].items[0] = Some(name);
+    rows[..at].iter().map(|r| r.cells).sum()
 }
 
 /// Where a new row dropped at `at` goes: after every row whose middle is before it. `spans` is
@@ -330,6 +364,28 @@ mod tests {
         assert_eq!(p, rows(&[&["b", ""], &["a"]]));
         assert_eq!(preview(&r, Placing::Move { from: 1, to: 0 }), None);
         assert_eq!(r, rows(&[&["a", ""], &["b"]]));
+    }
+
+    #[test]
+    fn a_widget_moves_to_a_new_row_on_another_bar() {
+        let base = rows(&[&["a"], &["b", ""]]);
+        let split = Placing::Split {
+            from: 0,
+            at: 2,
+            bar: Some(1),
+        };
+        let (moved, marked) = preview(&base, split).unwrap();
+        assert_eq!((moved.len(), marked), (2, vec![2]));
+        assert_eq!(moved[1].bar, Some(1));
+        assert_eq!(moved[1].items, [Some("a".to_string())]);
+        let kept = Placing::Split {
+            from: 1,
+            at: 0,
+            bar: Some(1),
+        };
+        let (moved, marked) = preview(&base, kept).unwrap();
+        assert_eq!((moved.len(), marked), (3, vec![0]));
+        assert_eq!(moved[2].items, [None, None]);
     }
 
     #[test]

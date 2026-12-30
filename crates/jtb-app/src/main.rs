@@ -575,9 +575,10 @@ fn placing(drag: &CellDrag, dragged: Dragged, point: POINT) -> Option<Option<Pla
     if !bar::over_bar(point) {
         return Some(None);
     }
-    if let Dragged::Row(cells) = dragged {
-        let tray = current_config().tray.bar;
-        let bar = (drag.bar != tray).then_some(drag.bar);
+    let tray = current_config().tray.bar;
+    let bar = (drag.bar != tray).then_some(drag.bar);
+    // Where among all rows a new one goes if dropped here.
+    let new_row_at = || {
         let spans: Vec<(f32, f32)> = drag
             .cells
             .iter()
@@ -592,7 +593,10 @@ fn placing(drag: &CellDrag, dragged: Dragged, point: POINT) -> Option<Option<Pla
         let along = if drag.across { x } else { y };
         let on_bar: Vec<_> = drag.base.iter().filter(|r| r.bar == bar).cloned().collect();
         let nth = jtb_core::containers::row_boundary(&on_bar, &spans, along);
-        let at = jtb_core::containers::insert_index(&drag.base, bar, nth);
+        jtb_core::containers::insert_index(&drag.base, bar, nth)
+    };
+    if let Dragged::Row(cells) = dragged {
+        let at = new_row_at();
         return Some(Some(Placing::Row { cells, at, bar }));
     }
     let slot = drag
@@ -609,7 +613,28 @@ fn placing(drag: &CellDrag, dragged: Dragged, point: POINT) -> Option<Option<Pla
                 && drag.cells.iter().any(|(_, c)| high(c) > at)
         };
         let gap = inside(|c| c.left, |c| c.right, x) && inside(|c| c.top, |c| c.bottom, y);
-        return (!gap).then_some(None);
+        if gap {
+            return None;
+        }
+        return Some(match dragged {
+            Dragged::Widget(name) => Some(Placing::NewRow {
+                name,
+                at: new_row_at(),
+                bar,
+            }),
+            // Off the cells of its own bar a widget is being removed instead.
+            Dragged::Cell(at) => slot_of(at)
+                .filter(|&from| {
+                    jtb_core::containers::row_of(&drag.base, from)
+                        .is_some_and(|row| drag.base[row].bar != bar)
+                })
+                .map(|from| Placing::Split {
+                    from,
+                    at: new_row_at(),
+                    bar,
+                }),
+            Dragged::Row(_) => None,
+        });
     };
     Some(match dragged {
         Dragged::Cell(at) => slot_of(at).map(|from| Placing::Move { from, to }),

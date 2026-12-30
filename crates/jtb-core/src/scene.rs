@@ -152,7 +152,7 @@ pub struct WidgetView {
     pub symbol: Option<Arc<Icon>>,
     /// Text next to or under the icon (or alone).
     pub label: String,
-    /// A second line under the label; when set, the widget takes a row of its own.
+    /// A second line under the label.
     pub detail: String,
     /// The container row the widget's cell is in and its cell count; none without containers.
     pub row: Option<(usize, usize)>,
@@ -167,6 +167,8 @@ pub struct WidgetView {
     pub icon_aspect: f32,
     /// The label goes on the icon, centered, instead of beside or under it.
     pub label_on_icon: bool,
+    /// The icon goes before the first line, and `detail` under that line.
+    pub listed: bool,
     pub hovered: bool,
 }
 
@@ -491,11 +493,12 @@ const MAX_CELL_FACTOR: f32 = 1.6;
 
 /// How much a widget's content can be enlarged to fill its cell.
 fn cell_factor(cell: Rect, scale: f32, tier: WidgetTier, view: &WidgetView) -> f32 {
+    // A listed widget is not enlarged.
+    if view.listed {
+        return 1.0;
+    }
     let (length, height) = match tier {
         WidgetTier::SideBySide => (view.sizes.side, view.icon_size + 2.0 * widget::PAD),
-        WidgetTier::Stacked if !view.detail.is_empty() => {
-            (view.sizes.stacked, widget::STACKED_LINES_THICK)
-        }
         WidgetTier::Stacked => (view.sizes.stacked, widget::STACKED_THICK),
         WidgetTier::GlyphOnly => (view.sizes.compact, view.icon_size + 2.0 * widget::PAD),
     };
@@ -508,7 +511,7 @@ fn cell_factor(cell: Rect, scale: f32, tier: WidgetTier, view: &WidgetView) -> f
 pub fn widget_plan(edge: Edge, width: f32, scale: f32, widgets: &[WidgetView]) -> WidgetPlan {
     let sizes: Vec<[f32; 3]> = widgets.iter().map(|w| w.sizes.array()).collect();
     if widgets.iter().all(|w| w.row.is_none()) {
-        let lines: Vec<bool> = widgets.iter().map(|w| !w.detail.is_empty()).collect();
+        let lines: Vec<bool> = widgets.iter().map(|w| w.listed).collect();
         return plan_widgets_with_lines(edge, width, scale, &sizes, &lines);
     }
     let views: Vec<(usize, [f32; 3], bool)> = widgets
@@ -516,7 +519,7 @@ pub fn widget_plan(edge: Edge, width: f32, scale: f32, widgets: &[WidgetView]) -
         .zip(&sizes)
         .map(|(w, size)| {
             let cells = w.row.map_or(1, |(_, cells)| cells);
-            (cells, *size, !w.detail.is_empty())
+            (cells, *size, w.listed)
         })
         .collect();
     let rows: Vec<usize> = widgets
@@ -672,67 +675,33 @@ pub fn build_scene_with_widgets(
             }
             continue;
         };
-        if !view.detail.is_empty() && tier == WidgetTier::Stacked && view.row.is_some() {
+        if view.listed && tier != WidgetTier::GlyphOnly {
             let size = widget::ICON * scale;
             let line = widget::LABEL_LINE * scale;
-            let height = size + scale + 2.0 * line;
-            let top = (cell.top + cell.bottom - height) / 2.0;
-            let left = (cell.left + cell.right - size) / 2.0;
-            icons.push(IconDraw {
-                rect: Rect {
-                    left,
-                    top,
-                    right: left + size,
-                    bottom: top + size,
-                },
-                icon: Arc::clone(symbol),
-                opacity: 1.0,
-            });
-            for (i, text) in [&view.label, &view.detail].into_iter().enumerate() {
-                let top = top + size + scale + i as f32 * line;
-                labels.push(Label {
-                    rect: Rect {
-                        top,
-                        bottom: top + line,
-                        ..*cell
-                    },
-                    text: text.clone(),
-                    color: white,
-                    align: Align::Center,
-                    font_scale: 1.0,
-                    scroll_x: 0.0,
-                    opacity: 1.0,
-                    button: None,
-                });
-            }
-            continue;
-        }
-        if !view.detail.is_empty() && tier != WidgetTier::GlyphOnly {
-            let size = widget::ICON * scale;
+            let lines = if view.detail.is_empty() { 1.0 } else { 2.0 };
             let left = cell.left + widget::PAD * scale;
-            let top = (cell.top + cell.bottom - size) / 2.0;
+            let top = (cell.top + cell.bottom - lines * line) / 2.0;
+            let icon_top = top + (line - size) / 2.0;
             icons.push(IconDraw {
                 rect: Rect {
                     left,
-                    top,
+                    top: icon_top,
                     right: left + size,
-                    bottom: top + size,
+                    bottom: icon_top + size,
                 },
                 icon: Arc::clone(symbol),
                 opacity: 1.0,
             });
             let text_left = left + size + widget::GAP * scale;
-            let half = (cell.top + cell.bottom) / 2.0;
-            for (text, top, bottom) in [
-                (&view.label, cell.top, half),
-                (&view.detail, half, cell.bottom),
-            ] {
+            let texts = [&view.label, &view.detail];
+            for (i, text) in texts.into_iter().filter(|t| !t.is_empty()).enumerate() {
+                let top = top + i as f32 * line;
                 labels.push(Label {
                     rect: Rect {
                         left: text_left,
                         right: cell.right,
                         top,
-                        bottom,
+                        bottom: top + line,
                     },
                     text: text.clone(),
                     color: white,

@@ -262,7 +262,15 @@ impl Widget for Vpn {
     }
 
     fn state(&mut self) -> Option<WidgetState> {
-        let throne = crate::throne::status().and_then(|s| widget::throne_state(&s));
+        let local = system::wifi_name().unwrap_or_else(|| {
+            let name = match system::network() {
+                widget::Network::Wifi { .. } => "Wi-Fi",
+                widget::Network::Ethernet => "Ethernet",
+                widget::Network::Offline => "offline",
+            };
+            name.to_string()
+        });
+        let throne = crate::throne::status().and_then(|s| widget::throne_state(&s, &local));
         self.throne = throne.is_some();
         if throne.is_some() {
             return throne;
@@ -277,6 +285,7 @@ impl Widget for Vpn {
                 .as_ref()
                 .map(|vpn| (vpn.name.as_str(), vpn.default_route)),
             profile.as_deref(),
+            &local,
         ))
     }
 
@@ -644,6 +653,7 @@ pub fn bar_views(shown: &[usize], hovered: Option<usize>) -> Vec<WidgetView> {
                         icon_size: shown.state.icon_size(),
                         icon_aspect: shown.state.icon_aspect(),
                         label_on_icon: shown.state.label_on_icon(),
+                        listed: shown.state.listed(),
                         hovered,
                     },
                     // An empty cell lights up only as the target of a drag.
@@ -662,6 +672,7 @@ pub fn bar_views(shown: &[usize], hovered: Option<usize>) -> Vec<WidgetView> {
                         icon_size: widget::ICON,
                         icon_aspect: 1.0,
                         label_on_icon: false,
+                        listed: false,
                         hovered: hovered && outlined,
                     },
                 }
