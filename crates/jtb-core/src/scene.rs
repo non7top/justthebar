@@ -641,17 +641,39 @@ pub fn build_scene_with_widgets(
                 round: None,
             });
         }
-        if let Some(below) = view.insert {
-            let edge = if below { cell.bottom } else { cell.top };
-            fills.push(Fill {
-                rect: Rect {
-                    top: edge - 2.0 * scale,
-                    bottom: edge + 2.0 * scale,
-                    ..*cell
-                },
-                color: DROP_MARK,
-                round: None,
-            });
+        if let Some(after) = view.insert {
+            let line = 2.0 * scale;
+            // Rows stack downwards on a side bar; on the others they follow one another.
+            if !edge.is_horizontal() {
+                let y = if after { cell.bottom } else { cell.top };
+                fills.push(Fill {
+                    rect: Rect {
+                        top: y - line,
+                        bottom: y + line,
+                        ..*cell
+                    },
+                    color: DROP_MARK,
+                    round: None,
+                });
+            } else {
+                let neighbour = if after {
+                    widgets.get(at + 1)
+                } else {
+                    at.checked_sub(1).and_then(|i| widgets.get(i))
+                };
+                if neighbour.is_none_or(|n| n.row != view.row) {
+                    let x = if after { cell.right } else { cell.left };
+                    fills.push(Fill {
+                        rect: Rect {
+                            left: x - line,
+                            right: x + line,
+                            ..*cell
+                        },
+                        color: DROP_MARK,
+                        round: None,
+                    });
+                }
+            }
         }
         let has_label = !view.label.is_empty();
         // A widget in a container grows with its cell.

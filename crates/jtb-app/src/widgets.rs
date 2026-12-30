@@ -304,8 +304,8 @@ thread_local! {
     static SLOTS: RefCell<Vec<(usize, usize)>> = const { RefCell::new(Vec::new()) };
     static OUTLINED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static EDITING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// Where a dragged new row would go: above this slot's row, or after the last row.
-    static ROW_DROP: std::cell::Cell<Option<Option<usize>>> = const { std::cell::Cell::new(None) };
+    /// The row boundary a dragged new row would take.
+    static ROW_DROP: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
 }
 
 fn draw(font: &str, text: &str, em: u32, tint: [u8; 3], center_on: &str) -> Option<Arc<Icon>> {
@@ -422,16 +422,18 @@ pub fn set_editing(on: bool) {
 }
 
 /// Sets the row marker; true when it changed.
-pub fn mark_row(at: Option<Option<usize>>) -> bool {
+pub fn mark_row(at: Option<usize>) -> bool {
     ROW_DROP.replace(at) != at
 }
 
-/// The marker line of the cell in `slot`, if it has one.
+/// The marker of the cell in `slot`: before its row, or after it when true.
 fn row_mark(slots: &[(usize, usize)], slot: usize) -> Option<bool> {
-    let row = slots.get(slot)?.0;
-    match ROW_DROP.get()? {
-        Some(under) => (slots.get(under)?.0 == row).then_some(false),
-        None => (slots.last()?.0 == row).then_some(true),
+    let (row, at) = (slots.get(slot)?.0, ROW_DROP.get()?);
+    let last = slots.last()?.0;
+    if at > last {
+        (row == last).then_some(true)
+    } else {
+        (row == at).then_some(false)
     }
 }
 

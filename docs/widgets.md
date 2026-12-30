@@ -57,7 +57,8 @@ two swap.
 
 "Edit widgets" in the bar's right click menu opens the widgets window, and the bar is in edit mode
 while it is open: a flat list is first turned into rows, widgets and new rows are dragged from the
-window onto the bar, a widget dragged off the bar is removed, and clicks do nothing. The window also
+window onto the bar, a widget dragged off the bar is removed, a row dragged off by an empty cell or out of the window's
+row list is removed with its widgets, and clicks do nothing. The window also
 changes a row's cell count, moves and removes rows.
 
 ## Layout on a side bar

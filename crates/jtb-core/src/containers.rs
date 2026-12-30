@@ -102,8 +102,41 @@ pub fn remove(rows: &mut [Container], slot: usize) -> bool {
     cell(rows, slot).is_some_and(|c| c.take().is_some())
 }
 
+/// Where a new row dropped at `at` goes: after every row whose middle is before it. `spans` is
+/// each slot's start and end along the bar's long side.
+pub fn row_boundary(rows: &[Container], spans: &[(f32, f32)], at: f32) -> usize {
+    let mut spans = spans.iter();
+    rows.iter()
+        .filter(|row| {
+            let (start, end) = spans
+                .by_ref()
+                .take(row.cells)
+                .fold((f32::MAX, f32::MIN), |(a, b), s| (a.min(s.0), b.max(s.1)));
+            (start + end) / 2.0 < at
+        })
+        .count()
+}
+
 pub fn add_row(rows: &mut Vec<Container>, at: usize, cells: usize) {
     rows.insert(at.min(rows.len()), Container::new(cells));
+}
+
+/// The row of `slot`.
+pub fn row_of(rows: &[Container], slot: usize) -> Option<usize> {
+    let mut end = 0;
+    rows.iter().position(|row| {
+        end += row.cells;
+        slot < end
+    })
+}
+
+/// Removes a row with its widgets; the last one stays, as without rows the flat list comes back.
+pub fn drop_row(rows: &mut Vec<Container>, at: usize) -> bool {
+    let drop = rows.len() > 1 && at < rows.len();
+    if drop {
+        rows.remove(at);
+    }
+    drop
 }
 
 /// Removes a row and moves its widgets into free cells of the others; refused when they do not fit.
@@ -185,6 +218,28 @@ mod tests {
         assert_eq!(r, rows(&[&[""], &["b", "a"]]));
         assert!(!move_item(&mut r, 1, 9));
         assert!(!move_item(&mut r, 1, 1));
+    }
+
+    #[test]
+    fn a_new_row_goes_to_the_nearest_boundary() {
+        let r = rows(&[&["a", "b"], &[""]]);
+        let spans = [(0.0, 40.0), (0.0, 40.0), (42.0, 82.0)];
+        // Either side of the gap between the rows gives the same place.
+        for at in [30.0, 40.0, 41.0, 42.0, 50.0] {
+            assert_eq!(row_boundary(&r, &spans, at), 1);
+        }
+        assert_eq!(row_boundary(&r, &spans, 10.0), 0);
+        assert_eq!(row_boundary(&r, &spans, 70.0), 2);
+    }
+
+    #[test]
+    fn a_dragged_off_row_goes_with_its_widgets() {
+        let mut r = rows(&[&["a", "b"], &["c"]]);
+        assert_eq!(row_of(&r, 2), Some(1));
+        assert_eq!(row_of(&r, 3), None);
+        assert!(drop_row(&mut r, 0));
+        assert_eq!(r, rows(&[&["c"]]));
+        assert!(!drop_row(&mut r, 0));
     }
 
     #[test]

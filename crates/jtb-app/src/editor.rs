@@ -4,12 +4,12 @@ use std::cell::{Cell, RefCell};
 
 use jtb_core::containers::{self, Container};
 use windows::core::{w, HSTRING, PCWSTR};
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{COLOR_WINDOW, HBRUSH};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{MakeDragList, DRAGLISTINFO};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, GetCursorPos, LoadCursorW, RegisterClassW,
+    CreateWindowExW, DefWindowProcW, GetCursorPos, GetWindowRect, LoadCursorW, RegisterClassW,
     RegisterWindowMessageW, SendMessageW, SetForegroundWindow, ShowWindow, CW_USEDEFAULT, HMENU,
     IDC_ARROW, SW_SHOW, WINDOW_STYLE, WM_COMMAND, WM_CREATE, WM_DESTROY, WNDCLASSW, WS_BORDER,
     WS_CAPTION, WS_CHILD, WS_EX_TOPMOST, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
@@ -201,11 +201,12 @@ fn create(window: HWND) {
     control(
         window,
         w!("STATIC"),
-        "Drag a widget off the bar to remove it. Closing this window ends editing.",
+        "Drag a widget, or a row by an empty cell or from the list, off to remove it.",
         0,
         [10, 444, 404, 36],
         0,
     );
+    let _ = unsafe { MakeDragList(rows) };
     LISTS.set((palette, rows));
     fill();
 }
@@ -263,7 +264,10 @@ fn cursor() -> POINT {
 }
 
 fn drag(info: &DRAGLISTINFO) -> isize {
-    let (palette, _) = LISTS.with_borrow(|l| *l);
+    let (palette, rows) = LISTS.with_borrow(|l| *l);
+    if info.hWnd == rows {
+        return drag_row(info, rows);
+    }
     if info.hWnd != palette {
         return 0;
     }
@@ -275,10 +279,7 @@ fn drag(info: &DRAGLISTINFO) -> isize {
         DL_DRAGGING => {
             let at = cursor();
             let fits = if DRAGGED.get().is_some_and(|item| item >= WIDGETS.len()) {
-                let under = crate::bar::under(at);
-                let fits = !matches!(under, crate::bar::Under::Nowhere);
-                crate::mark_row(Some(under));
-                fits
+                crate::mark_row(Some(at))
             } else {
                 crate::bar::preview(Some(at))
             };
@@ -301,6 +302,28 @@ fn drag(info: &DRAGLISTINFO) -> isize {
             crate::bar::preview(None);
             crate::mark_row(None);
             DRAGGED.set(None);
+            0
+        }
+        _ => 0,
+    }
+}
+
+/// A row dragged out of the list is removed.
+fn drag_row(info: &DRAGLISTINFO, list: HWND) -> isize {
+    let mut area = RECT::default();
+    let _ = unsafe { GetWindowRect(list, &mut area) };
+    let at = cursor();
+    let outside = at.x < area.left || at.x >= area.right || at.y < area.top || at.y >= area.bottom;
+    match info.uNotification.0 {
+        DL_BEGINDRAG => isize::from(selected(list).is_some()),
+        DL_DRAGGING if outside => DL_COPYCURSOR,
+        DL_DRAGGING => DL_STOPCURSOR,
+        DL_DROPPED if outside => {
+            let mut rows = crate::widget_rows();
+            if selected(list).is_some_and(|at| containers::drop_row(&mut rows, at)) {
+                crate::save_containers(&rows);
+                fill();
+            }
             0
         }
         _ => 0,

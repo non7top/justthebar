@@ -755,6 +755,48 @@ pub fn under(point: POINT) -> Under {
     window_under(point).map_or(Under::Nowhere, |(_, under)| under)
 }
 
+/// The start and end of each cell from `first` on, along the long side of the bar under `point`,
+/// and the point's own place on that axis.
+pub fn cell_spans(point: POINT, first: usize) -> Option<(Vec<(f32, f32)>, f32)> {
+    let (hwnd, _) = window_under(point)?;
+    let bar = bar_for(hwnd)?;
+    let mut at = point;
+    let _ = unsafe { ScreenToClient(hwnd, &mut at) };
+    let across = bar.edge().is_horizontal();
+    let spans: Vec<(f32, f32)> = layout_of(hwnd, bar)
+        .tray
+        .iter()
+        .skip(first)
+        .map(|c| {
+            if across {
+                (c.left, c.right)
+            } else {
+                (c.top, c.bottom)
+            }
+        })
+        .collect();
+    let at = if across { at.x } else { at.y };
+    (!spans.is_empty()).then_some((spans, at as f32))
+}
+
+/// Whether the point is within the block of container cells, gaps included.
+fn over_widgets(hwnd: HWND, bar: AppBar, lparam: LPARAM) -> bool {
+    let (x, y) = point_of(lparam);
+    let (x, y) = (x as f32, y as f32);
+    let cells = layout_of(hwnd, bar).tray;
+    let block = cells
+        .iter()
+        .skip(crate::first_slot_cell())
+        .copied()
+        .reduce(|a, b| Rect {
+            left: a.left.min(b.left),
+            top: a.top.min(b.top),
+            right: a.right.max(b.right),
+            bottom: a.bottom.max(b.bottom),
+        });
+    block.is_some_and(|b| x >= b.left && x < b.right && y >= b.top && y < b.bottom)
+}
+
 /// Lights up the widget cell a drag from outside would drop into; true over a widget cell.
 pub fn preview(point: Option<POINT>) -> bool {
     let target = point
@@ -2011,7 +2053,9 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                 if let Some(bar) = bar {
                     if let Hit::Tray(at) = hit_at(hwnd, bar, lparam) {
                         jtb_win::tooltip::hide();
-                        if crate::is_widget_cell(at) && crate::widget_at(at).is_some() {
+                        if crate::is_widget_cell(at)
+                            && (crate::widget_at(at).is_some() || crate::editing())
+                        {
                             // The click waits for the release, as the press may start a drag.
                             let (x, y) = point_of(lparam);
                             set_widget_press(hwnd, Some((at, x, y)));
@@ -2060,7 +2104,12 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                                 crate::tray_press(from, Side::Left);
                             }
                             Hit::Tray(_) => {}
-                            _ if widget_dragging && crate::editing() => crate::remove_widget(from),
+                            _ if widget_dragging
+                                && crate::editing()
+                                && !over_widgets(hwnd, bar, lparam) =>
+                            {
+                                crate::drag_off(from);
+                            }
                             _ => {}
                         }
                         return LRESULT(0);

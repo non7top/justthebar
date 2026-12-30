@@ -524,48 +524,54 @@ pub fn place_widget(name: &str, point: POINT) {
     }
 }
 
-/// A new row was dropped at `point`: it goes above the row under it, or after the last one.
+/// The row boundary a new row dragged to `point` would take; none away from the widgets.
+fn row_at(point: POINT) -> Option<usize> {
+    let (spans, at) = bar::cell_spans(point, tray_cell_count() + widgets::in_tray())?;
+    Some(jtb_core::containers::row_boundary(
+        &widget_rows(),
+        &spans,
+        at,
+    ))
+}
+
+/// A new row was dropped at `point`.
 pub fn place_row(cells: usize, point: POINT) {
-    let under = bar::under(point);
-    if matches!(under, bar::Under::Nowhere) {
+    let Some(at) = row_at(point) else {
         return;
-    }
-    let mut rows = widget_rows();
-    let slot = match under {
-        bar::Under::Cell(at) => slot_of(at),
-        _ => None,
     };
-    let mut before = 0;
-    let at = slot.and_then(|slot| {
-        rows.iter().position(|row| {
-            before += row.cells;
-            slot < before
-        })
-    });
-    let at = at.unwrap_or(rows.len());
+    let mut rows = widget_rows();
     jtb_core::containers::add_row(&mut rows, at, cells);
     save_containers(&rows);
 }
 
-/// Marks where a new row dragged over `under` would go.
-pub fn mark_row(under: Option<bar::Under>) {
-    let at = match under {
-        Some(bar::Under::Cell(at)) => Some(slot_of(at)),
-        Some(bar::Under::Bar) => Some(None),
-        _ => None,
-    };
+/// Marks where a new row dragged to `point` would go; true when it can be dropped there.
+pub fn mark_row(point: Option<POINT>) -> bool {
+    let at = point.and_then(row_at);
     if widgets::mark_row(at) {
         bar::invalidate_all();
     }
+    at.is_some()
 }
 
-/// A widget was dragged off the bar in edit mode.
-pub fn remove_widget(at: usize) {
+/// A cell was dragged off the widgets in edit mode: a widget goes alone, an empty cell takes its
+/// row with it.
+pub fn drag_off(at: usize) {
+    let Some(slot) = slot_of(at) else {
+        return;
+    };
     let mut rows = widget_rows();
-    if slot_of(at).is_some_and(|slot| jtb_core::containers::remove(&mut rows, slot)) {
+    let changed = jtb_core::containers::remove(&mut rows, slot)
+        || jtb_core::containers::row_of(&rows, slot)
+            .is_some_and(|row| jtb_core::containers::drop_row(&mut rows, row));
+    if changed {
         save_containers(&rows);
         editor::fill();
     }
+}
+
+/// The first cell of the container slots in a bar's notification area cells.
+pub fn first_slot_cell() -> usize {
+    tray_cell_count() + widgets::in_tray()
 }
 
 /// Outlines the container cells while a widget is being dragged.
