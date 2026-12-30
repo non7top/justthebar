@@ -1966,7 +1966,11 @@ fn show_preview(hwnd: HWND, bar: AppBar) {
             .map(|b| (b.background, b.aero.then_some(b.glass)))
     });
     let (background, glass) = style.unwrap_or_else(|| (background_of(hwnd), None));
-    crate::preview::show(&windows, anchor, bar.edge(), scale, background, glass);
+    let tint = crate::bar_views(bar_ref(hwnd))
+        .get(at)
+        .and_then(|view| view.icon.as_deref().map(hot_tint))
+        .unwrap_or(HOT_PLAIN);
+    crate::preview::show(&windows, anchor, bar.edge(), scale, background, glass, tint);
 }
 
 /// Restarts the wait for previews; open ones move to the new button at once.

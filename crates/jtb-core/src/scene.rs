@@ -400,26 +400,14 @@ impl Scene {
             color: white(0.35),
             round: None,
         });
-        for &panel in &self.panels {
-            let half = ((panel.top + panel.bottom) / 2.0).round();
-            glass.push(Fill {
-                rect: Rect {
-                    bottom: half,
-                    ..panel
-                },
-                color: white(PANEL_SHEEN),
-                round: None,
-            });
-        }
         // First, so that buttons and icons are drawn over the glass.
         self.fills.splice(0..0, glass);
     }
 }
 
-/// A widget panel's face, and the gloss glass adds on its upper half.
+/// A widget panel's face.
 const PANEL_FILL: f32 = 0.10;
 const PANEL_HOVERED: f32 = 0.17;
-const PANEL_SHEEN: f32 = 0.12;
 
 /// The top, bottom, left and right lines inside `rect`.
 fn edges(rect: Rect, line: f32) -> [Rect; 4] {
@@ -751,7 +739,8 @@ pub fn build_scene_with_widgets(
                 labels.push(Label {
                     rect: Rect {
                         left: text_left,
-                        right: cell.right,
+                        // Kept off the panel's edge.
+                        right: cell.right - widget::PAD * scale,
                         top,
                         bottom: top + line,
                     },

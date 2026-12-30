@@ -97,12 +97,20 @@ pub fn preview_layout(
     }
 }
 
+/// The cell under the pointer, where on the popup the pointer is, and the color of the glow.
+#[derive(Debug, Clone, Copy)]
+pub struct Hover {
+    pub cell: Option<usize>,
+    pub pointer: Option<(f32, f32)>,
+    pub tint: Color,
+}
+
 /// The popup drawn as a piece of the panel: its color or glass, a frame, the titles and a light
 /// on the cell under the pointer. The pictures themselves are the window manager's.
 pub fn preview_scene(
     layout: &PreviewLayout,
     titles: &[String],
-    hot: Option<usize>,
+    hover: Hover,
     background: Color,
     aero: bool,
     scale: f32,
@@ -166,7 +174,7 @@ pub fn preview_scene(
             });
         }
     }
-    if let Some(cell) = hot.and_then(|i| layout.cells.get(i)) {
+    if let Some(cell) = hover.cell.and_then(|i| layout.cells.get(i)) {
         scene.fills.push(Fill {
             rect: cell.frame,
             color: shade(1.0, 0.16),
@@ -175,6 +183,8 @@ pub fn preview_scene(
                 radius: 4.0 * scale,
             }),
         });
+        // Lit as the hovered button of the bar is.
+        scene.hot_track(cell.frame, hover.pointer, hover.tint, scale);
     }
     scene.labels = layout
         .cells
@@ -237,11 +247,21 @@ mod tests {
         let layout = preview_layout(&[(800, 600); 2], false, 1.0, BIG);
         let titles = ["one".to_string(), "two".to_string()];
         let back = Color::rgb(0.1, 0.1, 0.1);
-        let plain = preview_scene(&layout, &titles, None, back, false, 1.0);
+        let none = Hover {
+            cell: None,
+            pointer: None,
+            tint: back,
+        };
+        let plain = preview_scene(&layout, &titles, none, back, false, 1.0);
         assert_eq!((plain.fills.len(), plain.labels.len()), (8, 2));
         assert_eq!(plain.background, back);
-        let lit = preview_scene(&layout, &titles, Some(1), back, true, 1.0);
+        let second = Hover {
+            cell: Some(1),
+            ..none
+        };
+        let lit = preview_scene(&layout, &titles, second, back, true, 1.0);
         assert!(lit.background.a < 1.0);
         assert_eq!(lit.fills.last().unwrap().rect, layout.cells[1].frame);
+        assert_eq!(lit.hot.unwrap().bounds, layout.cells[1].frame);
     }
 }
