@@ -1075,8 +1075,16 @@ fn queue_order_save() {
     }
 }
 
-fn effective_pins(config: &Config) -> Vec<PinConfig> {
-    UI_STATE.with_borrow(|s| s.effective_pins(&config.pins))
+/// Which bar something is asked about: its place in `bars`, and the monitor whose windows it
+/// shows (`None` shows every window).
+#[derive(Clone, Copy)]
+pub struct BarRef {
+    pub index: usize,
+    pub monitor: Option<RECT>,
+}
+
+fn effective_pins(config: &Config, at: BarRef) -> Vec<PinConfig> {
+    UI_STATE.with_borrow(|s| s.effective_pins(&config.pins, at.index, config.bars.len()))
 }
 
 fn effective_groups(config: &Config) -> Vec<GroupConfig> {
@@ -1400,12 +1408,8 @@ fn hold_start_button(rect: RECT) {
     ));
 }
 
-/// The buttons of the bar on `monitor` (`None` shows every window), with what a click on each does.
-fn build_bar(
-    monitor: Option<RECT>,
-    config: &Config,
-    pins: &[PinConfig],
-) -> Vec<(ButtonView, Click)> {
+/// The buttons of one bar, with what a click on each does.
+fn build_bar(at: BarRef, config: &Config, pins: &[PinConfig]) -> Vec<(ButtonView, Click)> {
     let groups = effective_groups(config);
     let (folded, order, names, own_icons) = UI_STATE.with_borrow(|s| {
         (
@@ -1421,7 +1425,7 @@ fn build_bar(
             .items()
             .iter()
             .filter(|task| {
-                monitor.is_none_or(|rect| {
+                at.monitor.is_none_or(|rect| {
                     monitors::rect_of_window(tasks::hwnd_of(task.id)).is_none_or(|r| r == rect)
                 })
             })
@@ -1552,19 +1556,19 @@ pub fn start_enabled() -> bool {
 }
 
 /// What the bar on `monitor` shows, one entry per button.
-pub fn bar_views(monitor: Option<RECT>) -> Vec<ButtonView> {
+pub fn bar_views(at: BarRef) -> Vec<ButtonView> {
     let config = current_config();
-    let pins = effective_pins(&config);
-    build_bar(monitor, &config, &pins)
+    let pins = effective_pins(&config, at);
+    build_bar(at, &config, &pins)
         .into_iter()
         .map(|(view, _)| view)
         .collect()
 }
 
 /// Where the buttons under the header of group `key` are on the bar of `monitor`.
-pub fn group_children(monitor: Option<RECT>, key: &str) -> std::ops::Range<usize> {
+pub fn group_children(at: BarRef, key: &str) -> std::ops::Range<usize> {
     let config = current_config();
-    let bar = build_bar(monitor, &config, &effective_pins(&config));
+    let bar = build_bar(at, &config, &effective_pins(&config, at));
     let header = bar
         .iter()
         .position(|(view, click)| view.header && click.key() == key);
@@ -1624,10 +1628,10 @@ fn launch_click(click: &Click, pins: &[PinConfig]) {
 
 /// A click of `button` on the `index`th button of the bar on `monitor`.
 /// The windows a button stands for: its own, or all of a group's.
-pub fn row_windows(monitor: Option<RECT>, index: usize) -> Vec<isize> {
+pub fn row_windows(at: BarRef, index: usize) -> Vec<isize> {
     let config = current_config();
-    let pins = effective_pins(&config);
-    match build_bar(monitor, &config, &pins).into_iter().nth(index) {
+    let pins = effective_pins(&config, at);
+    match build_bar(at, &config, &pins).into_iter().nth(index) {
         Some((_, Click::Window { id, .. })) => vec![id],
         Some((_, Click::Header { windows, .. })) => windows,
         _ => Vec::new(),
@@ -1647,10 +1651,10 @@ pub fn pick_window(id: isize) {
     log(&format!("preview: window {id}: {note}"));
 }
 
-pub fn click_row(monitor: Option<RECT>, index: usize, button: Button) {
+pub fn click_row(at: BarRef, index: usize, button: Button) {
     let config = current_config();
-    let pins = effective_pins(&config);
-    let Some((view, click)) = build_bar(monitor, &config, &pins).into_iter().nth(index) else {
+    let pins = effective_pins(&config, at);
+    let Some((view, click)) = build_bar(at, &config, &pins).into_iter().nth(index) else {
         return;
     };
     let target = match click {
@@ -1694,10 +1698,10 @@ pub fn click_row(monitor: Option<RECT>, index: usize, button: Button) {
 }
 
 /// The window a click on the `index`th button of the bar on `monitor` would activate, if any.
-pub fn row_window(monitor: Option<RECT>, index: usize) -> Option<isize> {
+pub fn row_window(at: BarRef, index: usize) -> Option<isize> {
     let config = current_config();
-    let pins = effective_pins(&config);
-    match build_bar(monitor, &config, &pins).into_iter().nth(index)?.1 {
+    let pins = effective_pins(&config, at);
+    match build_bar(at, &config, &pins).into_iter().nth(index)?.1 {
         Click::Window { id, .. } => Some(id),
         Click::Header { windows, .. } => windows.first().copied(),
         Click::Start => None,
@@ -1705,21 +1709,21 @@ pub fn row_window(monitor: Option<RECT>, index: usize) -> Option<isize> {
 }
 
 /// Closes the window the `index`th button of the bar on `monitor` stands for.
-pub fn close_row(monitor: Option<RECT>, index: usize) {
+pub fn close_row(at: BarRef, index: usize) {
     let config = current_config();
-    let pins = effective_pins(&config);
+    let pins = effective_pins(&config, at);
     if let Some((_, Click::Window { id, .. })) =
-        build_bar(monitor, &config, &pins).into_iter().nth(index)
+        build_bar(at, &config, &pins).into_iter().nth(index)
     {
         tasks::close(id);
     }
 }
 
 /// Drags the `from`th button of the bar on `monitor` to where the `to`th is.
-pub fn reorder(monitor: Option<RECT>, from: usize, to: usize) {
+pub fn reorder(at: BarRef, from: usize, to: usize) {
     let config = current_config();
-    let pins = effective_pins(&config);
-    let bar = build_bar(monitor, &config, &pins);
+    let pins = effective_pins(&config, at);
+    let bar = build_bar(at, &config, &pins);
     let (Some(source), Some(target)) = (bar.get(from), bar.get(to)) else {
         return;
     };
@@ -1830,14 +1834,14 @@ fn group_for_key<'a>(groups: &'a [GroupConfig], key: &str) -> Option<&'a GroupCo
 }
 
 /// Whether Ctrl+dragging button `from` onto button `to` can pair their executables.
-pub fn can_link(monitor: Option<RECT>, from: usize, to: usize) -> bool {
+pub fn can_link(at: BarRef, from: usize, to: usize) -> bool {
     if from == to {
         return false;
     }
     let config = current_config();
-    let pins = effective_pins(&config);
+    let pins = effective_pins(&config, at);
     let groups = effective_groups(&config);
-    let bar = build_bar(monitor, &config, &pins);
+    let bar = build_bar(at, &config, &pins);
     let src = bar
         .get(from)
         .and_then(|(_, c)| link_info(c, &pins, &groups));
@@ -1846,14 +1850,14 @@ pub fn can_link(monitor: Option<RECT>, from: usize, to: usize) -> bool {
 }
 
 /// Pairs the executable(s) of button `from` into button `to`'s group in `jtb.state.json`.
-pub fn link(monitor: Option<RECT>, from: usize, to: usize) {
+pub fn link(at: BarRef, from: usize, to: usize) {
     if from == to {
         return;
     }
     let config = current_config();
-    let pins = effective_pins(&config);
+    let pins = effective_pins(&config, at);
     let groups = effective_groups(&config);
-    let bar = build_bar(monitor, &config, &pins);
+    let bar = build_bar(at, &config, &pins);
     let (Some(src), Some(dst)) = (
         bar.get(from)
             .and_then(|(_, c)| link_info(c, &pins, &groups)),
@@ -1885,7 +1889,7 @@ pub fn link(monitor: Option<RECT>, from: usize, to: usize) {
 }
 
 /// Files dropped on a bar become pins.
-pub fn pin_files(paths: Vec<String>) {
+pub fn pin_files(bar: usize, paths: Vec<String>) {
     let mut added = false;
     for path in paths {
         let (program, args) = if path.to_lowercase().ends_with(".lnk") {
@@ -1899,7 +1903,7 @@ pub fn pin_files(paths: Vec<String>) {
         } else {
             (path, Vec::new())
         };
-        added |= pin_program(&program, args);
+        added |= pin_program(bar, &program, args);
     }
     if added {
         save_state();
@@ -1907,18 +1911,19 @@ pub fn pin_files(paths: Vec<String>) {
     }
 }
 
-fn pin_program(path: &str, args: Vec<String>) -> bool {
+fn pin_program(bar: usize, path: &str, args: Vec<String>) -> bool {
+    let config = current_config();
     let name = std::path::Path::new(path)
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
-    UI_STATE.with_borrow_mut(|s| {
-        s.add_pin(PinConfig {
-            name,
-            path: path.to_string(),
-            args,
-        })
-    })
+    let pin = PinConfig {
+        name,
+        path: path.to_string(),
+        args,
+        bar: (config.bars.len() > 1).then_some(bar),
+    };
+    UI_STATE.with_borrow_mut(|s| s.add_pin(pin, &config.pins))
 }
 
 fn logged_popup(hwnd: HWND, items: &[(&str, bool)]) -> Option<usize> {
@@ -1980,11 +1985,11 @@ fn unpair_group_action(config: &Config, old_key: &str, group_name: &str, anchor_
 }
 
 /// The right-click menu of the `index`th button of the bar on `monitor`.
-pub fn context_menu(monitor: Option<RECT>, index: usize, hwnd: HWND) {
+pub fn context_menu(at: BarRef, index: usize, hwnd: HWND) {
     let config = current_config();
-    let pins = effective_pins(&config);
+    let pins = effective_pins(&config, at);
     let groups = effective_groups(&config);
-    let Some((_, click)) = build_bar(monitor, &config, &pins).into_iter().nth(index) else {
+    let Some((_, click)) = build_bar(at, &config, &pins).into_iter().nth(index) else {
         log(&format!("context menu: no button at index {index}"));
         return;
     };
@@ -2038,7 +2043,7 @@ pub fn context_menu(monitor: Option<RECT>, index: usize, hwnd: HWND) {
             });
             match logged_popup_tree(hwnd, &items) {
                 Some(0) => {
-                    if pin_program(&exe, Vec::new()) {
+                    if pin_program(at.index, &exe, Vec::new()) {
                         save_state();
                         bar::invalidate_all();
                     }
@@ -2137,7 +2142,9 @@ pub fn context_menu(monitor: Option<RECT>, index: usize, hwnd: HWND) {
                 Some(1) => toggle_fold(key),
                 Some(2) => {
                     if let Some(pin) = pin.and_then(|i| pins.get(i)) {
-                        UI_STATE.with_borrow_mut(|s| s.remove_pin(&pin.path));
+                        UI_STATE.with_borrow_mut(|s| {
+                            s.remove_pin(&pin.path, at.index, config.bars.len())
+                        });
                         save_state();
                         bar::invalidate_all();
                     }

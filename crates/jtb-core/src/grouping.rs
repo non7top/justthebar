@@ -229,6 +229,7 @@ mod tests {
             name: name.into(),
             path: path.into(),
             args: Vec::new(),
+            ..PinConfig::default()
         }
     }
 
