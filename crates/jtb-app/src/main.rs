@@ -673,6 +673,30 @@ fn placing(drag: &CellDrag, dragged: Dragged, point: POINT) -> Option<Option<Pla
             Dragged::Row(_) => None,
         });
     };
+    // The task list covers most of its bar, so a drop on it makes a row above or below it.
+    let under = drag.base.iter().flat_map(|r| r.slots()).nth(to).flatten();
+    if under == Some(jtb_core::containers::TASKS) {
+        let row = jtb_core::containers::row_of(&drag.base, to)?;
+        let after = drag.cells.iter().any(|&(slot, c)| {
+            slot == to
+                && match drag.across {
+                    true => x > (c.left + c.right) / 2.0,
+                    false => y > (c.top + c.bottom) / 2.0,
+                }
+        });
+        let at = row + usize::from(after);
+        match dragged {
+            Dragged::Widget(name) if name != jtb_core::containers::TASKS => {
+                return Some(Some(Placing::NewRow { name, at, bar }));
+            }
+            Dragged::Cell(cell) => {
+                if let Some(from) = slot_of(cell).filter(|&from| from != to) {
+                    return Some(Some(Placing::Split { from, at, bar }));
+                }
+            }
+            _ => {}
+        }
+    }
     Some(match dragged {
         Dragged::Cell(at) => slot_of(at).map(|from| Placing::Move { from, to }),
         Dragged::Widget(name) => Some(Placing::Widget { name, slot: to }),
