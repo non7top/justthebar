@@ -5,6 +5,8 @@ use crate::Edge;
 
 const CELL_W: f32 = 32.0;
 const CELL_H: f32 = 24.0;
+/// How dark the panel inside a glass frame is.
+pub(crate) const AERO_WELL: f32 = 0.6;
 /// The glass border around the inner panel.
 const FRAME: f32 = 8.0;
 const PAD: f32 = 6.0;
@@ -379,8 +381,8 @@ pub fn scene(layout: &Layout, view: View, background: Color, aero: bool, scale: 
         |scene| {
             scene.fills.push(Fill {
                 rect: layout.panel,
-                // A little darker than the frame, so that the days read on glass.
-                color: shade(0.0, if aero { 0.12 } else { 0.25 }),
+                // Darker than the frame, so that the days read on glass.
+                color: shade(0.0, if aero { AERO_WELL } else { 0.25 }),
                 round: Some(panel),
             });
             if !aero {

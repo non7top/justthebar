@@ -533,7 +533,14 @@ pub fn scene(
     let line = scale.round().max(1.0);
     let background = if aero { background } else { DARK };
     let mut scene = blank(background, s);
-    let well = shade(0.0, if aero { 0.40 } else { 0.30 });
+    let well = shade(
+        0.0,
+        if aero {
+            crate::calendar::AERO_WELL
+        } else {
+            0.30
+        },
+    );
     glass_frame(
         &mut scene,
         (layout.width, layout.height),
