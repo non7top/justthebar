@@ -927,6 +927,17 @@ fn bar_ref(hwnd: HWND) -> crate::BarRef {
     }
 }
 
+/// Those of the bars `among` that exist, each with the monitor it lists the windows of; none
+/// lists all.
+pub fn task_monitors(among: &[usize]) -> Vec<(usize, Option<RECT>)> {
+    BARS.with_borrow(|bars| {
+        bars.iter()
+            .filter(|b| among.contains(&b.index))
+            .map(|b| (b.index, b.task_monitor))
+            .collect()
+    })
+}
+
 fn background_of(hwnd: HWND) -> Color {
     BARS.with_borrow(|bars| {
         bars.iter()

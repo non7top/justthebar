@@ -1003,6 +1003,23 @@ pub fn tray_row_bar(tray: usize) -> Option<usize> {
     })
 }
 
+/// The bars the task list widget was put on; none while the bars keep their own lists.
+pub fn task_bars(tray: usize) -> Vec<usize> {
+    CELLS.with_borrow(|cells| {
+        SLOTS.with_borrow(|slots| {
+            let mut bars = cells
+                .iter()
+                .filter(|c| c.place == WidgetPlace::Bar)
+                .enumerate()
+                .filter(|(_, cell)| cell.widget.name() == containers::TASKS)
+                .map(|(i, _)| slots.get(i).and_then(|slot| slot.2).unwrap_or(tray))
+                .collect::<Vec<_>>();
+            bars.dedup();
+            bars
+        })
+    })
+}
+
 /// How many widgets the notification area shows.
 pub fn in_tray() -> usize {
     CELLS.with_borrow(|cells| {

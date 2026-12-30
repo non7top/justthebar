@@ -1602,14 +1602,22 @@ fn build_bar(at: BarRef, config: &Config, pins: &[PinConfig]) -> Vec<(ButtonView
         )
     });
     let rules = Rules::with_names(&groups, &names);
+    // Once the task list is put on a bar, only the bars it is on have one.
+    let listing = bar::task_monitors(&widgets::task_bars(config.tray.bar));
+    let listed = listing.is_empty() || listing.iter().any(|&(index, _)| index == at.index);
+    let pins = if listed { pins } else { &[] };
+    // A monitor none of them covers would otherwise have its windows nowhere.
+    let covered = |window: RECT| listing.iter().any(|&(_, m)| m.is_none_or(|m| m == window));
     let mut bar = TASKS.with_borrow(|tasks| {
         let visible: Vec<Task> = tasks
             .items()
             .iter()
             .filter(|task| {
-                at.monitor.is_none_or(|rect| {
-                    monitors::rect_of_window(tasks::hwnd_of(task.id)).is_none_or(|r| r == rect)
-                })
+                listed
+                    && at.monitor.is_none_or(|rect| {
+                        monitors::rect_of_window(tasks::hwnd_of(task.id))
+                            .is_none_or(|r| r == rect || (!listing.is_empty() && !covered(r)))
+                    })
             })
             .cloned()
             .collect();
