@@ -4,6 +4,8 @@ pub mod buttons;
 pub mod clock;
 pub mod config;
 pub mod drag;
+pub mod exitip;
+mod flags;
 pub mod grouping;
 pub mod icon;
 pub mod intro;

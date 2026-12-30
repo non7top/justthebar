@@ -1,5 +1,6 @@
 //! What the built-in bar widgets show, as plain data. Reading the system is up to the app.
 use crate::config::{WidgetConfig, WidgetPlace};
+use crate::exitip::Exit;
 use crate::throne;
 use crate::widgeticon::WidgetIcon;
 use serde_json::Value;
@@ -33,6 +34,7 @@ impl WidgetState {
         match self.icon {
             Some(WidgetIcon::Battery { .. }) => BATTERY_ICON,
             Some(WidgetIcon::Volume { .. }) => VOLUME_ICON,
+            Some(WidgetIcon::Flag { .. }) => FLAG_ICON,
             None => ICON,
         }
     }
@@ -52,6 +54,7 @@ impl WidgetState {
 pub const ICON: f32 = 20.0;
 const VOLUME_ICON: f32 = 26.0;
 const BATTERY_ICON: f32 = 18.0;
+const FLAG_ICON: f32 = 15.0;
 /// Space around a widget's content, and between its icon and label.
 pub const PAD: f32 = 2.0;
 pub const GAP: f32 = 3.0;
@@ -341,6 +344,25 @@ pub fn vpn_state(adapter: Option<(&str, bool)>, profile: Option<&str>) -> Widget
         tooltip,
         detail,
         tint: Some(tint),
+    }
+}
+
+/// The exit address as a flag and country code; `dim` while blinking. None yet shows a `?`.
+pub fn exit_state(exit: Option<&Exit>, dim: bool) -> WidgetState {
+    let code = |e: &Exit| String::from_utf8_lossy(&e.country).to_uppercase();
+    WidgetState {
+        icon: exit.map(|e| WidgetIcon::Flag {
+            country: e.country,
+            dim,
+        }),
+        symbol: exit.map_or_else(|| glyph(0xE774), |_| String::new()),
+        label: exit.map_or_else(|| "?".to_string(), code),
+        detail: String::new(),
+        tooltip: exit.map_or_else(
+            || "Exit IP: unknown".to_string(),
+            |e| format!("Exit IP: {} ({})", e.ip, code(e)),
+        ),
+        tint: None,
     }
 }
 
