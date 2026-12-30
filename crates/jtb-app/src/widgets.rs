@@ -1,7 +1,8 @@
 //! The built-in bar widgets. Each one reads some system state and shows it either on the bar itself
 //! or as a small cell in the notification area; `jtb.json` picks which ones and where.
 use std::cell::RefCell;
-use std::sync::Arc;
+use std::sync::mpsc::{channel, Sender};
+use std::sync::{Arc, OnceLock};
 use std::time::SystemTime;
 
 use jtb_core::config::{WidgetConfig, WidgetPlace};
@@ -77,6 +78,7 @@ pub trait Widget {
     }
 }
 
+#[derive(PartialEq)]
 pub enum VolumeOf {
     Speakers,
     /// The player, as Windows names it.
@@ -154,6 +156,10 @@ impl Widget for Volume {
 
     fn title(&self) -> &'static str {
         "Volume"
+    }
+
+    fn quick(&self) -> bool {
+        true
     }
 
     fn state(&mut self) -> Option<WidgetState> {
@@ -819,33 +825,62 @@ pub fn tooltip(at: usize) -> Option<String> {
 }
 
 /// A turn of the mouse wheel over the `at`th shown widget, in notches, away from the user
-/// being positive. True when it turned a volume.
-pub fn wheel(at: usize, notches: f32) -> bool {
+/// being positive.
+pub fn wheel(at: usize, notches: f32) {
     /// What Windows' own volume keys step by.
     const STEP: f32 = 0.02;
     let of = CELLS.with_borrow_mut(|cells| nth_shown(cells, at).and_then(|c| c.widget.wheel()));
-    let by = notches * STEP;
-    let turned = match of {
-        Some(VolumeOf::Speakers) => system::change_volume(by),
-        Some(VolumeOf::App(app)) => {
-            system::change_app_volume(by, |name| {
-                // A packaged app is matched by its whole id, others by their executable.
-                name == app || jtb_core::media::plays_for(&app, name)
-            })
-            .map(|(turned, heard)| {
-                if turned == 0 {
-                    crate::log(&format!(
-                        "widgets: no sound of player {app:?} among {heard:?}"
-                    ));
+    if let Some(of) = of {
+        let _ = mixer().send((of, notches * STEP));
+    }
+}
+
+/// Changes volumes on a thread of its own: listing the programs with sound takes long enough to
+/// stall the bar's animations.
+fn mixer() -> &'static Sender<(VolumeOf, f32)> {
+    static MIXER: OnceLock<Sender<(VolumeOf, f32)>> = OnceLock::new();
+    MIXER.get_or_init(|| {
+        let (send, receive) = channel::<(VolumeOf, f32)>();
+        std::thread::spawn(move || {
+            while let Ok((of, mut by)) = receive.recv() {
+                let mut next = None;
+                // Turns that piled up meanwhile are made in one.
+                for (other, more) in receive.try_iter() {
+                    if other == of {
+                        by += more;
+                    } else {
+                        next = Some((other, more));
+                        break;
+                    }
                 }
-            })
-        }
-        None => return false,
+                turn(&of, by);
+                if let Some((of, by)) = next {
+                    turn(&of, by);
+                }
+            }
+        });
+        send
+    })
+}
+
+fn turn(of: &VolumeOf, by: f32) {
+    let turned = match of {
+        VolumeOf::Speakers => system::change_volume(by),
+        VolumeOf::App(app) => system::change_app_volume(by, |name| {
+            // A packaged app is matched by its whole id, others by their executable.
+            name == app || jtb_core::media::plays_for(app, name)
+        })
+        .map(|(turned, heard)| {
+            if turned == 0 {
+                crate::log(&format!(
+                    "widgets: no sound of player {app:?} among {heard:?}"
+                ));
+            }
+        }),
     };
     if let Err(e) = turned {
         crate::log(&format!("widgets: volume not changed: {e}"));
     }
-    true
 }
 
 /// A left click on the `at`th shown widget.

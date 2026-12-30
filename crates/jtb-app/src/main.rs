@@ -495,14 +495,11 @@ pub fn is_widget_cell(at: usize) -> bool {
     at >= tray_cell_count()
 }
 
-pub fn refresh_widgets() {
-    widgets::refresh();
-}
-
 /// Turns the volume that the widget in cell `at` stands for.
-pub fn wheel_widget(at: usize, notches: f32) -> bool {
-    at.checked_sub(tray_cell_count())
-        .is_some_and(|at| widgets::wheel(at, notches))
+pub fn wheel_widget(at: usize, notches: f32) {
+    if let Some(at) = at.checked_sub(tray_cell_count()) {
+        widgets::wheel(at, notches);
+    }
 }
 
 /// The name of the widget in cell `at`; none for a tray icon or an empty cell.

@@ -2244,10 +2244,7 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                     let _ = ScreenToClient(hwnd, &mut at);
                     let local = (at.y as u16 as usize) << 16 | at.x as u16 as usize;
                     if let Hit::Tray(at) = hit_at(hwnd, bar, LPARAM(local as isize)) {
-                        if crate::is_widget_cell(at) && crate::wheel_widget(at, notches) {
-                            crate::refresh_widgets();
-                            invalidate_all();
-                        }
+                        crate::wheel_widget(at, notches);
                     }
                 }
                 LRESULT(0)
