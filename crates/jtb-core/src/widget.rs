@@ -79,6 +79,7 @@ impl WidgetState {
             Some(WidgetIcon::Usage { .. }) => VOLUME_ICON,
             Some(WidgetIcon::Flag { .. }) => FLAG_ICON,
             Some(WidgetIcon::Weather { .. }) => VOLUME_ICON,
+            Some(WidgetIcon::Gauge { .. }) => VOLUME_ICON,
             None => ICON,
         }
     }

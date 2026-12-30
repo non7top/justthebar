@@ -7,6 +7,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use jtb_core::config::{WidgetConfig, WidgetPlace};
 use jtb_core::containers::{self, Container};
+use jtb_core::hardware::{self, Mode};
 use jtb_core::icon::Icon;
 use jtb_core::scene::{BigCover, PanelView, StartView, WidgetView};
 use jtb_core::settings::{Kind, OptionSpec};
@@ -36,6 +37,8 @@ pub enum Action {
     Calendar,
     /// The Start menu.
     Start,
+    /// The list of performance modes, with the current one marked.
+    PerformanceMode(Option<Mode>),
 }
 
 pub trait Widget {
@@ -342,6 +345,36 @@ impl Widget for Vpn {
     }
 }
 
+fn mode_menu(current: Option<Mode>) {
+    thread_local! {
+        static DISMISSED: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
+    }
+    // The click that closes the menu reaches the widget too and would open it again.
+    if DISMISSED
+        .get()
+        .is_some_and(|at| at.elapsed() < Duration::from_millis(500))
+    {
+        return;
+    }
+    let Some(anchor) = crate::bar::flyout_anchor() else {
+        return;
+    };
+    let labels = Mode::ALL.map(|mode| {
+        let mark = if current == Some(mode) {
+            " (current)"
+        } else {
+            ""
+        };
+        format!("{}{mark}", mode.name())
+    });
+    let items = labels.each_ref().map(|label| (label.as_str(), true));
+    let chosen = jtb_win::shell::popup_menu(anchor.window, &items);
+    DISMISSED.set(chosen.is_none().then(Instant::now));
+    if let Some(mode) = chosen.and_then(|i| Mode::ALL.get(i)) {
+        crate::hardware::select(*mode);
+    }
+}
+
 /// How long the flag blinks after the exit address changed, and the length of each half.
 const BLINK: std::time::Duration = std::time::Duration::from_secs(3);
 const BLINK_HALF_MS: u128 = 300;
@@ -644,6 +677,28 @@ impl Widget for Weather {
     }
 }
 
+struct Hardware;
+
+impl Widget for Hardware {
+    fn name(&self) -> &'static str {
+        "hardware"
+    }
+
+    fn title(&self) -> &'static str {
+        "Hardware"
+    }
+
+    fn state(&mut self) -> Option<WidgetState> {
+        hardware::hardware_state(&crate::hardware::current())
+    }
+
+    fn click(&mut self) -> Option<Action> {
+        let reading = crate::hardware::current();
+        reading.mode_device?;
+        Some(Action::PerformanceMode(reading.mode()))
+    }
+}
+
 /// The widget of an empty container cell.
 struct Empty;
 
@@ -675,6 +730,7 @@ pub fn create(name: &str) -> Option<Box<dyn Widget>> {
         "memory" => Some(Box::new(Memory::default())),
         "ai-usage" => Some(Box::new(AiUsage::default())),
         "weather" => Some(Box::new(Weather)),
+        "hardware" => Some(Box::new(Hardware)),
         _ => None,
     }
 }
@@ -959,7 +1015,7 @@ fn refresh_where(wanted: impl Fn(&dyn Widget) -> bool) -> bool {
             // What plays is nobody's business in the log, and memory use changes all the time.
             if matches!(
                 cell.widget.name(),
-                "media" | "memory" | "ai-usage" | "weather"
+                "media" | "memory" | "ai-usage" | "weather" | "hardware"
             ) {
                 continue;
             }
@@ -1210,10 +1266,11 @@ pub fn click(at: usize) {
             }
         }
         Some(Action::Vpn) => open_vpn(),
+        Some(Action::PerformanceMode(current)) => mode_menu(current),
         Some(Action::Start) => crate::open_start(),
         Some(Action::Calendar) => {
             if let Some(anchor) = crate::bar::flyout_anchor() {
-                jtb_win::calendar::toggle(&anchor, crate::clock_months());
+                crate::calendar::toggle(&anchor);
             }
         }
         None => {}

@@ -487,6 +487,21 @@ impl ScenePainter {
                     draw_hot_track(target, &hot)?;
                 }
             }
+            for stroke in &scene.strokes {
+                let half = stroke.width / 2.0;
+                let shape = D2D1_ROUNDED_RECT {
+                    rect: D2D_RECT_F {
+                        left: stroke.rect.left + half,
+                        top: stroke.rect.top + half,
+                        right: stroke.rect.right - half,
+                        bottom: stroke.rect.bottom - half,
+                    },
+                    radiusX: (stroke.radius - half).max(0.0),
+                    radiusY: (stroke.radius - half).max(0.0),
+                };
+                let brush = target.CreateSolidColorBrush(&color(stroke.color), None)?;
+                target.DrawRoundedRectangle(&shape, &brush, stroke.width, None);
+            }
             for draw in &scene.icons {
                 if let Some(bitmap) = self.bitmaps.get(&bitmap_key(draw, ss)) {
                     target.DrawBitmap(

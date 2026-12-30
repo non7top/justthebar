@@ -1,4 +1,5 @@
 pub mod appbar;
+pub mod atkacpi;
 pub mod calendar;
 pub mod dragdrop;
 pub mod explorer;

@@ -1,6 +1,7 @@
 pub mod about;
 pub mod activity;
 pub mod buttons;
+pub mod calendar;
 pub mod clock;
 pub mod config;
 pub mod containers;
@@ -8,6 +9,7 @@ pub mod drag;
 pub mod exitip;
 mod flags;
 pub mod grouping;
+pub mod hardware;
 pub mod icon;
 pub mod intro;
 pub mod layout;

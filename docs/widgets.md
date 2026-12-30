@@ -15,10 +15,11 @@ left of the clock). A change applies while the bar runs. An unknown name is skip
 
 | Name | Shows | Click |
 |---|---|---|
-| `clock` | the clock, in the format of `clock.format`; once placed, the bars no longer show their own at the end (see below) | opens the calendar; right click: the bar menu |
+| `clock` | the clock, in the format of `clock.format`; once placed, the bars no longer show their own at the end (see below) | opens the [calendar](#calendar); right click: the bar menu |
 | `start` | the Start button, with the art and size of `start`; once placed, the bars no longer show their own at the start (see below) | opens the Start menu; right click: the Start menu's folders |
 | `battery` | a fat battery lying on its side, drawn by the bar as tall as the ink of the Wi-Fi glyph and filled from the left to the level, with the number on it (the percent sign is in the tooltip): green from 50%, yellow from 25%, orange above 15%, red at 15% or less; blue with a bolt while the power cable is connected (charging, or plugged in and full); hidden on a machine without a battery | opens the Windows quick settings |
 | `exit-flag` | the flag and country code of the address the internet sees (the address is in the tooltip), looked up at `https://www.cloudflare.com/cdn-cgi/trace` when the widget starts, when the network or VPN changes and every 15 minutes; blinks for 3 seconds when it changed; `?` while unknown | nothing |
+| `hardware` | on an ASUS laptop: CPU temperature and fan speed with those of the GPU under them, beside a dial for the performance mode (needle left and green for Silent, up and blue for Balanced, right and red for Turbo, no needle while not known); a value the driver does not give is left out, and without the driver the widget is hidden (see below) | opens a menu of Silent, Balanced and Turbo |
 | `language` | the two letter code of the input language of the foreground window, such as `EN` (three letters for a language that has no two letter code) | opens a menu of the installed keyboard layouts; the choice is applied to the window that had the focus |
 | `network` | Wi-Fi signal bars, a plug for a cable, a globe when offline | opens the Windows quick settings |
 | `media` | what Windows shows on the lock screen as now playing: the cover (else a note) and the title, with the artist under it; the row is gone while nothing plays | plays or pauses, and the cover shows which while the pointer is on it; the mouse wheel turns the player's volume in the Windows mixer; right click: previous, next; middle click on a side bar: the large cover (see below) |
@@ -141,6 +142,23 @@ middle. While widgets are being arranged in containers the normal row is shown.
 The choice is saved in `jtb.json` as `"media": { "big_cover": true }`. Top and bottom bars ignore it,
 and a middle click does nothing there.
 
+## ASUS hardware
+
+The `hardware` widget talks to the ASUS ACPI driver (`\\.\ATKACPI`, installed with the ASUS
+system software) as [G-Helper](https://github.com/seerge/g-helper) does, without administrator
+rights. It reads every 2 seconds while the widget is placed. The only thing it writes is the
+performance mode picked in its menu: no fan curves, power limits, GPU or battery settings, and
+not the Windows power mode.
+
+The driver does not tell which mode is on. The widget shows the one picked in its menu, else
+the one in G-Helper's `%APPDATA%\GHelper\config.json`. The pick is forgotten when G-Helper
+switches modes, the power cable is plugged or unplugged, or the computer sleeps.
+
+With G-Helper running, a mode picked here does not change what G-Helper shows, and the firmware
+replaces G-Helper's custom fan curves and power limits with those of the new mode. G-Helper
+puts its own mode and settings back when it next applies them, such as on a power source change
+or a mode picked in it.
+
 ## AI usage file
 
 The widget reads the file set in `ai_usage.file` once a minute. Each line is
@@ -186,3 +204,18 @@ a day, so do not use this widget for commercial purposes. GeoJS's
 
 The weather pictures are from [Meteocons](https://meteocons.com) by Bas Milius (MIT, see
 `assets/weather/LICENSE`).
+
+## Calendar
+
+A click on the clock opens the calendar next to it; a second click, Escape or a click elsewhere
+closes it. It shows today's full date and `clock.months` months (1 to 12, default 3), stacked
+vertically. Months that do not fit the height of the screen go into further columns, and the whole
+flyout shrinks if that is still too large.
+
+The arrows beside the first month's name and the mouse wheel move one month at a time, and a click on
+a month's name goes back to today's month. Today has a blue box, the days of the neighbouring months
+are dimmed. Weeks start on the day set in Windows; the names are English, as on the clock.
+
+With `appearance.aero` the flyout is glass like the bar it was opened from, of the kind set in
+`appearance.glass`: `clear` is see-through without blur, `system` is blurred where something such as
+OpenGlass provides the Windows 7 blur. Without it the flyout is a solid panel in the bar's color.

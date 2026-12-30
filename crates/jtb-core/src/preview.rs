@@ -119,6 +119,7 @@ pub fn preview_scene(
         background,
         font_px: 13.0 * scale,
         fills: Vec::new(),
+        strokes: Vec::new(),
         icons: Vec::new(),
         shades: Vec::new(),
         labels: Vec::new(),
