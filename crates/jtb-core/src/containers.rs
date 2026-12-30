@@ -1,0 +1,231 @@
+//! Rows of equal cells that hold the bar's widgets. A slot is a cell's number counted through the
+//! rows in order; empty cells count.
+use serde::{Deserialize, Serialize};
+
+pub const MAX_CELLS: usize = 6;
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Container {
+    pub cells: usize,
+    /// Widget names by cell; null or missing is an empty cell.
+    #[serde(default)]
+    pub items: Vec<Option<String>>,
+}
+
+impl Container {
+    pub fn new(cells: usize) -> Container {
+        let cells = cells.clamp(1, MAX_CELLS);
+        Container {
+            cells,
+            items: vec![None; cells],
+        }
+    }
+
+    /// The name in every cell, empty ones as none.
+    pub fn slots(&self) -> impl Iterator<Item = Option<&str>> {
+        (0..self.cells).map(|i| self.items.get(i).and_then(|n| n.as_deref()))
+    }
+}
+
+/// The rows a flat widget list turns into when it is first edited.
+pub fn from_names<'a>(names: impl IntoIterator<Item = &'a str>) -> Vec<Container> {
+    let names: Vec<&str> = names.into_iter().collect();
+    names
+        .chunks(MAX_CELLS)
+        .map(|chunk| Container {
+            cells: chunk.len(),
+            items: chunk.iter().map(|n| Some(n.to_string())).collect(),
+        })
+        .collect()
+}
+
+/// Makes every row's `items` as long as its `cells`.
+fn normalize(rows: &mut [Container]) {
+    for row in rows {
+        row.cells = row.cells.clamp(1, MAX_CELLS);
+        row.items.resize(row.cells, None);
+    }
+}
+
+/// The cell of `slot`.
+fn cell(rows: &mut [Container], slot: usize) -> Option<&mut Option<String>> {
+    normalize(rows);
+    rows.iter_mut().flat_map(|r| r.items.iter_mut()).nth(slot)
+}
+
+/// Swaps two cells, so that moving onto an empty one just moves; false when nothing changed.
+pub fn move_item(rows: &mut [Container], from: usize, to: usize) -> bool {
+    let (Some(a), Some(b)) = (
+        cell(rows, from).map(|c| c.clone()),
+        cell(rows, to).map(|c| c.clone()),
+    ) else {
+        return false;
+    };
+    if from == to || a == b {
+        return false;
+    }
+    if let Some(c) = cell(rows, from) {
+        *c = b;
+    }
+    if let Some(c) = cell(rows, to) {
+        *c = a;
+    }
+    true
+}
+
+/// Puts a widget into a cell; one that was there moves to the next free cell, and without one the
+/// put is refused.
+pub fn put(rows: &mut [Container], slot: usize, name: &str) -> bool {
+    normalize(rows);
+    let cells: Vec<bool> = rows
+        .iter()
+        .flat_map(|r| r.items.iter().map(Option::is_some))
+        .collect();
+    let Some(&taken) = cells.get(slot) else {
+        return false;
+    };
+    if taken {
+        let free = (slot + 1..cells.len()).chain(0..slot).find(|&i| !cells[i]);
+        let Some(free) = free else {
+            return false;
+        };
+        move_item(rows, slot, free);
+    }
+    if let Some(c) = cell(rows, slot) {
+        *c = Some(name.to_string());
+    }
+    true
+}
+
+pub fn remove(rows: &mut [Container], slot: usize) -> bool {
+    cell(rows, slot).is_some_and(|c| c.take().is_some())
+}
+
+pub fn add_row(rows: &mut Vec<Container>, at: usize, cells: usize) {
+    rows.insert(at.min(rows.len()), Container::new(cells));
+}
+
+/// Removes a row and moves its widgets into free cells of the others; refused when they do not fit.
+pub fn remove_row(rows: &mut Vec<Container>, at: usize) -> bool {
+    normalize(rows);
+    if at >= rows.len() {
+        return false;
+    }
+    let free = rows
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i != at)
+        .flat_map(|(_, r)| &r.items)
+        .filter(|c| c.is_none())
+        .count();
+    if rows[at].items.iter().flatten().count() > free {
+        return false;
+    }
+    let mut homeless = rows.remove(at).items.into_iter().flatten();
+    for c in rows.iter_mut().flat_map(|r| r.items.iter_mut()) {
+        if c.is_none() {
+            *c = homeless.next();
+        }
+    }
+    true
+}
+
+/// Changes a row's cell count; refused when its widgets would not fit.
+pub fn set_cells(rows: &mut [Container], at: usize, cells: usize) -> bool {
+    normalize(rows);
+    let Some(row) = rows.get_mut(at) else {
+        return false;
+    };
+    if !(1..=MAX_CELLS).contains(&cells) || row.items.iter().flatten().count() > cells {
+        return false;
+    }
+    // Widgets keep their cells where they can, else close up to the left.
+    if row.items.iter().skip(cells).any(Option::is_some) {
+        row.items.retain(Option::is_some);
+    }
+    row.cells = cells;
+    row.items.resize(cells, None);
+    true
+}
+
+pub fn move_row(rows: &mut [Container], at: usize, to: usize) -> bool {
+    if at >= rows.len() || to >= rows.len() || at == to {
+        return false;
+    }
+    if at < to {
+        rows[at..=to].rotate_left(1);
+    } else {
+        rows[to..=at].rotate_right(1);
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rows(layout: &[&[&str]]) -> Vec<Container> {
+        layout
+            .iter()
+            .map(|cells| Container {
+                cells: cells.len(),
+                items: cells
+                    .iter()
+                    .map(|n| (!n.is_empty()).then(|| n.to_string()))
+                    .collect(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_move_swaps_and_counts_slots_through_the_rows() {
+        let mut r = rows(&[&["a"], &["b", ""]]);
+        assert!(move_item(&mut r, 0, 2));
+        assert_eq!(r, rows(&[&[""], &["b", "a"]]));
+        assert!(!move_item(&mut r, 1, 9));
+        assert!(!move_item(&mut r, 1, 1));
+    }
+
+    #[test]
+    fn a_put_pushes_the_occupant_to_a_free_cell() {
+        let mut r = rows(&[&["a", "b", ""]]);
+        assert!(put(&mut r, 0, "a"));
+        assert_eq!(r, rows(&[&["a", "b", "a"]]));
+        assert!(!put(&mut r, 1, "c"));
+        assert!(remove(&mut r, 1));
+        assert!(!remove(&mut r, 1));
+    }
+
+    #[test]
+    fn a_row_goes_only_when_its_widgets_fit_elsewhere() {
+        let mut r = rows(&[&["a", "b"], &["c"], &[""]]);
+        assert!(!remove_row(&mut r, 0));
+        assert!(remove_row(&mut r, 1));
+        assert_eq!(r, rows(&[&["a", "b"], &["c"]]));
+        let mut r = rows(&[&["a"], &["", "b"]]);
+        assert!(remove_row(&mut r, 0));
+        assert_eq!(r, rows(&[&["a", "b"]]));
+    }
+
+    #[test]
+    fn cells_change_without_losing_widgets() {
+        let mut r = rows(&[&["", "a", "", "b"]]);
+        assert!(!set_cells(&mut r, 0, 1));
+        assert!(set_cells(&mut r, 0, 2));
+        assert_eq!(r, rows(&[&["a", "b"]]));
+        assert!(!set_cells(&mut r, 0, MAX_CELLS + 1));
+        add_row(&mut r, 0, 1);
+        assert!(move_row(&mut r, 0, 1));
+        assert_eq!(r, rows(&[&["a", "b"], &[""]]));
+    }
+
+    #[test]
+    fn a_flat_list_becomes_rows_and_a_short_row_is_padded() {
+        let names = ["a", "b", "c", "d", "e", "f", "g"];
+        let r = from_names(names);
+        assert_eq!((r.len(), r[0].cells, r[1].cells), (2, MAX_CELLS, 1));
+        let short: Container = serde_json::from_str(r#"{"cells": 3}"#).unwrap();
+        assert_eq!(short.slots().collect::<Vec<_>>(), [None, None, None]);
+    }
+}

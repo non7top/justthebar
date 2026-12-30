@@ -3,6 +3,7 @@ pub mod activity;
 pub mod buttons;
 pub mod clock;
 pub mod config;
+pub mod containers;
 pub mod drag;
 pub mod exitip;
 mod flags;
