@@ -1,6 +1,9 @@
 //! Small reads of system state for the bar widgets.
 use jtb_core::widget::{is_vpn_adapter, Network, Power};
 use windows::Win32::Globalization::{GetLocaleInfoW, LOCALE_SISO639LANGNAME};
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_APARTMENTTHREADED,
+};
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use windows::Win32::UI::Input::KeyboardAndMouse::GetKeyboardLayout;
 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
@@ -39,11 +42,123 @@ pub fn input_language() -> Option<String> {
 /// The default speakers' volume in percent and whether they are muted, or why it cannot be read.
 pub fn volume() -> Result<(u8, bool), String> {
     use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
+    let step = |what: &'static str| move |e: windows::core::Error| format!("{what}: {e}");
+    unsafe {
+        let volume: IAudioEndpointVolume = speakers()?
+            .Activate(CLSCTX_ALL, None)
+            .map_err(step("endpoint volume"))?;
+        let level = volume.GetMasterVolumeLevelScalar().map_err(step("level"))?;
+        let muted = volume.GetMute().map_err(step("mute"))?.as_bool();
+        Ok(((level * 100.0).round().clamp(0.0, 100.0) as u8, muted))
+    }
+}
+
+/// Turns the default speakers up or down by `by` of full; turning up also unmutes.
+pub fn change_volume(by: f32) -> Result<(), String> {
+    use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
+    let step = |what: &'static str| move |e: windows::core::Error| format!("{what}: {e}");
+    unsafe {
+        let volume: IAudioEndpointVolume = speakers()?
+            .Activate(CLSCTX_ALL, None)
+            .map_err(step("endpoint volume"))?;
+        let level = volume.GetMasterVolumeLevelScalar().map_err(step("level"))?;
+        volume
+            .SetMasterVolumeLevelScalar((level + by).clamp(0.0, 1.0), std::ptr::null())
+            .map_err(step("set level"))?;
+        if by > 0.0 {
+            volume
+                .SetMute(false, std::ptr::null())
+                .map_err(step("unmute"))?;
+        }
+    }
+    Ok(())
+}
+
+/// Turns the mixer volume of the programs that `plays` picks by executable name or app id.
+/// Returns how many it turned, and the executables that have sound, for when it is none.
+pub fn change_app_volume(
+    by: f32,
+    plays: impl Fn(&str) -> bool,
+) -> Result<(usize, Vec<String>), String> {
+    use windows::core::Interface;
+    use windows::Win32::Media::Audio::{
+        IAudioSessionControl2, IAudioSessionManager2, ISimpleAudioVolume,
+    };
+    let step = |what: &'static str| move |e: windows::core::Error| format!("{what}: {e}");
+    let mut turned = 0;
+    let mut heard = Vec::new();
+    unsafe {
+        let manager: IAudioSessionManager2 = speakers()?
+            .Activate(CLSCTX_ALL, None)
+            .map_err(step("session manager"))?;
+        let sessions = manager.GetSessionEnumerator().map_err(step("sessions"))?;
+        for i in 0..sessions.GetCount().map_err(step("session count"))? {
+            let Ok(session) = sessions.GetSession(i) else {
+                continue;
+            };
+            let Ok(process) = session
+                .cast::<IAudioSessionControl2>()
+                .and_then(|s| s.GetProcessId())
+            else {
+                continue;
+            };
+            let (exe, app) = process_names(process);
+            if !plays(&exe) && !app.as_deref().is_some_and(&plays) {
+                heard.push(exe);
+                continue;
+            }
+            let volume: ISimpleAudioVolume = session.cast().map_err(step("session volume"))?;
+            let level = volume.GetMasterVolume().map_err(step("level"))?;
+            volume
+                .SetMasterVolume((level + by).clamp(0.0, 1.0), std::ptr::null())
+                .map_err(step("set level"))?;
+            if by > 0.0 {
+                volume
+                    .SetMute(false, std::ptr::null())
+                    .map_err(step("unmute"))?;
+            }
+            turned += 1;
+        }
+    }
+    Ok((turned, heard))
+}
+
+/// A process's executable name, and its app id when it is a packaged app.
+fn process_names(process: u32) -> (String, Option<String>) {
+    use windows::core::PWSTR;
+    use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS};
+    use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
+    use windows::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    let mut names = (String::new(), None);
+    unsafe {
+        let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process) else {
+            return names;
+        };
+        let mut buffer = [0u16; 520];
+        let mut len = buffer.len() as u32;
+        let name = PWSTR(buffer.as_mut_ptr());
+        if QueryFullProcessImageNameW(handle, PROCESS_NAME_WIN32, name, &mut len).is_ok() {
+            let path = String::from_utf16_lossy(&buffer[..len as usize]);
+            names.0 = path.rsplit('\\').next().unwrap_or_default().to_string();
+        }
+        let mut len = buffer.len() as u32;
+        let id = PWSTR(buffer.as_mut_ptr());
+        if GetApplicationUserModelId(handle, &mut len, Some(id)) == ERROR_SUCCESS && len > 0 {
+            // The length counts the terminating null.
+            names.1 = Some(String::from_utf16_lossy(&buffer[..len as usize - 1]));
+        }
+        let _ = CloseHandle(handle);
+    }
+    names
+}
+
+/// The device that plays sound by default.
+fn speakers() -> Result<windows::Win32::Media::Audio::IMMDevice, String> {
     use windows::Win32::Media::Audio::{
         eMultimedia, eRender, IMMDeviceEnumerator, MMDeviceEnumerator,
-    };
-    use windows::Win32::System::Com::{
-        CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_APARTMENTTHREADED,
     };
     let step = |what: &'static str| move |e: windows::core::Error| format!("{what}: {e}");
     unsafe {
@@ -51,15 +166,9 @@ pub fn volume() -> Result<(u8, bool), String> {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let enumerator: IMMDeviceEnumerator =
             CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).map_err(step("enumerator"))?;
-        let device = enumerator
+        enumerator
             .GetDefaultAudioEndpoint(eRender, eMultimedia)
-            .map_err(step("default device"))?;
-        let volume: IAudioEndpointVolume = device
-            .Activate(CLSCTX_ALL, None)
-            .map_err(step("endpoint volume"))?;
-        let level = volume.GetMasterVolumeLevelScalar().map_err(step("level"))?;
-        let muted = volume.GetMute().map_err(step("mute"))?.as_bool();
-        Ok(((level * 100.0).round().clamp(0.0, 100.0) as u8, muted))
+            .map_err(step("default device"))
     }
 }
 

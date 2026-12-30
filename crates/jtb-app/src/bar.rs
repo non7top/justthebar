@@ -36,9 +36,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetTimer, SetWindowPos, ShowWindow, HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, MA_NOACTIVATE,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_SHOWNOACTIVATE, WM_ACTIVATE, WM_CAPTURECHANGED,
     WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
-    WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SIZE,
-    WM_TIMER, WM_WINDOWPOSCHANGED, WNDCLASSW, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_POPUP,
+    WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONDOWN,
+    WM_RBUTTONUP, WM_SIZE, WM_TIMER, WM_WINDOWPOSCHANGED, WNDCLASSW, WS_EX_NOREDIRECTIONBITMAP,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 use crate::{log, reveal};
@@ -2231,6 +2231,23 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                             crate::context_menu(bar_ref(hwnd), index, hwnd);
                         }
                         Hit::Nothing | Hit::Clock => crate::bar_menu(hwnd),
+                    }
+                }
+                LRESULT(0)
+            }
+            WM_MOUSEWHEEL => {
+                if let Some(bar) = bar {
+                    let notches = f32::from((wparam.0 >> 16) as u16 as i16) / 120.0;
+                    // The wheel's position is on the screen, unlike that of the buttons.
+                    let (x, y) = point_of(lparam);
+                    let mut at = POINT { x, y };
+                    let _ = ScreenToClient(hwnd, &mut at);
+                    let local = (at.y as u16 as usize) << 16 | at.x as u16 as usize;
+                    if let Hit::Tray(at) = hit_at(hwnd, bar, LPARAM(local as isize)) {
+                        if crate::is_widget_cell(at) && crate::wheel_widget(at, notches) {
+                            crate::refresh_widgets();
+                            invalidate_all();
+                        }
                     }
                 }
                 LRESULT(0)

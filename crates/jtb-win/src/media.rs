@@ -26,6 +26,8 @@ pub struct Playing {
     pub title: String,
     pub artist: String,
     pub paused: bool,
+    /// The player, as Windows names it.
+    pub app: String,
     /// Premultiplied BGRA, `ART` pixels square; the same allocation while it does not change.
     pub art: Option<Arc<Vec<u8>>>,
 }
@@ -128,6 +130,10 @@ fn read(session: &Session, before: Option<&Playing>, reads: &mut u8) -> Option<P
         title,
         artist,
         paused: status.is_ok_and(|s| s != PlaybackStatus::Playing),
+        app: session
+            .SourceAppUserModelId()
+            .map(|id| String::from_utf16_lossy(&id))
+            .unwrap_or_default(),
         art,
     })
 }

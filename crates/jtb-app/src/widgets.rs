@@ -67,6 +67,20 @@ pub trait Widget {
     fn click(&mut self) -> Option<Action> {
         None
     }
+    /// The picture that takes the icon's place while the pointer is on the widget.
+    fn hover_picture(&mut self) -> Option<Arc<Icon>> {
+        None
+    }
+    /// Whose volume the mouse wheel turns over the widget.
+    fn wheel(&self) -> Option<VolumeOf> {
+        None
+    }
+}
+
+pub enum VolumeOf {
+    Speakers,
+    /// The player, as Windows names it.
+    App(String),
 }
 
 static THRONE_OPTIONS: [OptionSpec; 2] = [
@@ -160,6 +174,10 @@ impl Widget for Volume {
 
     fn click(&mut self) -> Option<Action> {
         Some(Action::QuickSettings)
+    }
+
+    fn wheel(&self) -> Option<VolumeOf> {
+        Some(VolumeOf::Speakers)
     }
 }
 
@@ -391,6 +409,21 @@ impl Widget for Media {
         media::send(media::Command::Toggle);
         None
     }
+
+    fn hover_picture(&mut self) -> Option<Arc<Icon>> {
+        let playing = media::playing()?;
+        let cover = playing.art.as_ref().map(|art| art.as_slice());
+        Some(Arc::new(Icon {
+            id: crate::next_icon_id(),
+            width: media::ART,
+            height: media::ART,
+            bgra: jtb_core::media::marked_cover(cover, media::ART, playing.paused),
+        }))
+    }
+
+    fn wheel(&self) -> Option<VolumeOf> {
+        media::playing().map(|p| VolumeOf::App(p.app))
+    }
 }
 
 /// The widget of an empty container cell.
@@ -432,6 +465,7 @@ struct Shown {
     label_width: f32,
     /// The id of the widget's own picture, when that is the symbol.
     picture: Option<u64>,
+    hover: Option<Arc<Icon>>,
 }
 
 struct Cell {
@@ -474,7 +508,7 @@ fn centering_glyph(symbol: &str) -> &str {
     }
 }
 
-fn show(state: WidgetState, picture: Option<Arc<Icon>>) -> Shown {
+fn show(state: WidgetState, picture: Option<Arc<Icon>>, hover: Option<Arc<Icon>>) -> Shown {
     let symbol = match &state.icon {
         Some(icon) => {
             let bitmap = widgeticon::render(icon);
@@ -501,6 +535,7 @@ fn show(state: WidgetState, picture: Option<Arc<Icon>>) -> Shown {
     Shown {
         picture: picture.as_ref().map(|icon| icon.id),
         symbol: picture.or(symbol),
+        hover,
         label: draw(
             TEXT_FONT,
             &state.label,
@@ -647,7 +682,8 @@ fn refresh_where(wanted: impl Fn(&dyn Widget) -> bool) -> bool {
             }
             changed = true;
             let tooltip = cell.shown.as_ref().map(|s| s.state.tooltip.clone());
-            cell.shown = state.map(|state| show(state, picture));
+            let hover = cell.widget.hover_picture();
+            cell.shown = state.map(|state| show(state, picture, hover));
             // What plays is nobody's business in the log.
             if cell.widget.name() == "media" {
                 continue;
@@ -718,7 +754,10 @@ pub fn bar_views(shown: &[usize], hovered: Option<usize>) -> Vec<WidgetView> {
                 let hovered = hovered == Some(at);
                 match &cell.shown {
                     Some(shown) => WidgetView {
-                        symbol: shown.symbol.clone(),
+                        symbol: match &shown.hover {
+                            Some(hover) if hovered && !outlined => Some(Arc::clone(hover)),
+                            _ => shown.symbol.clone(),
+                        },
                         label: shown.state.label.clone(),
                         detail: shown.state.detail.clone(),
                         row,
@@ -777,6 +816,36 @@ pub fn tooltip(at: usize) -> Option<String> {
         let shown = cell.shown.as_ref()?.state.tooltip.clone();
         Some(cell.widget.tooltip().unwrap_or(shown))
     })
+}
+
+/// A turn of the mouse wheel over the `at`th shown widget, in notches, away from the user
+/// being positive. True when it turned a volume.
+pub fn wheel(at: usize, notches: f32) -> bool {
+    /// What Windows' own volume keys step by.
+    const STEP: f32 = 0.02;
+    let of = CELLS.with_borrow_mut(|cells| nth_shown(cells, at).and_then(|c| c.widget.wheel()));
+    let by = notches * STEP;
+    let turned = match of {
+        Some(VolumeOf::Speakers) => system::change_volume(by),
+        Some(VolumeOf::App(app)) => {
+            system::change_app_volume(by, |name| {
+                // A packaged app is matched by its whole id, others by their executable.
+                name == app || jtb_core::media::plays_for(&app, name)
+            })
+            .map(|(turned, heard)| {
+                if turned == 0 {
+                    crate::log(&format!(
+                        "widgets: no sound of player {app:?} among {heard:?}"
+                    ));
+                }
+            })
+        }
+        None => return false,
+    };
+    if let Err(e) = turned {
+        crate::log(&format!("widgets: volume not changed: {e}"));
+    }
+    true
 }
 
 /// A left click on the `at`th shown widget.
