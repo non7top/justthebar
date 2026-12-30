@@ -386,15 +386,22 @@ pub fn throne_state(status: &throne::Status) -> Option<WidgetState> {
         .map(|outbound| {
             outbound == throne::PROXY && status.profile_type.as_deref() != Some("direct")
         });
-    // Without the default route, what is connected are the endpoints beside the profile.
-    let endpoints = status
-        .routing
-        .as_ref()
-        .filter(|r| through == Some(false) && !r.endpoint_names.is_empty())
-        .map(|r| r.endpoint_names.join(", "));
-    let label = endpoints
-        .or_else(|| status.profile.clone())
-        .unwrap_or_else(|| "Throne".to_string());
+    // Endpoints run beside the profile; without the default route they are all that is connected.
+    let mut names: Vec<&str> = status.profile.as_deref().into_iter().collect();
+    if let Some(routing) = status.routing.as_ref() {
+        if through == Some(false) && !routing.endpoint_names.is_empty() {
+            names.clear();
+        }
+        for name in &routing.endpoint_names {
+            if !names.contains(&name.as_str()) {
+                names.push(name);
+            }
+        }
+    }
+    let label = match names.join(" + ") {
+        joined if joined.is_empty() => "Throne".to_string(),
+        joined => joined,
+    };
     let detail = match (running, status.tun, status.system_proxy, through) {
         (false, ..) => format!("{}...", status.state),
         (true, false, false, _) | (true, _, _, Some(false)) => "default gw: no".to_string(),
@@ -564,6 +571,8 @@ mod tests {
         overlay.routing.as_mut().unwrap().endpoint_names = vec!["lab".to_string()];
         let state = throne_state(&overlay).unwrap();
         assert_eq!(state.label, "lab");
+        overlay.routing.as_mut().unwrap().default_outbound = Some(throne::PROXY);
+        assert_eq!(throne_state(&overlay).unwrap().label, "de + lab");
         let mut placeholder = status("running", true, Some(throne::PROXY));
         placeholder.profile_type = Some("direct".to_string());
         assert_eq!(throne_state(&placeholder).unwrap().detail, "default gw: no");

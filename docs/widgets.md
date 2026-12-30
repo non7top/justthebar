@@ -30,7 +30,7 @@ off by default), right click the `vpn` widget and paste the key there. In `jtb.j
 ```
 
 While Throne has a profile running, the row shows its name and whether unmatched traffic goes through it (`default gw:
-yes` needs Tun on and a routing profile whose default outbound is the proxy), and a click does nothing. When unmatched traffic does not go through the profile, the row names the routing profile's VPN endpoints instead, if it has any. Only the status is read, from `127.0.0.1`.
+yes` needs Tun on and a routing profile whose default outbound is the proxy), and a click does nothing. The routing profile's VPN endpoints are named after the profile (`main + office`), or on their own when unmatched traffic does not go through the profile. Only the status is read, from `127.0.0.1`.
 
 Planned: a calendar on the clock, memory and CPU, weather.
 
