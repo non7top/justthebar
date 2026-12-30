@@ -77,7 +77,7 @@ jobs:
           path: dist
 
       - name: Package like make deploy
-        run: zip -j "prybar-$TAG-windows-x64.zip" dist/prybar.exe dist/prybar_hook.dll scripts/*.cmd scripts/prybar.json
+        run: zip -j "prybar-$TAG-windows-x64.zip" dist/prybar.exe dist/prybar_hook.dll scripts/*.cmd scripts/prybar.json LICENSE NOTICE
 
       - name: Install NSIS
         run: |
