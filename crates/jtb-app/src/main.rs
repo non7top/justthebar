@@ -615,8 +615,11 @@ fn poll_config() {
         state.config_mtime = now;
         match loaded {
             Ok(config) if config != state.config => {
+                let mut rest = state.config.clone();
+                rest.widgets.clone_from(&config.widgets);
+                let widgets_only = rest == config;
                 state.config = config;
-                Some(())
+                Some(widgets_only)
             }
             Ok(_) => None,
             Err(e) => {
@@ -625,11 +628,16 @@ fn poll_config() {
             }
         }
     });
-    if changed.is_some() {
-        log("config reloaded");
-        if let Some((config, force)) = current_settings() {
-            apply(&config, force);
-        }
+    let Some(widgets_only) = changed else {
+        return;
+    };
+    log("config reloaded");
+    if widgets_only {
+        // `apply` would destroy and recreate every bar.
+        widgets::rebuild(&current_config().widgets);
+        bar::invalidate_all();
+    } else if let Some((config, force)) = current_settings() {
+        apply(&config, force);
     }
 }
 
