@@ -19,7 +19,7 @@ mod widgets;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{mpsc, Arc, OnceLock};
 use std::time::SystemTime;
 
@@ -2718,8 +2718,8 @@ fn main() -> Result<()> {
         args.restore_explorer
     ));
     // Not before the returns above: a running older version still reads the old names.
-    if let Some(dir) = exe_sibling("").as_deref().and_then(Path::parent) {
-        for failed in jtb_core::oldfiles::rename(dir) {
+    if let Ok(exe) = std::env::current_exe() {
+        for failed in jtb_core::oldfiles::rename(&exe) {
             log(&failed);
         }
     }

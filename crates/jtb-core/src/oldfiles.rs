@@ -8,9 +8,12 @@ const RENAMED: [(&str, &str); 3] = [
     ("jtb.windows.json", "prybar.windows.json"),
 ];
 
-/// Gives the old files in `dir` their new names, never over a file that is already there.
+/// Gives the old files beside `exe` their new names, never over a file that is already there.
 /// Returns what could not be renamed.
-pub fn rename(dir: &Path) -> Vec<String> {
+pub fn rename(exe: &Path) -> Vec<String> {
+    let Some(dir) = exe.parent() else {
+        return Vec::new();
+    };
     RENAMED
         .iter()
         .filter_map(|(old, new)| {
@@ -39,7 +42,7 @@ mod tests {
         std::fs::write(dir.join("jtb.state.json"), "old").unwrap();
         std::fs::write(dir.join("prybar.state.json"), "new").unwrap();
 
-        assert!(rename(&dir).is_empty());
+        assert!(rename(&dir.join("prybar.exe")).is_empty());
 
         assert_eq!(read("prybar.json").as_deref(), Some("mine"));
         assert_eq!(read("jtb.json"), None);
