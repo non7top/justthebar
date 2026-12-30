@@ -72,7 +72,7 @@ fn flag(country: [u8; 2], dim: bool) -> Bitmap {
     let (width, height, mut rgba) =
         picture.unwrap_or_else(|| (32, 24, [128, 128, 128, 255].repeat(32 * 24)));
     let strength = if dim { 64 } else { 255 };
-    for pixel in rgba.chunks_exact_mut(4) {
+    for pixel in rgba.as_chunks_mut::<4>().0 {
         let alpha = u16::from(pixel[3]) * strength / 255;
         let scaled = |c: u8| (u16::from(c) * alpha / 255) as u8;
         let (r, g, b) = (scaled(pixel[0]), scaled(pixel[1]), scaled(pixel[2]));

@@ -234,7 +234,7 @@ impl Widget for ExitFlag {
             self.seen = Some(now.clone());
         }
         let dim = self.changed.is_some_and(|at| {
-            at.elapsed() < BLINK && (at.elapsed().as_millis() / BLINK_HALF_MS) % 2 == 0
+            at.elapsed() < BLINK && (at.elapsed().as_millis() / BLINK_HALF_MS).is_multiple_of(2)
         });
         Some(widget::exit_state(exit.as_ref(), dim))
     }
