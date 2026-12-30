@@ -741,24 +741,31 @@ pub fn over_bar(point: POINT) -> bool {
     window_under(point).is_some()
 }
 
-/// The screen rectangles of the cells from `first` on of the bar under `point`, and whether that
-/// bar lies across the screen.
-pub fn slot_rects(point: POINT, first: usize) -> Option<(Vec<Rect>, bool)> {
+/// The config index of the bar under a point of the screen.
+pub fn bar_at(point: POINT) -> Option<usize> {
+    window_under(point).map(|(hwnd, _)| bar_index(hwnd))
+}
+
+/// The bar under `point`, the screen rectangles of its container cells in order, and whether it
+/// lies across the screen.
+pub fn slot_rects(point: POINT) -> Option<(usize, Vec<Rect>, bool)> {
     let (hwnd, bar) = window_under(point)?;
+    let index = bar_index(hwnd);
+    let first = crate::first_slot_cell();
     let origin = bar_screen_origin(hwnd);
     let (x, y) = (origin.x as f32, origin.y as f32);
-    let rects: Vec<Rect> = layout_of(hwnd, bar)
-        .tray
-        .iter()
-        .skip(first)
-        .map(|c| Rect {
+    let rects = crate::bar_cells(index)
+        .into_iter()
+        .zip(layout_of(hwnd, bar).tray)
+        .filter(|&(at, _)| at >= first)
+        .map(|(_, c)| Rect {
             left: c.left + x,
             top: c.top + y,
             right: c.right + x,
             bottom: c.bottom + y,
         })
         .collect();
-    (!rects.is_empty()).then(|| (rects, bar.edge().is_horizontal()))
+    Some((index, rects, bar.edge().is_horizontal()))
 }
 
 /// The pointer's place on the screen for a mouse message of the bar.
@@ -771,21 +778,19 @@ fn screen_point(hwnd: HWND, lparam: LPARAM) -> POINT {
     }
 }
 
-/// Whether the point is within the block of container cells, gaps included.
-fn over_widgets(hwnd: HWND, bar: AppBar, lparam: LPARAM) -> bool {
-    let (x, y) = point_of(lparam);
-    let (x, y) = (x as f32, y as f32);
-    let cells = layout_of(hwnd, bar).tray;
-    let block = cells
-        .iter()
-        .skip(crate::first_slot_cell())
-        .copied()
-        .reduce(|a, b| Rect {
-            left: a.left.min(b.left),
-            top: a.top.min(b.top),
-            right: a.right.max(b.right),
-            bottom: a.bottom.max(b.bottom),
-        });
+/// Whether the point of a mouse message is within some bar's block of container cells.
+fn over_widgets(hwnd: HWND, lparam: LPARAM) -> bool {
+    let point = screen_point(hwnd, lparam);
+    let Some((_, cells, _)) = slot_rects(point) else {
+        return false;
+    };
+    let block = cells.into_iter().reduce(|a, b| Rect {
+        left: a.left.min(b.left),
+        top: a.top.min(b.top),
+        right: a.right.max(b.right),
+        bottom: a.bottom.max(b.bottom),
+    });
+    let (x, y) = (point.x as f32, point.y as f32);
     block.is_some_and(|b| x >= b.left && x < b.right && y >= b.top && y < b.bottom)
 }
 
@@ -1418,7 +1423,9 @@ fn hit_at(hwnd: HWND, bar: AppBar, lparam: LPARAM) -> Hit {
     let (x, y) = (bx as f32, by as f32);
     let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
     let layout = layout_of(hwnd, bar);
-    if let Some(at) = hit_test(&layout.tray, x, y) {
+    let cell = hit_test(&layout.tray, x, y)
+        .and_then(|at| crate::bar_cells(bar_index(hwnd)).get(at).copied());
+    if let Some(at) = cell {
         Hit::Tray(at)
     } else if let Some(at) = hit_row(hwnd, bar, &layout.rows, x, y) {
         Hit::Button(at)
@@ -1446,7 +1453,10 @@ fn show_tray_tip(hwnd: HWND, bar: AppBar, at: usize) {
         jtb_win::tooltip::hide();
         return;
     };
-    let Some(cell) = layout_of(hwnd, bar).tray.get(at).copied() else {
+    let local = crate::bar_cells(bar_index(hwnd))
+        .iter()
+        .position(|&c| c == at);
+    let Some(cell) = local.and_then(|i| layout_of(hwnd, bar).tray.get(i).copied()) else {
         return;
     };
     let origin = bar_screen_origin(hwnd);
@@ -2067,7 +2077,7 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                             // Containers drop what their preview shows.
                             _ if widget_dragging && crate::has_containers() => {
                                 let placed = crate::drag_end();
-                                if !placed && crate::editing() && !over_widgets(hwnd, bar, lparam) {
+                                if !placed && crate::editing() && !over_widgets(hwnd, lparam) {
                                     crate::drag_off(from);
                                 }
                             }

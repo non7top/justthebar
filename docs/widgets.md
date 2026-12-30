@@ -52,6 +52,9 @@ Rows of 1 to 6 equal cells for the widgets on the bar. When `jtb.json` has any, 
 ]
 ```
 
+A row with `"bar": 1` is on the second bar of `bars` (counting from 0); without it the row is on the
+bar with the notification area. Rows and widgets can be dragged onto any bar.
+
 `null` leaves a cell empty and a name may appear more than once. A widget takes the richest form its
 cell holds: icon and text side by side, the text under the icon, or the icon alone. All rows on a
 side bar are equally tall, and a widget grows with its cell. While something is dragged the cells are

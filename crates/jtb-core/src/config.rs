@@ -519,6 +519,14 @@ impl Config {
                 config.bars.len()
             ));
         }
+        if let Some(bar) = config.containers.iter().filter_map(|c| c.bar).max() {
+            if bar >= config.bars.len() {
+                return Err(format!(
+                    "a container is on bar {bar} but there are only {} bars",
+                    config.bars.len()
+                ));
+            }
+        }
         for bar in &config.bars {
             if bar.size == 0 || bar.size > 1000 {
                 return Err(format!("bar size must be 1..1000, got {}", bar.size));

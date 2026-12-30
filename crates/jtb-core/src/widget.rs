@@ -67,6 +67,10 @@ pub const SIDE_THICK: f32 = 28.0;
 pub const STACKED_THICK: f32 = PAD + ICON + 1.0 + LABEL_LINE + PAD;
 /// Thickness of the row of a widget with two lines of text.
 pub const LINE_THICK: f32 = 2.0 * LABEL_LINE + 2.0 * PAD;
+/// A cell with two lines under its icon.
+pub const STACKED_LINES_THICK: f32 = STACKED_THICK + LABEL_LINE;
+/// The narrowest cell worth two lines; longer ones are cut short.
+pub const MIN_LINES_WIDTH: f32 = 70.0;
 
 /// How long a widget is along the bar in each layout: icon and label side by side, the label under
 /// the icon, and the icon alone (a text-only widget keeps its text).
@@ -90,7 +94,7 @@ pub fn sizes(state: &WidgetState, label_width: f32) -> WidgetSizes {
         let own = ICON + GAP + label_width + SLACK + 2.0 * PAD;
         return WidgetSizes {
             side: own,
-            stacked: own,
+            stacked: (label_width + SLACK).max(ICON) + 2.0 * PAD,
             compact: own,
         };
     }

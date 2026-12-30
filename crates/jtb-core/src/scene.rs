@@ -493,6 +493,9 @@ const MAX_CELL_FACTOR: f32 = 1.6;
 fn cell_factor(cell: Rect, scale: f32, tier: WidgetTier, view: &WidgetView) -> f32 {
     let (length, height) = match tier {
         WidgetTier::SideBySide => (view.sizes.side, view.icon_size + 2.0 * widget::PAD),
+        WidgetTier::Stacked if !view.detail.is_empty() => {
+            (view.sizes.stacked, widget::STACKED_LINES_THICK)
+        }
         WidgetTier::Stacked => (view.sizes.stacked, widget::STACKED_THICK),
         WidgetTier::GlyphOnly => (view.sizes.compact, view.icon_size + 2.0 * widget::PAD),
     };
@@ -669,6 +672,41 @@ pub fn build_scene_with_widgets(
             }
             continue;
         };
+        if !view.detail.is_empty() && tier == WidgetTier::Stacked && view.row.is_some() {
+            let size = widget::ICON * scale;
+            let line = widget::LABEL_LINE * scale;
+            let height = size + scale + 2.0 * line;
+            let top = (cell.top + cell.bottom - height) / 2.0;
+            let left = (cell.left + cell.right - size) / 2.0;
+            icons.push(IconDraw {
+                rect: Rect {
+                    left,
+                    top,
+                    right: left + size,
+                    bottom: top + size,
+                },
+                icon: Arc::clone(symbol),
+                opacity: 1.0,
+            });
+            for (i, text) in [&view.label, &view.detail].into_iter().enumerate() {
+                let top = top + size + scale + i as f32 * line;
+                labels.push(Label {
+                    rect: Rect {
+                        top,
+                        bottom: top + line,
+                        ..*cell
+                    },
+                    text: text.clone(),
+                    color: white,
+                    align: Align::Center,
+                    font_scale: 1.0,
+                    scroll_x: 0.0,
+                    opacity: 1.0,
+                    button: None,
+                });
+            }
+            continue;
+        }
         if !view.detail.is_empty() && tier != WidgetTier::GlyphOnly {
             let size = widget::ICON * scale;
             let left = cell.left + widget::PAD * scale;
