@@ -23,6 +23,7 @@ pub mod throne;
 pub mod tray;
 pub mod traypacket;
 pub mod usage;
+pub mod weather;
 pub mod widget;
 pub mod widgeticon;
 

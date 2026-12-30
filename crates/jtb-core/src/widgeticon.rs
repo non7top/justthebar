@@ -32,6 +32,18 @@ pub struct UsageBar {
     pub stale: bool,
 }
 
+/// What the weather icon draws.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sky {
+    Clear,
+    PartlyCloudy,
+    Cloudy,
+    Fog,
+    Rain,
+    Snow,
+    Thunder,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WidgetIcon {
     /// Four thin bars, one per limit; none is an empty track.
@@ -45,6 +57,8 @@ pub enum WidgetIcon {
     Memory { ram: u8, vram: Option<u8> },
     /// A country's flag; `dim` is the dark half of a blink.
     Flag { country: [u8; 2], dim: bool },
+    /// The condition; `night` puts a moon for the sun, `stale` fades it.
+    Weather { sky: Sky, night: bool, stale: bool },
 }
 
 impl WidgetIcon {
@@ -52,7 +66,7 @@ impl WidgetIcon {
     pub fn aspect(&self) -> f32 {
         match self {
             WidgetIcon::Battery { .. } => BATTERY_WIDTH / GRID,
-            WidgetIcon::Volume { .. } => 1.0,
+            WidgetIcon::Volume { .. } | WidgetIcon::Weather { .. } => 1.0,
             WidgetIcon::Memory { .. } => MEMORY_WIDTH / GRID,
             WidgetIcon::Usage { .. } => USAGE_WIDTH / GRID,
             WidgetIcon::Flag { .. } => 4.0 / 3.0,
@@ -75,7 +89,7 @@ pub fn render(icon: &WidgetIcon) -> Bitmap {
         WidgetIcon::Battery { .. } => BATTERY_WIDTH,
         WidgetIcon::Memory { .. } => MEMORY_WIDTH,
         WidgetIcon::Usage { .. } => USAGE_WIDTH,
-        WidgetIcon::Volume { .. } | WidgetIcon::Flag { .. } => GRID,
+        WidgetIcon::Volume { .. } | WidgetIcon::Flag { .. } | WidgetIcon::Weather { .. } => GRID,
     };
     let mut canvas = Canvas::new(width);
     match icon {
@@ -83,6 +97,7 @@ pub fn render(icon: &WidgetIcon) -> Bitmap {
         WidgetIcon::Volume { level, muted } => volume(&mut canvas, *level, *muted),
         WidgetIcon::Memory { ram, vram } => memory(&mut canvas, *ram, *vram),
         WidgetIcon::Usage { bars } => usage(&mut canvas, bars),
+        WidgetIcon::Weather { sky, night, stale } => weather(&mut canvas, *sky, *night, *stale),
         WidgetIcon::Flag { .. } => unreachable!("a flag is decoded, not drawn"),
     }
     canvas.into_bitmap()
@@ -230,6 +245,82 @@ fn memory(canvas: &mut Canvas, ram: u8, vram: Option<u8>) {
         let end = MEMORY_WIDTH * f32::from(used.min(100)) / 100.0;
         if end > 0.0 {
             canvas.paint(color, 1.0, &rrect(0.0, top, end, bottom, 2.0));
+        }
+    }
+}
+
+const CLOUD: Color = [0.82, 0.85, 0.90];
+
+fn disc(x: f32, y: f32, r: f32) -> impl Fn(f32, f32) -> bool {
+    rrect(x - r, y - r, x + r, y + r, r)
+}
+
+/// The sun, or a crescent at night, `size` of a full one around (`x`, `y`).
+fn sun(canvas: &mut Canvas, x: f32, y: f32, size: f32, night: bool, alpha: f32) {
+    if night {
+        canvas.paint(CLOUD, alpha, &disc(x, y, 11.0 * size));
+        canvas.erase(&disc(x + 6.0 * size, y - 4.0 * size, 9.5 * size));
+        return;
+    }
+    canvas.paint(YELLOW, alpha, &disc(x, y, 7.5 * size));
+    for ray in 0..8u8 {
+        let (sin, cos) = (f32::from(ray) * std::f32::consts::FRAC_PI_4).sin_cos();
+        let at = |r: f32| (x + cos * r * size, y + sin * r * size);
+        canvas.paint(YELLOW, alpha, &segment(at(10.5), at(14.0), 1.5 * size));
+    }
+}
+
+/// A cloud 28 units wide with its flat base at `bottom`.
+fn cloud(canvas: &mut Canvas, bottom: f32, color: Color, alpha: f32) {
+    let base = rrect(2.0, bottom - 11.0, 30.0, bottom, 5.5);
+    let (left, right) = (
+        disc(12.0, bottom - 10.0, 7.0),
+        disc(20.5, bottom - 9.0, 6.0),
+    );
+    canvas.paint(color, alpha, &|x, y| {
+        base(x, y) || left(x, y) || right(x, y)
+    });
+}
+
+fn weather(canvas: &mut Canvas, sky: Sky, night: bool, stale: bool) {
+    let alpha = if stale { 0.45 } else { 1.0 };
+    match sky {
+        Sky::Clear => sun(canvas, 16.0, 16.0, 1.0, night, alpha),
+        Sky::PartlyCloudy => {
+            sun(canvas, 20.0, 12.0, 0.8, night, alpha);
+            cloud(canvas, 28.0, CLOUD, alpha);
+        }
+        Sky::Cloudy => cloud(canvas, 25.0, CLOUD, alpha),
+        Sky::Fog => {
+            cloud(canvas, 19.0, CLOUD, alpha);
+            for y in [23.0, 28.0] {
+                canvas.paint(CLOUD, alpha, &segment((5.0, y), (27.0, y), 1.4));
+            }
+        }
+        Sky::Rain => {
+            cloud(canvas, 20.0, CLOUD, alpha);
+            for x in [10.0, 17.0, 24.0] {
+                canvas.paint(BLUE, alpha, &segment((x, 23.0), (x - 3.0, 29.0), 1.6));
+            }
+        }
+        Sky::Snow => {
+            cloud(canvas, 20.0, CLOUD, alpha);
+            for (x, y) in [(8.0, 24.0), (16.0, 28.0), (24.0, 24.0)] {
+                canvas.paint(WHITE, alpha, &disc(x, y, 2.4));
+            }
+        }
+        Sky::Thunder => {
+            cloud(canvas, 20.0, CLOUD, alpha);
+            let bolt = [
+                (15.0, 17.0),
+                (10.0, 26.0),
+                (15.0, 25.0),
+                (13.0, 32.0),
+                (22.0, 22.0),
+                (17.0, 23.0),
+                (20.0, 17.0),
+            ];
+            canvas.paint(YELLOW, alpha, &polygon(&bolt));
         }
     }
 }
@@ -534,6 +625,22 @@ mod tests {
         assert_eq!(lit.bgra[3], 255);
         assert_eq!(flag(*b"de", true).bgra[3], 64);
         assert_eq!(flag(*b"zz", false).bgra[..4], [128, 128, 128, 255]);
+    }
+
+    #[test]
+    fn the_weather_icon_follows_the_sky_and_fades_when_stale() {
+        let icon = |sky, night, stale| render(&WidgetIcon::Weather { sky, night, stale });
+        assert_eq!(
+            rgb_at(&icon(Sky::Clear, false, false), 16.0, 16.0),
+            [252, 214, 23]
+        );
+        assert_eq!(alpha_at(&icon(Sky::Clear, true, false), 20.0, 13.0), 0);
+        assert_eq!(
+            rgb_at(&icon(Sky::Rain, false, false), 15.5, 26.0),
+            [51, 140, 255]
+        );
+        assert_eq!(alpha_at(&icon(Sky::Cloudy, false, false), 16.0, 20.0), 255);
+        assert!(alpha_at(&icon(Sky::Cloudy, false, true), 16.0, 20.0) < 128);
     }
 
     #[test]

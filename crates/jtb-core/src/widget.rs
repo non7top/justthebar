@@ -74,6 +74,7 @@ impl WidgetState {
             Some(WidgetIcon::Memory { .. }) => ICON,
             Some(WidgetIcon::Usage { .. }) => VOLUME_ICON,
             Some(WidgetIcon::Flag { .. }) => FLAG_ICON,
+            Some(WidgetIcon::Weather { .. }) => VOLUME_ICON,
             None => ICON,
         }
     }

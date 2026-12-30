@@ -422,6 +422,15 @@ pub struct AiUsageConfig {
     pub file: String,
 }
 
+/// Where the weather widget reads for, and how it says it.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct WeatherConfig {
+    /// Empty locates by the IP address.
+    pub place: String,
+    pub units: crate::weather::Units,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ThroneConfig {
@@ -462,6 +471,7 @@ pub struct Config {
     pub containers: Vec<Container>,
     pub throne: ThroneConfig,
     pub ai_usage: AiUsageConfig,
+    pub weather: WeatherConfig,
     pub pins: Vec<PinConfig>,
     pub groups: Vec<GroupConfig>,
     pub activity: ActivityConfig,
@@ -490,6 +500,7 @@ impl Default for Config {
             containers: Vec::new(),
             throne: ThroneConfig::default(),
             ai_usage: AiUsageConfig::default(),
+            weather: WeatherConfig::default(),
             pins: Vec::new(),
             groups: Vec::new(),
             activity: ActivityConfig::default(),

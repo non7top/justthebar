@@ -11,6 +11,7 @@ use jtb_core::icon::Icon;
 use jtb_core::scene::{StartView, WidgetView};
 use jtb_core::settings::{Kind, OptionSpec};
 use jtb_core::usage;
+use jtb_core::weather;
 use jtb_core::widget::{self, WidgetState};
 use jtb_core::widgeticon;
 use jtb_win::{glyph, media, memory, system};
@@ -565,6 +566,58 @@ impl Widget for Start {
     }
 }
 
+static WEATHER_OPTIONS: [OptionSpec; 2] = [
+    OptionSpec {
+        path: "weather.place",
+        kind: Kind::Text,
+        description: "Place, such as Paris, France (empty: found by IP address)",
+        default: "",
+    },
+    OptionSpec {
+        path: "weather.units",
+        kind: Kind::Choice(&["celsius", "fahrenheit"]),
+        description: "Units",
+        default: "celsius",
+    },
+];
+
+struct Weather;
+
+impl Widget for Weather {
+    fn name(&self) -> &'static str {
+        "weather"
+    }
+
+    fn title(&self) -> &'static str {
+        "Weather"
+    }
+
+    fn options(&self) -> &'static [OptionSpec] {
+        &WEATHER_OPTIONS
+    }
+
+    fn status(&self) -> Option<String> {
+        let place = crate::weather::last().place;
+        let place = place.map_or_else(String::new, |place| format!("Reading for {place}.\n"));
+        Some(format!(
+            "{place}Open-Meteo.com (CC BY 4.0), location by GeoJS.io."
+        ))
+    }
+
+    fn state(&mut self) -> Option<WidgetState> {
+        let config = crate::current_config().weather;
+        let view = crate::weather::current(weather::Wanted {
+            place: config.place.trim().to_string(),
+            units: config.units,
+        });
+        // Whole minutes, so that the widget is drawn again only once a minute.
+        Some(weather::weather_state(
+            &view,
+            crate::weather::now() / 60 * 60,
+        ))
+    }
+}
+
 /// The widget of an empty container cell.
 struct Empty;
 
@@ -595,6 +648,7 @@ pub fn create(name: &str) -> Option<Box<dyn Widget>> {
         "media" => Some(Box::new(Media::default())),
         "memory" => Some(Box::new(Memory::default())),
         "ai-usage" => Some(Box::new(AiUsage::default())),
+        "weather" => Some(Box::new(Weather)),
         _ => None,
     }
 }
@@ -863,8 +917,11 @@ fn refresh_where(wanted: impl Fn(&dyn Widget) -> bool) -> bool {
             let hover = cell.widget.hover_picture();
             let start = cell.widget.start();
             cell.shown = state.map(|state| show(state, picture, hover, start));
-            // What plays is nobody's business in the log, and memory use changes all the time.
-            if matches!(cell.widget.name(), "media" | "memory" | "ai-usage") {
+            // What plays and where one is stay out of the log; and memory use changes all the time.
+            if matches!(
+                cell.widget.name(),
+                "media" | "memory" | "ai-usage" | "weather"
+            ) {
                 continue;
             }
             // A blink changes only the picture.
