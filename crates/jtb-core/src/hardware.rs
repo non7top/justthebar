@@ -208,11 +208,19 @@ fn line(name: &str, temp: Option<u8>, rpm: Option<u32>) -> String {
     }
 }
 
+/// The narrow row's form of `line`: a side bar has no room for names and units.
+fn short(letter: char, temp: Option<u8>, rpm: Option<u32>) -> Option<String> {
+    let temp = temp.map(|t| format!("{t}\u{b0}"));
+    let rpm = rpm.map(|r| r.to_string());
+    let parts: Vec<String> = temp.into_iter().chain(rpm).collect();
+    (!parts.is_empty()).then(|| format!("{letter} {}", parts.join(" ")))
+}
+
 /// A gauge for the mode with the CPU and GPU under each other; none when there is nothing to show.
 pub fn hardware_state(reading: &Reading) -> Option<WidgetState> {
     let cpu = line("CPU", reading.cpu_temp, reading.cpu_rpm);
     let gpu = line("GPU", reading.gpu_temp, reading.gpu_rpm);
-    let mut lines: Vec<String> = [cpu, gpu].into_iter().filter(|l| !l.is_empty()).collect();
+    let lines: Vec<String> = [cpu, gpu].into_iter().filter(|l| !l.is_empty()).collect();
     if lines.is_empty() && reading.mode_device.is_none() {
         return None;
     }
@@ -229,12 +237,17 @@ pub fn hardware_state(reading: &Reading) -> Option<WidgetState> {
     });
     let tooltip: Vec<&str> = title.iter().chain(&lines).map(String::as_str).collect();
     let tooltip = tooltip.join("\n");
-    let mut lines = lines.drain(..);
+    let mut shorts = [
+        short('C', reading.cpu_temp, reading.cpu_rpm),
+        short('G', reading.gpu_temp, reading.gpu_rpm),
+    ]
+    .into_iter()
+    .flatten();
     Some(WidgetState {
         icon: Some(WidgetIcon::Gauge { mode }),
         symbol: String::new(),
-        label: lines.next().unwrap_or_default(),
-        detail: lines.next().unwrap_or_default(),
+        label: shorts.next().unwrap_or_default(),
+        detail: shorts.next().unwrap_or_default(),
         tooltip,
         tint: None,
         clock: None,
@@ -349,8 +362,8 @@ mod tests {
             ..Reading::default()
         };
         let state = hardware_state(&reading).unwrap();
-        assert_eq!(state.label, "CPU 54 C  2400 rpm");
-        assert_eq!(state.detail, "GPU 0 rpm");
+        assert_eq!(state.label, "C 54\u{b0} 2400");
+        assert_eq!(state.detail, "G 0");
         assert_eq!(state.tooltip, "Mode: Silent\nCPU 54 C  2400 rpm\nGPU 0 rpm");
         assert_eq!(
             state.icon,
@@ -371,7 +384,7 @@ mod tests {
         let state = hardware_state(&no_modes).unwrap();
         assert_eq!(
             (state.label.as_str(), state.detail.as_str()),
-            ("GPU 40 C", "")
+            ("G 40\u{b0}", "")
         );
         assert_eq!(state.tooltip, "GPU 40 C");
         assert_eq!(state.icon, Some(WidgetIcon::Gauge { mode: None }));
