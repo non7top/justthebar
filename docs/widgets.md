@@ -165,3 +165,6 @@ Place names for a typed place come from [GeoNames](https://www.geonames.org/). O
 API is [for non-commercial use only](https://open-meteo.com/en/terms), with fewer than 10,000 calls
 a day, so do not use this widget for commercial purposes. GeoJS's
 [terms](https://www.geojs.io/tos/) forbid excessive use.
+
+The weather pictures are from [Meteocons](https://meteocons.com) by Bas Milius (MIT, see
+`assets/weather/LICENSE`).

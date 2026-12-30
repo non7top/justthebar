@@ -210,23 +210,8 @@ const MARK: u32 = 30;
 
 /// Copies the `nth` mark of the sprite to (`x`, `y`) in grid units, one pixel for one.
 fn mark(canvas: &mut Canvas, nth: u32, x: f32, y: f32) {
-    let Ok((width, height, rgba)) = crate::startart::decode_png(MARKS_SPRITE) else {
-        return;
-    };
-    let (left, top) = ((x * SCALE) as u32, (y * SCALE) as u32);
-    for row in 0..MARK.min(height) {
-        for column in 0..MARK {
-            let from = ((row * width + nth * MARK + column) * 4) as usize;
-            let Some(&[r, g, b, a]) = rgba.get(from..from + 4) else {
-                continue;
-            };
-            let alpha = f32::from(a) / 255.0;
-            let to = ((top + row) * canvas.width + left + column) as usize;
-            if let Some(pixel) = canvas.px.get_mut(to) {
-                *pixel = [r, g, b, 255].map(|c| f32::from(c) / 255.0 * alpha);
-            }
-        }
-    }
+    let at = ((x * SCALE) as u32, (y * SCALE) as u32);
+    canvas.blit(MARKS_SPRITE, nth * MARK, MARK, at, 1.0);
 }
 
 /// Memory above and video memory below: green, yellow from 70 percent, red from 90.
@@ -249,80 +234,26 @@ fn memory(canvas: &mut Canvas, ram: u8, vram: Option<u8>) {
     }
 }
 
-const CLOUD: Color = [0.82, 0.85, 0.90];
-
-fn disc(x: f32, y: f32, r: f32) -> impl Fn(f32, f32) -> bool {
-    rrect(x - r, y - r, x + r, y + r, r)
-}
-
-/// The sun, or a crescent at night, `size` of a full one around (`x`, `y`).
-fn sun(canvas: &mut Canvas, x: f32, y: f32, size: f32, night: bool, alpha: f32) {
-    if night {
-        canvas.paint(CLOUD, alpha, &disc(x, y, 11.0 * size));
-        canvas.erase(&disc(x + 6.0 * size, y - 4.0 * size, 9.5 * size));
-        return;
-    }
-    canvas.paint(YELLOW, alpha, &disc(x, y, 7.5 * size));
-    for ray in 0..8u8 {
-        let (sin, cos) = (f32::from(ray) * std::f32::consts::FRAC_PI_4).sin_cos();
-        let at = |r: f32| (x + cos * r * size, y + sin * r * size);
-        canvas.paint(YELLOW, alpha, &segment(at(10.5), at(14.0), 1.5 * size));
-    }
-}
-
-/// A cloud 28 units wide with its flat base at `bottom`.
-fn cloud(canvas: &mut Canvas, bottom: f32, color: Color, alpha: f32) {
-    let base = rrect(2.0, bottom - 10.0, 30.0, bottom, 5.0);
-    let (left, right) = (
-        disc(10.0, bottom - 9.0, 5.5),
-        disc(19.0, bottom - 11.0, 7.5),
-    );
-    canvas.paint(color, alpha, &|x, y| {
-        base(x, y) || left(x, y) || right(x, y)
-    });
-}
-
+/// The Meteocons picture of the sky, 64 pixels square.
 fn weather(canvas: &mut Canvas, sky: Sky, night: bool, stale: bool) {
-    let alpha = if stale { 0.45 } else { 1.0 };
-    match sky {
-        Sky::Clear => sun(canvas, 16.0, 16.0, 1.0, night, alpha),
-        Sky::PartlyCloudy => {
-            sun(canvas, 20.0, 12.0, 0.8, night, alpha);
-            cloud(canvas, 28.0, CLOUD, alpha);
-        }
-        Sky::Cloudy => cloud(canvas, 25.0, CLOUD, alpha),
-        Sky::Fog => {
-            cloud(canvas, 19.0, CLOUD, alpha);
-            for y in [23.0, 28.0] {
-                canvas.paint(CLOUD, alpha, &segment((5.0, y), (27.0, y), 1.4));
-            }
-        }
-        Sky::Rain => {
-            cloud(canvas, 20.0, CLOUD, alpha);
-            for x in [10.0, 17.0, 24.0] {
-                canvas.paint(BLUE, alpha, &segment((x, 23.0), (x - 3.0, 29.0), 1.6));
-            }
-        }
-        Sky::Snow => {
-            cloud(canvas, 20.0, CLOUD, alpha);
-            for (x, y) in [(8.0, 24.0), (16.0, 28.0), (24.0, 24.0)] {
-                canvas.paint(WHITE, alpha, &disc(x, y, 2.4));
-            }
-        }
-        Sky::Thunder => {
-            cloud(canvas, 20.0, CLOUD, alpha);
-            let bolt = [
-                (15.0, 17.0),
-                (10.0, 26.0),
-                (15.0, 25.0),
-                (13.0, 32.0),
-                (22.0, 22.0),
-                (17.0, 23.0),
-                (20.0, 17.0),
-            ];
-            canvas.paint(YELLOW, alpha, &polygon(&bolt));
-        }
+    macro_rules! picture {
+        ($name:literal) => {
+            include_bytes!(concat!("../../../assets/weather/", $name, ".png")).as_slice()
+        };
     }
+    let png = match (sky, night) {
+        (Sky::Clear, false) => picture!("clear-day"),
+        (Sky::Clear, true) => picture!("clear-night"),
+        (Sky::PartlyCloudy, false) => picture!("partly-day"),
+        (Sky::PartlyCloudy, true) => picture!("partly-night"),
+        (Sky::Cloudy, _) => picture!("cloudy"),
+        (Sky::Fog, _) => picture!("fog"),
+        (Sky::Rain, _) => picture!("rain"),
+        (Sky::Snow, _) => picture!("snow"),
+        (Sky::Thunder, _) => picture!("thunder"),
+    };
+    let alpha = if stale { 0.45 } else { 1.0 };
+    canvas.blit(png, 0, 64, (0, 0), alpha);
 }
 
 // The three bars of "Volume Level Indicator" from SVG Repo (CC0), a 47 x 47 drawing.
@@ -438,6 +369,27 @@ impl Canvas {
                 let keep = 1.0 - Self::coverage(x, y, inside);
                 for d in &mut self.px[(y * self.width + x) as usize] {
                     *d *= keep;
+                }
+            }
+        }
+    }
+
+    /// Copies the `size` pixel square that starts `skip` pixels into the picture to `at`,
+    /// one pixel for one.
+    fn blit(&mut self, png: &[u8], skip: u32, size: u32, at: (u32, u32), strength: f32) {
+        let Ok((width, height, rgba)) = crate::startart::decode_png(png) else {
+            return;
+        };
+        for row in 0..size.min(height) {
+            for column in 0..size {
+                let from = ((row * width + skip + column) * 4) as usize;
+                let Some(&[r, g, b, a]) = rgba.get(from..from + 4) else {
+                    continue;
+                };
+                let alpha = f32::from(a) / 255.0 * strength;
+                let to = ((at.1 + row) * self.width + at.0 + column) as usize;
+                if let Some(pixel) = self.px.get_mut(to) {
+                    *pixel = [r, g, b, 255].map(|c| f32::from(c) / 255.0 * alpha);
                 }
             }
         }
@@ -628,19 +580,13 @@ mod tests {
     }
 
     #[test]
-    fn the_weather_icon_follows_the_sky_and_fades_when_stale() {
+    fn the_weather_picture_follows_the_sky_and_fades_when_stale() {
         let icon = |sky, night, stale| render(&WidgetIcon::Weather { sky, night, stale });
-        assert_eq!(
-            rgb_at(&icon(Sky::Clear, false, false), 16.0, 16.0),
-            [252, 214, 23]
-        );
-        assert_eq!(alpha_at(&icon(Sky::Clear, true, false), 20.0, 13.0), 0);
-        assert_eq!(
-            rgb_at(&icon(Sky::Rain, false, false), 15.5, 26.0),
-            [51, 140, 255]
-        );
-        assert_eq!(alpha_at(&icon(Sky::Cloudy, false, false), 16.0, 20.0), 255);
-        assert!(alpha_at(&icon(Sky::Cloudy, false, true), 16.0, 20.0) < 128);
+        let day = icon(Sky::Clear, false, false);
+        assert_eq!((day.width, day.height), (64, 64));
+        assert_eq!(alpha_at(&day, 16.0, 16.0), 255);
+        assert_ne!(day.bgra, icon(Sky::Clear, true, false).bgra);
+        assert!(alpha_at(&icon(Sky::Clear, false, true), 16.0, 16.0) < 128);
     }
 
     #[test]
