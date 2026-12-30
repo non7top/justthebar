@@ -31,6 +31,7 @@ struct Tip {
 
 thread_local! {
     static TIP: Cell<Option<Tip>> = const { Cell::new(None) };
+    static UP: Cell<bool> = const { Cell::new(false) };
 }
 
 fn tool_info(owner: HWND, text: Option<&mut Vec<u16>>) -> TTTOOLINFOW {
@@ -186,6 +187,7 @@ pub fn show(owner: HWND, text: &str, place: impl FnOnce(i32, i32) -> (i32, i32))
         ((y as u16 as isize) << 16) | (x as u16 as isize),
     );
     send(tip.window, TTM_TRACKACTIVATE, 1, Some(&info), 0);
+    UP.set(true);
     TIP.set(Some(Tip {
         window: tip.window,
         owner,
@@ -193,7 +195,13 @@ pub fn show(owner: HWND, text: &str, place: impl FnOnce(i32, i32) -> (i32, i32))
     true
 }
 
+/// Whether the tooltip is on screen.
+pub fn visible() -> bool {
+    UP.get()
+}
+
 pub fn hide() {
+    UP.set(false);
     let Some(tip) = TIP.take() else { return };
     send(
         tip.window,

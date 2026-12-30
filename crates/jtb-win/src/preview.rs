@@ -45,6 +45,7 @@ struct State {
     /// The button the popup belongs to, in screen pixels.
     anchor: RECT,
     hot: Option<usize>,
+    pointer: Option<(f32, f32)>,
     away: u32,
     events: Option<Events>,
 }
@@ -63,6 +64,8 @@ pub struct Content {
     pub layout: PreviewLayout,
     pub titles: Vec<String>,
     pub hot: Option<usize>,
+    /// Where the pointer is on the popup, for the light that follows it.
+    pub pointer: Option<(f32, f32)>,
 }
 
 pub fn content() -> Option<Content> {
@@ -71,6 +74,7 @@ pub fn content() -> Option<Content> {
             layout: s.layout.clone()?,
             titles: s.items.iter().map(|i| i.title.clone()).collect(),
             hot: s.hot,
+            pointer: s.pointer,
         })
     })
 }
@@ -219,6 +223,7 @@ pub fn show(
             layout: Some(layout),
             anchor,
             hot: None,
+            pointer: None,
             away: 0,
             events: Some(events),
         };
@@ -315,7 +320,14 @@ extern "system" fn wnd_proc(window: HWND, msg: u32, wparam: WPARAM, lparam: LPAR
         }
         WM_MOUSEMOVE => {
             let at = cell_at(lparam);
-            let changed = STATE.with_borrow_mut(|s| std::mem::replace(&mut s.hot, at) != at);
+            let x = f32::from(lparam.0 as u16 as i16);
+            let y = f32::from((lparam.0 >> 16) as u16 as i16);
+            let pointer = Some((x, y));
+            let changed = STATE.with_borrow_mut(|s| {
+                let left = std::mem::replace(&mut s.hot, at) != at;
+                let moved = std::mem::replace(&mut s.pointer, pointer) != pointer;
+                left || moved && at.is_some()
+            });
             if changed {
                 unsafe {
                     let _ = InvalidateRect(Some(window), None, false);

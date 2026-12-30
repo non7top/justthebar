@@ -36,9 +36,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetTimer, SetWindowPos, ShowWindow, HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, MA_NOACTIVATE,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_SHOWNOACTIVATE, WM_ACTIVATE, WM_CAPTURECHANGED,
     WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
-    WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SIZE,
-    WM_TIMER, WM_WINDOWPOSCHANGED, WNDCLASSW, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_POPUP,
+    WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONDOWN,
+    WM_RBUTTONUP, WM_SIZE, WM_TIMER, WM_WINDOWPOSCHANGED, WNDCLASSW, WS_EX_NOREDIRECTIONBITMAP,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 use crate::{log, reveal};
@@ -132,6 +132,8 @@ thread_local! {
     static BARS: RefCell<Vec<BarWindow>> = const { RefCell::new(Vec::new()) };
     static BEHIND_FULLSCREEN: RefCell<Vec<HWND>> = const { RefCell::new(Vec::new()) };
     static LAST_FULLSCREEN: Cell<Option<std::time::Instant>> = const { Cell::new(None) };
+    /// What the tooltip of a tray or widget cell last said.
+    static TIP_TEXT: RefCell<String> = const { RefCell::new(String::new()) };
     /// The window that last made a bar step back.
     static FULLSCREEN_WINDOW: Cell<Option<HWND>> = const { Cell::new(None) };
     static RESERVE_TICKS: Cell<u32> = const { Cell::new(0) };
@@ -1513,12 +1515,31 @@ fn hit_at(hwnd: HWND, bar: AppBar, lparam: LPARAM) -> Hit {
     }
 }
 
+/// Writes the tooltip again when what it says has changed under the pointer.
+pub fn refresh_tip() {
+    if !jtb_win::tooltip::visible() {
+        return;
+    }
+    let under = BARS.with_borrow(|bars| {
+        bars.iter()
+            .find_map(|b| Some((b.hwnd, b.bar, b.tray_hover?)))
+    });
+    let Some((hwnd, bar, at)) = under else {
+        return;
+    };
+    let changed = crate::tray_tooltip(at).is_some_and(|now| TIP_TEXT.with_borrow(|t| *t != now));
+    if changed {
+        show_tray_tip(hwnd, bar, at);
+    }
+}
+
 /// Shows the tooltip of tray icon `at` on the side of its cell that faces into the screen.
 fn show_tray_tip(hwnd: HWND, bar: AppBar, at: usize) {
     let Some(text) = crate::tray_tooltip(at) else {
         jtb_win::tooltip::hide();
         return;
     };
+    TIP_TEXT.set(text.clone());
     let local = crate::bar_cells(bar_index(hwnd))
         .iter()
         .position(|&c| c == at);
@@ -1945,7 +1966,11 @@ fn show_preview(hwnd: HWND, bar: AppBar) {
             .map(|b| (b.background, b.aero.then_some(b.glass)))
     });
     let (background, glass) = style.unwrap_or_else(|| (background_of(hwnd), None));
-    crate::preview::show(&windows, anchor, bar.edge(), scale, background, glass);
+    let tint = crate::bar_views(bar_ref(hwnd))
+        .get(at)
+        .and_then(|view| view.icon.as_deref().map(hot_tint))
+        .unwrap_or(HOT_PLAIN);
+    crate::preview::show(&windows, anchor, bar.edge(), scale, background, glass, tint);
 }
 
 /// Restarts the wait for previews; open ones move to the new button at once.
@@ -2231,6 +2256,20 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                             crate::context_menu(bar_ref(hwnd), index, hwnd);
                         }
                         Hit::Nothing | Hit::Clock => crate::bar_menu(hwnd),
+                    }
+                }
+                LRESULT(0)
+            }
+            WM_MOUSEWHEEL => {
+                if let Some(bar) = bar {
+                    let notches = f32::from((wparam.0 >> 16) as u16 as i16) / 120.0;
+                    // The wheel's position is on the screen, unlike that of the buttons.
+                    let (x, y) = point_of(lparam);
+                    let mut at = POINT { x, y };
+                    let _ = ScreenToClient(hwnd, &mut at);
+                    let local = (at.y as u16 as usize) << 16 | at.x as u16 as usize;
+                    if let Hit::Tray(at) = hit_at(hwnd, bar, LPARAM(local as isize)) {
+                        crate::wheel_widget(at, notches);
                     }
                 }
                 LRESULT(0)
