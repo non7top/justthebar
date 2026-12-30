@@ -725,58 +725,50 @@ pub fn invalidate_all() {
     }
 }
 
-/// What is at a point of the screen, for a drag from another window.
-pub enum Under {
-    /// A notification area or widget cell.
-    Cell(usize),
-    Bar,
-    Nowhere,
-}
-
-fn window_under(point: POINT) -> Option<(HWND, Under)> {
+/// The bar under a point of the screen.
+fn window_under(point: POINT) -> Option<(HWND, AppBar)> {
     let bars: Vec<(HWND, AppBar)> =
         BARS.with_borrow(|bars| bars.iter().map(|b| (b.hwnd, b.bar)).collect());
-    bars.into_iter().find_map(|(hwnd, bar)| {
+    bars.into_iter().find(|&(hwnd, _)| {
         let mut at = point;
         let _ = unsafe { ScreenToClient(hwnd, &mut at) };
         let (width, height) = client_size(hwnd);
-        if at.x < 0 || at.y < 0 || at.x as u32 >= width || at.y as u32 >= height {
-            return None;
-        }
-        let packed = (at.x as u16 as u32) | ((at.y as u16 as u32) << 16);
-        match hit_at(hwnd, bar, LPARAM(packed as isize)) {
-            Hit::Tray(cell) => Some((hwnd, Under::Cell(cell))),
-            _ => Some((hwnd, Under::Bar)),
-        }
+        at.x >= 0 && at.y >= 0 && (at.x as u32) < width && (at.y as u32) < height
     })
 }
 
-pub fn under(point: POINT) -> Under {
-    window_under(point).map_or(Under::Nowhere, |(_, under)| under)
+pub fn over_bar(point: POINT) -> bool {
+    window_under(point).is_some()
 }
 
-/// The start and end of each cell from `first` on, along the long side of the bar under `point`,
-/// and the point's own place on that axis.
-pub fn cell_spans(point: POINT, first: usize) -> Option<(Vec<(f32, f32)>, f32)> {
-    let (hwnd, _) = window_under(point)?;
-    let bar = bar_for(hwnd)?;
-    let mut at = point;
-    let _ = unsafe { ScreenToClient(hwnd, &mut at) };
-    let across = bar.edge().is_horizontal();
-    let spans: Vec<(f32, f32)> = layout_of(hwnd, bar)
+/// The screen rectangles of the cells from `first` on of the bar under `point`, and whether that
+/// bar lies across the screen.
+pub fn slot_rects(point: POINT, first: usize) -> Option<(Vec<Rect>, bool)> {
+    let (hwnd, bar) = window_under(point)?;
+    let origin = bar_screen_origin(hwnd);
+    let (x, y) = (origin.x as f32, origin.y as f32);
+    let rects: Vec<Rect> = layout_of(hwnd, bar)
         .tray
         .iter()
         .skip(first)
-        .map(|c| {
-            if across {
-                (c.left, c.right)
-            } else {
-                (c.top, c.bottom)
-            }
+        .map(|c| Rect {
+            left: c.left + x,
+            top: c.top + y,
+            right: c.right + x,
+            bottom: c.bottom + y,
         })
         .collect();
-    let at = if across { at.x } else { at.y };
-    (!spans.is_empty()).then_some((spans, at as f32))
+    (!rects.is_empty()).then(|| (rects, bar.edge().is_horizontal()))
+}
+
+/// The pointer's place on the screen for a mouse message of the bar.
+fn screen_point(hwnd: HWND, lparam: LPARAM) -> POINT {
+    let (x, y) = point_of(lparam);
+    let origin = bar_screen_origin(hwnd);
+    POINT {
+        x: origin.x + x,
+        y: origin.y + y,
+    }
 }
 
 /// Whether the point is within the block of container cells, gaps included.
@@ -795,33 +787,6 @@ fn over_widgets(hwnd: HWND, bar: AppBar, lparam: LPARAM) -> bool {
             bottom: a.bottom.max(b.bottom),
         });
     block.is_some_and(|b| x >= b.left && x < b.right && y >= b.top && y < b.bottom)
-}
-
-/// Lights up the widget cell a drag from outside would drop into; true over a widget cell.
-pub fn preview(point: Option<POINT>) -> bool {
-    let target = point
-        .and_then(window_under)
-        .and_then(|(hwnd, under)| match under {
-            Under::Cell(at) if crate::is_widget_cell(at) => Some((hwnd, at)),
-            _ => None,
-        });
-    let changed: Vec<HWND> = BARS.with_borrow_mut(|bars| {
-        bars.iter_mut()
-            .filter_map(|bar| {
-                let hover = target
-                    .filter(|(hwnd, _)| *hwnd == bar.hwnd)
-                    .map(|(_, at)| at);
-                (bar.tray_hover != hover).then(|| {
-                    bar.tray_hover = hover;
-                    bar.hwnd
-                })
-            })
-            .collect()
-    });
-    for hwnd in changed {
-        let _ = unsafe { InvalidateRect(Some(hwnd), None, false) };
-    }
-    target.is_some()
 }
 
 /// Where the flyout of a widget clicked just now belongs: the bar under the cursor.
@@ -2099,17 +2064,18 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                         jtb_win::shell::set_arrow_cursor();
                         crate::arrange_widgets(false);
                         match hit_at(hwnd, bar, lparam) {
+                            // Containers drop what their preview shows.
+                            _ if widget_dragging && crate::has_containers() => {
+                                let placed = crate::drag_end();
+                                if !placed && crate::editing() && !over_widgets(hwnd, bar, lparam) {
+                                    crate::drag_off(from);
+                                }
+                            }
                             Hit::Tray(to) if widget_dragging => crate::drop_widget(from, to),
                             Hit::Tray(to) if to == from => {
                                 crate::tray_press(from, Side::Left);
                             }
                             Hit::Tray(_) => {}
-                            _ if widget_dragging
-                                && crate::editing()
-                                && !over_widgets(hwnd, bar, lparam) =>
-                            {
-                                crate::drag_off(from);
-                            }
                             _ => {}
                         }
                         return LRESULT(0);
@@ -2183,6 +2149,7 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
             WM_RBUTTONUP => {
                 if let Some(bar) = bar {
                     match hit_at(hwnd, bar, lparam) {
+                        Hit::Tray(at) if crate::is_widget_cell(at) => crate::widget_menu(hwnd, at),
                         Hit::Tray(at) => crate::tray_mouse(at, Mouse::Up(Side::Right)),
                         Hit::Button(index) => {
                             crate::context_menu(task_monitor_of(hwnd), index, hwnd);
@@ -2240,6 +2207,15 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                     if note_widget_drag(hwnd, lparam) {
                         // The highlight follows the pointer and marks where the widget lands.
                         crate::arrange_widgets(true);
+                        let pressed = BARS.with_borrow(|bars| {
+                            bars.iter()
+                                .find(|b| b.hwnd == hwnd)
+                                .and_then(|b| b.widget_press)
+                        });
+                        if let Some((from, _, _)) = pressed {
+                            let at = screen_point(hwnd, lparam);
+                            crate::drag_over(crate::Dragged::Cell(from), at);
+                        }
                         jtb_win::shell::set_move_cursor();
                         jtb_win::tooltip::hide();
                         return LRESULT(0);
@@ -2266,6 +2242,7 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                 let (_, dragging) = set_press(hwnd, None);
                 let (_, widget_dragging) = set_widget_press(hwnd, None);
                 if widget_dragging {
+                    crate::drag_cancel();
                     crate::arrange_widgets(false);
                 }
                 if dragging || widget_dragging {

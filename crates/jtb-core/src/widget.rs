@@ -321,8 +321,8 @@ pub fn vpn_state(adapter: Option<(&str, bool)>, profile: Option<&str>) -> Widget
         .map_or("VPN off", |(name, _)| profile.unwrap_or(name))
         .to_string();
     let detail = match adapter {
-        Some((_, true)) => "default gateway: yes",
-        Some((_, false)) => "default gateway: no",
+        Some((_, true)) => "default gw: yes",
+        Some((_, false)) => "default gw: no",
         None => "not connected",
     }
     .to_string();
@@ -373,12 +373,30 @@ pub fn throne_state(status: &throne::Status) -> Option<WidgetState> {
         return None;
     }
     let running = status.state == "running";
-    let label = status.profile.as_deref().unwrap_or("Throne").to_string();
-    let detail = match (running, status.tun, status.system_proxy) {
+    // Tun and the system proxy only take the traffic in; the routing profile says where it goes,
+    // and a `direct` profile is no tunnel of its own.
+    let through = status
+        .routing
+        .as_ref()
+        .and_then(|r| r.default_outbound)
+        .map(|outbound| {
+            outbound == throne::PROXY && status.profile_type.as_deref() != Some("direct")
+        });
+    // Without the default route, what is connected are the endpoints beside the profile.
+    let endpoints = status
+        .routing
+        .as_ref()
+        .filter(|r| through == Some(false) && !r.endpoint_names.is_empty())
+        .map(|r| r.endpoint_names.join(", "));
+    let label = endpoints
+        .or_else(|| status.profile.clone())
+        .unwrap_or_else(|| "Throne".to_string());
+    let detail = match (running, status.tun, status.system_proxy, through) {
         (false, ..) => format!("{}...", status.state),
-        (true, true, _) => "default gateway: yes".to_string(),
-        (true, false, true) => "system proxy only".to_string(),
-        (true, false, false) => "default gateway: no".to_string(),
+        (true, false, false, _) | (true, _, _, Some(false)) => "default gw: no".to_string(),
+        (true, true, _, Some(true)) => "default gw: yes".to_string(),
+        (true, true, _, None) => "Tun on".to_string(),
+        (true, false, true, _) => "system proxy only".to_string(),
     };
     Some(WidgetState {
         icon: None,
@@ -492,7 +510,7 @@ mod tests {
     fn vpn_state_says_whether_it_is_connected() {
         let on = vpn_state(Some(("tap", false)), None);
         let off = vpn_state(None, Some("stale"));
-        assert_eq!(on.tooltip, "VPN: connected (tap), default gateway: no");
+        assert_eq!(on.tooltip, "VPN: connected (tap), default gw: no");
         assert_eq!(on.label, "tap");
         assert_eq!(off.tooltip, "VPN: not connected");
         assert_eq!(
@@ -507,22 +525,44 @@ mod tests {
     fn the_vpn_row_names_the_profile_and_the_default_route() {
         let state = vpn_state(Some(("tap", true)), Some("office"));
         assert_eq!(state.label, "office");
-        assert_eq!(state.detail, "default gateway: yes");
+        assert_eq!(state.detail, "default gw: yes");
     }
 
     #[test]
     fn throne_overrides_the_adapters_only_while_it_runs() {
-        let status = |state: &str, tun| throne::Status {
+        let status = |state: &str, tun, outbound: Option<i64>| throne::Status {
             state: state.to_string(),
             profile: Some("de".to_string()),
             tun,
             system_proxy: !tun,
+            profile_type: None,
+            route: Some(1),
+            routing: outbound.map(|outbound| throne::Routing {
+                kind: "rules".to_string(),
+                default_outbound: Some(outbound),
+                endpoints: Vec::new(),
+                endpoint_names: Vec::new(),
+            }),
         };
-        assert_eq!(throne_state(&status("idle", true)), None);
-        let tun = throne_state(&status("running", true)).unwrap();
-        assert_eq!(tun.detail, "default gateway: yes");
-        let proxy = throne_state(&status("running", false)).unwrap();
-        assert_eq!(proxy.detail, "system proxy only");
+        let detail = |tun, outbound| {
+            throne_state(&status("running", tun, outbound))
+                .unwrap()
+                .detail
+        };
+        assert_eq!(throne_state(&status("idle", true, None)), None);
+        assert_eq!(detail(true, Some(throne::PROXY)), "default gw: yes");
+        assert_eq!(detail(true, Some(-2)), "default gw: no");
+        assert_eq!(detail(true, None), "Tun on");
+        assert_eq!(detail(false, Some(throne::PROXY)), "system proxy only");
+        assert_eq!(detail(false, Some(-2)), "default gw: no");
+
+        let mut overlay = status("running", true, Some(-2));
+        overlay.routing.as_mut().unwrap().endpoint_names = vec!["lab".to_string()];
+        let state = throne_state(&overlay).unwrap();
+        assert_eq!(state.label, "lab");
+        let mut placeholder = status("running", true, Some(throne::PROXY));
+        placeholder.profile_type = Some("direct".to_string());
+        assert_eq!(throne_state(&placeholder).unwrap().detail, "default gw: no");
     }
 
     #[test]

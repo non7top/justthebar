@@ -102,6 +102,35 @@ pub fn remove(rows: &mut [Container], slot: usize) -> bool {
     cell(rows, slot).is_some_and(|c| c.take().is_some())
 }
 
+/// What letting go of a drag would do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Placing<'a> {
+    Move { from: usize, to: usize },
+    Widget { name: &'a str, slot: usize },
+    Row { cells: usize, at: usize },
+}
+
+/// The rows as they would be after `placing`, and the slots that show what was placed.
+pub fn preview(rows: &[Container], placing: Placing) -> Option<(Vec<Container>, Vec<usize>)> {
+    let mut rows = rows.to_vec();
+    let marked = match placing {
+        Placing::Move { from, to } => {
+            cell(&mut rows, from)?.as_ref()?;
+            cell(&mut rows, to)?;
+            move_item(&mut rows, from, to);
+            vec![to]
+        }
+        Placing::Widget { name, slot } => put(&mut rows, slot, name).then(|| vec![slot])?,
+        Placing::Row { cells, at } => {
+            let at = at.min(rows.len());
+            add_row(&mut rows, at, cells);
+            let first = rows[..at].iter().map(|r| r.cells).sum::<usize>();
+            (first..first + rows[at].cells).collect()
+        }
+    };
+    Some((rows, marked))
+}
+
 /// Where a new row dropped at `at` goes: after every row whose middle is before it. `spans` is
 /// each slot's start and end along the bar's long side.
 pub fn row_boundary(rows: &[Container], spans: &[(f32, f32)], at: f32) -> usize {
@@ -240,6 +269,22 @@ mod tests {
         assert!(drop_row(&mut r, 0));
         assert_eq!(r, rows(&[&["c"]]));
         assert!(!drop_row(&mut r, 0));
+    }
+
+    #[test]
+    fn a_preview_shows_the_drop_without_changing_the_rows() {
+        let r = rows(&[&["a", ""], &["b"]]);
+        let (p, marked) = preview(&r, Placing::Row { cells: 2, at: 1 }).unwrap();
+        assert_eq!(
+            (p, marked),
+            (rows(&[&["a", ""], &["", ""], &["b"]]), vec![2, 3])
+        );
+        let (p, marked) = preview(&r, Placing::Widget { name: "c", slot: 0 }).unwrap();
+        assert_eq!((p, marked), (rows(&[&["c", "a"], &["b"]]), vec![0]));
+        let (p, _) = preview(&r, Placing::Move { from: 2, to: 0 }).unwrap();
+        assert_eq!(p, rows(&[&["b", ""], &["a"]]));
+        assert_eq!(preview(&r, Placing::Move { from: 1, to: 0 }), None);
+        assert_eq!(r, rows(&[&["a", ""], &["b"]]));
     }
 
     #[test]

@@ -158,8 +158,8 @@ pub struct WidgetView {
     pub row: Option<(usize, usize)>,
     /// Draws the cell's outline, while widgets are being arranged.
     pub outlined: bool,
-    /// Marks where a dragged new row goes: above the cell, or below it when true.
-    pub insert: Option<bool>,
+    /// Shows what a drag is about to place here.
+    pub target: bool,
     /// How long the widget is along the bar in each layout, in pixels at 100% scale.
     pub sizes: WidgetSizes,
     /// Height of the icon in pixels at 100% scale, and its width over its height.
@@ -599,7 +599,7 @@ pub fn build_scene_with_widgets(
                 round: None,
             });
         }
-        if view.hovered && view.outlined {
+        if view.target {
             // The drop target has to stand out from the outlines around it.
             fills.push(Fill {
                 rect: *cell,
@@ -640,40 +640,6 @@ pub fn build_scene_with_widgets(
                 color: Color { a: 0.22, ..white },
                 round: None,
             });
-        }
-        if let Some(after) = view.insert {
-            let line = 2.0 * scale;
-            // Rows stack downwards on a side bar; on the others they follow one another.
-            if !edge.is_horizontal() {
-                let y = if after { cell.bottom } else { cell.top };
-                fills.push(Fill {
-                    rect: Rect {
-                        top: y - line,
-                        bottom: y + line,
-                        ..*cell
-                    },
-                    color: DROP_MARK,
-                    round: None,
-                });
-            } else {
-                let neighbour = if after {
-                    widgets.get(at + 1)
-                } else {
-                    at.checked_sub(1).and_then(|i| widgets.get(i))
-                };
-                if neighbour.is_none_or(|n| n.row != view.row) {
-                    let x = if after { cell.right } else { cell.left };
-                    fills.push(Fill {
-                        rect: Rect {
-                            left: x - line,
-                            right: x + line,
-                            ..*cell
-                        },
-                        color: DROP_MARK,
-                        round: None,
-                    });
-                }
-            }
         }
         let has_label = !view.label.is_empty();
         // A widget in a container grows with its cell.
