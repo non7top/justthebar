@@ -128,7 +128,9 @@ pub const LINE_THICK: f32 = 2.0 * LABEL_LINE + 2.0 * PAD;
 /// The narrowest cell a listed widget's text is shown in; longer lines are cut short.
 pub const MIN_LINES_WIDTH: f32 = 70.0;
 /// The narrowest and, with its two parts, the height of the weather panel on a side bar.
-pub const MIN_PANEL_WIDTH: f32 = 140.0;
+pub const MIN_PANEL_WIDTH: f32 = 105.0;
+/// The narrowest column of an hour; a narrow panel shows fewer of them.
+pub const MIN_HOUR_WIDTH: f32 = 24.0;
 pub const PANEL_THICK: f32 = 2.0 * PAD + 2.0 * LABEL_LINE + GAP + 2.0 * HOUR_LINE + HOUR_ICON;
 /// A line of small text and the icon in an hour's column.
 pub const HOUR_LINE: f32 = 16.0;
