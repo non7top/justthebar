@@ -79,7 +79,7 @@ pub fn open(owner: HWND, version: &str, exe_path: Option<String>, config_path: O
         let created = CreateWindowExW(
             Default::default(),
             w!("JtbAbout"),
-            w!("About JustTheBar"),
+            w!("About PryBar"),
             WINDOW_STYLE_ABOUT,
             0,
             0,
@@ -231,7 +231,7 @@ unsafe fn create_controls(window: HWND) {
     let content_w = s(440);
     let summary = jtb_core::about::summary();
 
-    let title_h = measure_text_height(window, title_font, "JustTheBar", content_w);
+    let title_h = measure_text_height(window, title_font, "PryBar", content_w);
     let ver_h = measure_text_height(window, body_font, &data.version, content_w);
     let summary_h = measure_text_height(window, body_font, summary, content_w);
     let paths_h = if data.paths.is_empty() {
@@ -250,7 +250,7 @@ unsafe fn create_controls(window: HWND) {
     add_label(
         window,
         instance.into(),
-        "JustTheBar",
+        "PryBar",
         box_at(y, title_h),
         title_font,
     );

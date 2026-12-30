@@ -7,7 +7,7 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
-    let script = versioninfo::resource_script("JustTheBar flyout hook");
+    let script = versioninfo::resource_script("PryBar flyout hook");
     let object = versioninfo::compile(&script, "jtb-hook-resources");
     println!("cargo:rustc-link-arg-cdylib={}", object.display());
 }

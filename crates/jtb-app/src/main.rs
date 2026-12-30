@@ -2121,27 +2121,27 @@ fn main() -> Result<()> {
         unsafe {
             if let Ok(hwnd) = FindWindowW(w!("JustTheBarControl"), PCWSTR::null()) {
                 if !hwnd.0.is_null() {
-                    log("restart: signaling running JustTheBar to restart");
+                    log("restart: signaling running PryBar to restart");
                     let _ = PostMessageW(Some(hwnd), WM_APP_RESTART, WPARAM(0), LPARAM(0));
-                    println!("Signaled running JustTheBar to restart.");
+                    println!("Signaled running PryBar to restart.");
                     return Ok(());
                 }
             }
         }
-        println!("JustTheBar is not currently running. Starting a new instance...");
+        println!("PryBar is not currently running. Starting a new instance...");
     }
     if args.quit {
         unsafe {
             if let Ok(hwnd) = FindWindowW(w!("JustTheBarControl"), PCWSTR::null()) {
                 if !hwnd.0.is_null() {
-                    log("quit: signaling running JustTheBar to quit");
+                    log("quit: signaling running PryBar to quit");
                     let _ = PostMessageW(Some(hwnd), WM_APP_QUIT, WPARAM(0), LPARAM(0));
-                    println!("Signaled running JustTheBar to quit.");
+                    println!("Signaled running PryBar to quit.");
                     return Ok(());
                 }
             }
         }
-        println!("JustTheBar is not running.");
+        println!("PryBar is not running.");
         return Ok(());
     }
 

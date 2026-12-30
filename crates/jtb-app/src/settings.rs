@@ -118,7 +118,7 @@ pub fn open(path: PathBuf) {
         let created = CreateWindowExW(
             Default::default(),
             w!("JtbSettings"),
-            w!("just the bar - advanced options"),
+            w!("PryBar - advanced options"),
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
