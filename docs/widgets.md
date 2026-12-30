@@ -15,6 +15,7 @@ left of the clock). A change applies while the bar runs. An unknown name is skip
 
 | Name | Shows | Click |
 |---|---|---|
+| `clock` | the clock, in the format of `clock.format`; once placed, the bars no longer show their own at the end (see below) | opens the calendar; right click: the bar menu |
 | `battery` | a fat battery lying on its side, drawn by the bar as tall as the ink of the Wi-Fi glyph and filled from the left to the level, with the number on it (the percent sign is in the tooltip): green from 50%, yellow from 25%, orange above 15%, red at 15% or less; blue with a bolt while the power cable is connected (charging, or plugged in and full); hidden on a machine without a battery | opens the Windows quick settings |
 | `exit-flag` | the flag and country code of the address the internet sees (the address is in the tooltip), looked up at `https://www.cloudflare.com/cdn-cgi/trace` when the widget starts, when the network or VPN changes and every 15 minutes; blinks for 3 seconds when it changed; `?` while unknown | nothing |
 | `language` | the two letter code of the input language of the foreground window, such as `EN` (three letters for a language that has no two letter code) | opens a menu of the installed keyboard layouts; the choice is applied to the window that had the focus |
@@ -36,7 +37,7 @@ While Throne has a profile running, the row's first line is that profile when un
 through it (Tun on and a routing profile whose default outbound is the proxy), else the local
 network; the routing profile's VPN endpoints are listed under it. A click does nothing. Only the status is read, from `127.0.0.1`.
 
-Planned: a calendar on the clock, memory and CPU, weather.
+Planned: CPU, weather.
 
 Drag a widget onto another to move it there; dropped on one in the other place (bar or tray), it
 moves to that place. The new order is written to `jtb.json`.
@@ -70,6 +71,14 @@ while it is open: a flat list is first turned into rows, widgets and new rows ar
 window onto the bar, a widget dragged off the bar is removed, a row dragged off by an empty cell or out of the window's
 row list is removed with its widgets, and clicks do nothing. The window also
 changes a row's cell count, moves and removes rows.
+
+## The clock as a widget
+
+Every bar shows a clock at its end. Once `clock` is in a row (or, without rows, in `widgets`), none
+of them does, and the clock is shown only where it was placed; place it once per bar that should
+have one. Removing the last one brings the fixed clocks back. A row with the clock is as tall as its
+lines need, and in a cell narrower than the text the text is drawn smaller. `"place": "tray"` is
+ignored for it.
 
 ## Layout on a side bar
 

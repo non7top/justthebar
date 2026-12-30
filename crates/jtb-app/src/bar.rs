@@ -935,11 +935,9 @@ fn with_renderer(hwnd: HWND, f: impl FnOnce(&mut dyn Renderer) -> Result<()>) {
     }
 }
 
-fn paint(hwnd: HWND, bar: AppBar) {
-    let (width, height) = client_size(hwnd);
-    let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
+pub fn local_time() -> jtb_core::clock::Time {
     let time = unsafe { GetLocalTime() };
-    let clock_time = jtb_core::clock::Time {
+    jtb_core::clock::Time {
         year: time.wYear,
         month: time.wMonth,
         weekday: time.wDayOfWeek,
@@ -947,10 +945,18 @@ fn paint(hwnd: HWND, bar: AppBar) {
         hour: time.wHour,
         minute: time.wMinute,
         second: time.wSecond,
+    }
+}
+
+fn paint(hwnd: HWND, bar: AppBar) {
+    let (width, height) = client_size(hwnd);
+    let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
+    let clock_extent = crate::fixed_clock_extent(bar.edge().is_horizontal());
+    let clock_lines = if clock_extent > 0.0 {
+        jtb_core::clock::render(&crate::clock_format(), &local_time())
+    } else {
+        Vec::new()
     };
-    let clock_fmt = crate::clock_format();
-    let clock_lines = jtb_core::clock::render(&clock_fmt, &clock_time);
-    let clock_extent = jtb_core::clock::extent(&clock_fmt, bar.edge().is_horizontal());
     let (hover, press, dragging, link_drag, drag_pos, blend, index, tray_hover, close) = BARS
         .with_borrow(|bars| {
             bars.iter()
@@ -1393,8 +1399,7 @@ fn layout_for(hwnd: HWND, bar: AppBar, count: usize) -> BarLayout {
     let tray = crate::tray_views(index, None);
     let widgets = crate::widget_views(index, tray.len(), None);
     let plan = widget_plan(bar.edge(), width as f32, scale, &widgets);
-    let clock_fmt = crate::clock_format();
-    let clock_extent = jtb_core::clock::extent(&clock_fmt, bar.edge().is_horizontal());
+    let clock_extent = crate::fixed_clock_extent(bar.edge().is_horizontal());
     bar_layout_with_plan(
         bar.edge(),
         width as f32,
@@ -1498,8 +1503,7 @@ fn hit_at(hwnd: HWND, bar: AppBar, lparam: LPARAM) -> Hit {
     } else if let Some(at) = hit_row(hwnd, bar, &layout.rows, x, y) {
         Hit::Button(at)
     } else {
-        let clock_fmt = crate::clock_format();
-        let clock_extent = jtb_core::clock::extent(&clock_fmt, bar.edge().is_horizontal());
+        let clock_extent = crate::fixed_clock_extent(bar.edge().is_horizontal());
         let clock = jtb_core::buttons::clock_rect_sized(
             bar.edge(),
             width as f32,
@@ -1507,7 +1511,8 @@ fn hit_at(hwnd: HWND, bar: AppBar, lparam: LPARAM) -> Hit {
             scale,
             clock_extent,
         );
-        if x >= clock.left && x <= clock.right && y >= clock.top && y <= clock.bottom {
+        let inside = x >= clock.left && x <= clock.right && y >= clock.top && y <= clock.bottom;
+        if clock_extent > 0.0 && inside {
             Hit::Clock
         } else {
             Hit::Nothing
@@ -2173,6 +2178,9 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                                 }
                             }
                             Hit::Tray(to) if widget_dragging => crate::drop_widget(from, to),
+                            Hit::Tray(to) if to == from && crate::is_part_cell(from) => {
+                                crate::click_part(from);
+                            }
                             Hit::Tray(to) if to == from => {
                                 crate::tray_press(from, Side::Left);
                             }

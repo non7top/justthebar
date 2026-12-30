@@ -6,7 +6,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use jtb_core::config::{WidgetConfig, WidgetPlace};
-use jtb_core::containers::Container;
+use jtb_core::containers::{self, Container};
 use jtb_core::icon::Icon;
 use jtb_core::scene::WidgetView;
 use jtb_core::settings::{Kind, OptionSpec};
@@ -31,6 +31,8 @@ pub enum Action {
     LanguageMenu,
     /// The VPN client, or the VPN page of Windows settings.
     Vpn,
+    /// The calendar flyout.
+    Calendar,
 }
 
 pub trait Widget {
@@ -512,6 +514,27 @@ impl Widget for AiUsage {
     }
 }
 
+struct Clock;
+
+impl Widget for Clock {
+    fn name(&self) -> &'static str {
+        containers::CLOCK
+    }
+
+    fn title(&self) -> &'static str {
+        "Clock"
+    }
+
+    fn state(&mut self) -> Option<WidgetState> {
+        let format = crate::clock_format();
+        Some(widget::clock_state(&format, &crate::bar::local_time()))
+    }
+
+    fn click(&mut self) -> Option<Action> {
+        Some(Action::Calendar)
+    }
+}
+
 /// The widget of an empty container cell.
 struct Empty;
 
@@ -531,6 +554,7 @@ impl Widget for Empty {
 
 pub fn create(name: &str) -> Option<Box<dyn Widget>> {
     match name {
+        containers::CLOCK => Some(Box::new(Clock)),
         "battery" => Some(Box::new(Battery)),
         "volume" => Some(Box::new(Volume::default())),
         "network" => Some(Box::new(Network::default())),
@@ -568,6 +592,8 @@ thread_local! {
     static SLOTS: RefCell<Vec<(usize, usize, Option<usize>)>> = const { RefCell::new(Vec::new()) };
     static OUTLINED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static EDITING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Whether the clock is among the widgets, so that bars leave out their own.
+    static CLOCK_PLACED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The slots that preview what a drag would place.
     static TARGETS: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
 }
@@ -615,8 +641,10 @@ fn show(state: WidgetState, picture: Option<Arc<Icon>>, hover: Option<Arc<Icon>>
             centering_glyph(&state.symbol),
         ),
     };
+    let lines = state.clock.iter().flat_map(|face| &face.lines);
     let label_width = [&state.label, &state.detail]
         .into_iter()
+        .chain(lines.map(|line| &line.text))
         .filter(|text| !text.is_empty())
         .map(|text| glyph::text_width(BAR_FONT, text, BAR_FONT_PX) as f32)
         .fold(0.0, f32::max);
@@ -651,10 +679,20 @@ pub fn rebuild(config: &[WidgetConfig], containers: &[Container]) {
         place,
         shown: None,
     };
+    CLOCK_PLACED.set(containers::placed(config, containers, containers::CLOCK));
     let mut cells: Vec<Cell> = config
         .iter()
-        .filter(|entry| containers.is_empty() || entry.place == WidgetPlace::Tray)
-        .filter_map(|entry| known(&entry.name).map(|widget| cell(widget, entry.place)))
+        .map(|entry| {
+            // A notification area cell is too small for a part of the bar.
+            let place = if containers::is_fixed_part(&entry.name) {
+                WidgetPlace::Bar
+            } else {
+                entry.place
+            };
+            (entry, place)
+        })
+        .filter(|&(_, place)| containers.is_empty() || place == WidgetPlace::Tray)
+        .filter_map(|(entry, place)| known(&entry.name).map(|widget| cell(widget, place)))
         .collect();
     let mut slots = Vec::new();
     for (row, container) in containers.iter().enumerate() {
@@ -667,6 +705,10 @@ pub fn rebuild(config: &[WidgetConfig], containers: &[Container]) {
     SLOTS.set(slots);
     CELLS.set(cells);
     refresh();
+}
+
+pub fn clock_placed() -> bool {
+    CLOCK_PLACED.get()
 }
 
 /// How many widgets the notification area shows.
@@ -869,6 +911,7 @@ pub fn bar_views(shown: &[usize], hovered: Option<usize>) -> Vec<WidgetView> {
                         label_on_icon: shown.state.label_on_icon(),
                         listed: shown.state.listed(),
                         hovered,
+                        clock: shown.state.clock.clone(),
                     },
                     // An empty cell lights up only as the target of a drag.
                     None => WidgetView {
@@ -888,6 +931,7 @@ pub fn bar_views(shown: &[usize], hovered: Option<usize>) -> Vec<WidgetView> {
                         label_on_icon: false,
                         listed: false,
                         hovered: hovered && outlined,
+                        clock: None,
                     },
                 }
             })
@@ -905,7 +949,7 @@ pub fn tooltip(at: usize) -> Option<String> {
     CELLS.with_borrow_mut(|cells| {
         let cell = nth_shown(cells, at)?;
         let shown = cell.shown.as_ref()?.state.tooltip.clone();
-        Some(cell.widget.tooltip().unwrap_or(shown))
+        Some(cell.widget.tooltip().unwrap_or(shown)).filter(|tip| !tip.is_empty())
     })
 }
 
@@ -999,6 +1043,11 @@ pub fn click(at: usize) {
             }
         }
         Some(Action::Vpn) => open_vpn(),
+        Some(Action::Calendar) => {
+            if let Some(anchor) = crate::bar::flyout_anchor() {
+                jtb_win::calendar::toggle(&anchor, crate::clock_months());
+            }
+        }
         None => {}
     }
 }

@@ -100,6 +100,7 @@ pub fn usage_state(text: &str, now: u64, problem: Option<&str>) -> WidgetState {
         detail: String::new(),
         tooltip,
         tint: None,
+        clock: None,
     }
 }
 
