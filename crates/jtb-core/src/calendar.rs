@@ -344,8 +344,8 @@ pub fn scene(layout: &Layout, view: View, background: Color, aero: bool, scale: 
     };
     scene.fills.push(Fill {
         rect: layout.panel,
-        // Darker than the frame, so that the days read on glass.
-        color: shade(0.0, if aero { 0.40 } else { 0.25 }),
+        // A little darker than the frame, so that the days read on glass.
+        color: shade(0.0, if aero { 0.12 } else { 0.25 }),
         round: Some(panel),
     });
     if !aero {
