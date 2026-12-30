@@ -239,7 +239,7 @@ fn load_config(path: &PathBuf) -> std::result::Result<Config, String> {
 /// Applies `config`: explorer visibility first, then every bar is rebuilt.
 fn apply(config: &Config, force_hide_explorer: bool) {
     throne::configure(&config.throne);
-    widgets::rebuild(&config.widgets, &config.containers);
+    widgets::rebuild(&config.widgets, &config.containers, &config.removed_parts);
     let hide = config.hide_explorer_taskbar || force_hide_explorer;
     let control = CONTROL.get();
     if hide != EXPLORER_HIDDEN.get() {
@@ -427,7 +427,7 @@ fn on_icon_query(data: &[u8]) -> Option<isize> {
             .filter(|i| i.icon.is_some())
             .position(|i| i.key == key)
     })?;
-    let rect = bar::tray_icon_screen_rect(current_config().tray.bar, at)?;
+    let rect = bar::tray_icon_screen_rect(icons_bar(), at)?;
     let (x, y) = match query.message {
         1 => (rect.left, rect.top),
         2 => (rect.right, rect.bottom),
@@ -450,11 +450,11 @@ fn next_icon_id() -> u64 {
 /// the widgets); none for other bars.
 pub fn tray_views(bar_index: usize, hovered: Option<usize>) -> Vec<TrayView> {
     let config = current_config();
-    if config.tray.bar != bar_index {
+    if icons_bar() != bar_index {
         return Vec::new();
     }
     let mut icons: Vec<Arc<Icon>> = Vec::new();
-    if config.tray.enabled && tray::is_active() {
+    if config.tray.enabled && tray::is_active() && !widgets::tray_removed() {
         TRAY_ICONS.with_borrow(|list| icons.extend(list.visible().filter_map(|i| i.icon.clone())));
     }
     icons.extend(widgets::tray_icons());
@@ -466,6 +466,12 @@ pub fn tray_views(bar_index: usize, hovered: Option<usize>) -> Vec<TrayView> {
             hovered: hovered == Some(at),
         })
         .collect()
+}
+
+/// The bar with the notification area: where its widget is, else as configured.
+pub fn icons_bar() -> usize {
+    let tray = current_config().tray.bar;
+    widgets::tray_row_bar(tray).unwrap_or(tray)
 }
 
 /// The widgets the bar with this config index shows on the bar itself; `hovered` is the cell the
@@ -492,7 +498,7 @@ pub fn widget_views(
 pub fn bar_cells(index: usize) -> Vec<usize> {
     let tray = current_config().tray.bar;
     let first = first_slot_cell();
-    let mut cells: Vec<usize> = if index == tray {
+    let mut cells: Vec<usize> = if index == icons_bar() {
         (0..first).collect()
     } else {
         Vec::new()
@@ -508,6 +514,9 @@ pub fn bar_cells(index: usize) -> Vec<usize> {
 
 /// How many cells of the notification area belong to tray icons; the widgets follow them.
 fn tray_cell_count() -> usize {
+    if widgets::tray_removed() {
+        return 0;
+    }
     TRAY_ICONS.with_borrow(|icons| icons.visible().filter(|i| i.icon.is_some()).count())
 }
 
@@ -667,6 +676,30 @@ fn placing(drag: &CellDrag, dragged: Dragged, point: POINT) -> Option<Option<Pla
             Dragged::Row(_) => None,
         });
     };
+    // The task list covers most of its bar, so a drop on it makes a row above or below it.
+    let under = drag.base.iter().flat_map(|r| r.slots()).nth(to).flatten();
+    if under == Some(jtb_core::containers::TASKS) {
+        let row = jtb_core::containers::row_of(&drag.base, to)?;
+        let after = drag.cells.iter().any(|&(slot, c)| {
+            slot == to
+                && match drag.across {
+                    true => x > (c.left + c.right) / 2.0,
+                    false => y > (c.top + c.bottom) / 2.0,
+                }
+        });
+        let at = row + usize::from(after);
+        match dragged {
+            Dragged::Widget(name) if name != jtb_core::containers::TASKS => {
+                return Some(Some(Placing::NewRow { name, at, bar }));
+            }
+            Dragged::Cell(cell) => {
+                if let Some(from) = slot_of(cell).filter(|&from| from != to) {
+                    return Some(Some(Placing::Split { from, at, bar }));
+                }
+            }
+            _ => {}
+        }
+    }
     Some(match dragged {
         Dragged::Cell(at) => slot_of(at).map(|from| Placing::Move { from, to }),
         Dragged::Widget(name) => Some(Placing::Widget { name, slot: to }),
@@ -717,7 +750,8 @@ pub fn drag_over(dragged: Dragged, point: POINT) -> bool {
 
 fn show_rows(rows: &[jtb_core::containers::Container], marked: Vec<usize>) {
     widgets::set_targets(marked);
-    widgets::rebuild(&current_config().widgets, rows);
+    let config = current_config();
+    widgets::rebuild(&config.widgets, rows, &config.removed_parts);
     bar::invalidate_all();
 }
 
@@ -789,7 +823,8 @@ pub fn widget_menu(hwnd: HWND, at: usize) {
         start_context_menu(hwnd);
         return;
     }
-    if widget_at(at) == Some(jtb_core::containers::CLOCK) {
+    use jtb_core::containers::{CLOCK, TASKS, TRAY};
+    if matches!(widget_at(at), Some(CLOCK | TASKS | TRAY)) {
         bar_menu(hwnd);
         return;
     }
@@ -836,9 +871,17 @@ fn media_menu(hwnd: HWND) {
 
 /// Writes the containers to the config file.
 pub fn save_containers(rows: &[jtb_core::containers::Container]) {
+    let config = current_config();
+    let removed =
+        jtb_core::containers::removed_parts(&config.containers, rows, &config.removed_parts);
     edit_config(|root| {
         if let (Some(root), Ok(rows)) = (root.as_object_mut(), serde_json::to_value(rows)) {
             root.insert("containers".to_string(), rows);
+            if removed.is_empty() {
+                root.remove("removed_parts");
+            } else {
+                root.insert("removed_parts".to_string(), removed.into());
+            }
         }
     });
 }
@@ -1046,6 +1089,7 @@ fn poll_config() {
                 rest.containers.clone_from(&config.containers);
                 rest.throne.clone_from(&config.throne);
                 rest.weather.clone_from(&config.weather);
+                rest.removed_parts.clone_from(&config.removed_parts);
                 rest.media.clone_from(&config.media);
                 let widgets_only = rest == config;
                 state.config = config;
@@ -1066,7 +1110,7 @@ fn poll_config() {
         // `apply` would destroy and recreate every bar.
         let config = current_config();
         throne::configure(&config.throne);
-        widgets::rebuild(&config.widgets, &config.containers);
+        widgets::rebuild(&config.widgets, &config.containers, &config.removed_parts);
         bar::invalidate_all();
     } else if let Some((config, force)) = current_settings() {
         apply(&config, force);
@@ -1571,14 +1615,28 @@ fn build_bar(at: BarRef, config: &Config, pins: &[PinConfig]) -> Vec<(ButtonView
         )
     });
     let rules = Rules::with_names(&groups, &names);
+    // Once the task list is put on a bar, only the bars it is on have one.
+    let listing = bar::task_monitors(&widgets::task_bars(config.tray.bar));
+    let listed = match listing.is_empty() {
+        true => !config
+            .removed_parts
+            .iter()
+            .any(|p| p == jtb_core::containers::TASKS),
+        false => listing.iter().any(|&(index, _)| index == at.index),
+    };
+    let pins = if listed { pins } else { &[] };
+    // A monitor none of them covers would otherwise have its windows nowhere.
+    let covered = |window: RECT| listing.iter().any(|&(_, m)| m.is_none_or(|m| m == window));
     let mut bar = TASKS.with_borrow(|tasks| {
         let visible: Vec<Task> = tasks
             .items()
             .iter()
             .filter(|task| {
-                at.monitor.is_none_or(|rect| {
-                    monitors::rect_of_window(tasks::hwnd_of(task.id)).is_none_or(|r| r == rect)
-                })
+                listed
+                    && at.monitor.is_none_or(|rect| {
+                        monitors::rect_of_window(tasks::hwnd_of(task.id))
+                            .is_none_or(|r| r == rect || (!listing.is_empty() && !covered(r)))
+                    })
             })
             .cloned()
             .collect();

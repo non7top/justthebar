@@ -927,6 +927,17 @@ fn bar_ref(hwnd: HWND) -> crate::BarRef {
     }
 }
 
+/// Those of the bars `among` that exist, each with the monitor it lists the windows of; none
+/// lists all.
+pub fn task_monitors(among: &[usize]) -> Vec<(usize, Option<RECT>)> {
+    BARS.with_borrow(|bars| {
+        bars.iter()
+            .filter(|b| among.contains(&b.index))
+            .map(|b| (b.index, b.task_monitor))
+            .collect()
+    })
+}
+
 fn background_of(hwnd: HWND) -> Color {
     BARS.with_borrow(|bars| {
         bars.iter()
@@ -1582,7 +1593,13 @@ fn hit_at(hwnd: HWND, bar: AppBar, lparam: LPARAM) -> Hit {
     let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
     let layout = layout_of(hwnd, bar);
     let cell = hit_test(&layout.tray, x, y)
-        .and_then(|at| crate::bar_cells(bar_index(hwnd)).get(at).copied());
+        .and_then(|at| crate::bar_cells(bar_index(hwnd)).get(at).copied())
+        // The buttons lie on the task list widget; arranging picks the widget instead.
+        .filter(|&at| {
+            crate::editing()
+                || crate::widget_at(at) != Some(jtb_core::containers::TASKS)
+                || hit_row(hwnd, bar, &layout.rows, x, y).is_none()
+        });
     if let Some(at) = cell {
         Hit::Tray(at)
     } else if let Some(at) = hit_row(hwnd, bar, &layout.rows, x, y) {

@@ -104,6 +104,50 @@ pub fn layout_rows_sized(
     clock_extent: f32,
     gap: f32,
 ) -> Vec<Rect> {
+    layout_rows_led(
+        edge,
+        width,
+        height,
+        scale,
+        count,
+        start_size,
+        0.0,
+        reserved,
+        clock_extent,
+        gap,
+    )
+}
+
+/// The room the fixed Start button takes before whatever follows it.
+fn start_lead(
+    edge: Edge,
+    width: f32,
+    height: f32,
+    scale: f32,
+    count: usize,
+    start_size: Option<f32>,
+    gap: f32,
+) -> f32 {
+    let thickness = if edge.is_horizontal() { height } else { width };
+    start_size.filter(|_| count > 0).map_or(0.0, |start| {
+        (thickness - 2.0 * PAD * scale).clamp(0.0, start * scale) + gap * scale
+    })
+}
+
+/// `layout_rows_sized` with `skip` pixels left free between the Start button and the others.
+#[allow(clippy::too_many_arguments)]
+fn layout_rows_led(
+    edge: Edge,
+    width: f32,
+    height: f32,
+    scale: f32,
+    count: usize,
+    start_size: Option<f32>,
+    skip: f32,
+    reserved: f32,
+    clock_extent: f32,
+    gap: f32,
+) -> Vec<Rect> {
     let Some(start_size) = start_size.filter(|_| count > 0) else {
         return layout_from(
             edge,
@@ -111,7 +155,7 @@ pub fn layout_rows_sized(
             height,
             scale,
             count,
-            0.0,
+            skip,
             reserved,
             clock_extent,
             gap,
@@ -139,7 +183,7 @@ pub fn layout_rows_sized(
         height,
         scale,
         count - 1,
-        side + gap * scale,
+        side + gap * scale + skip,
         reserved,
         clock_extent,
         gap,
@@ -242,6 +286,11 @@ pub struct WidgetPlan {
     pub tiers: Vec<WidgetTier>,
     /// Widgets that get a square row of their own, as wide as a side bar's rows.
     pub squares: Vec<usize>,
+    /// The widget standing for the notification area, whose icons are then laid out in its place.
+    pub tray_at: Option<usize>,
+    /// The widget standing for the task list: the buttons go where it is, and the widgets before
+    /// it move to the start of the bar. It is also in `squares`, as is `tray_at`.
+    pub tasks_at: Option<usize>,
 }
 
 /// Picks the tier from each widget's `[side by side, stacked, icon only]` lengths: side by side
@@ -259,6 +308,8 @@ pub fn plan_widgets(edge: Edge, width: f32, scale: f32, sizes: &[[f32; 3]]) -> W
             rows: Vec::new(),
             tiers: Vec::new(),
             squares: Vec::new(),
+            tray_at: None,
+            tasks_at: None,
         };
     }
     let room = (width - 2.0 * PAD * scale).max(0.0);
@@ -277,6 +328,8 @@ pub fn plan_widgets(edge: Edge, width: f32, scale: f32, sizes: &[[f32; 3]]) -> W
             rows: Vec::new(),
             tiers: Vec::new(),
             squares: Vec::new(),
+            tray_at: None,
+            tasks_at: None,
         };
     }
     let stacked = pick(1);
@@ -290,6 +343,8 @@ pub fn plan_widgets(edge: Edge, width: f32, scale: f32, sizes: &[[f32; 3]]) -> W
             rows: Vec::new(),
             tiers: Vec::new(),
             squares: Vec::new(),
+            tray_at: None,
+            tasks_at: None,
         };
     }
     WidgetPlan {
@@ -301,6 +356,8 @@ pub fn plan_widgets(edge: Edge, width: f32, scale: f32, sizes: &[[f32; 3]]) -> W
         rows: Vec::new(),
         tiers: Vec::new(),
         squares: Vec::new(),
+        tray_at: None,
+        tasks_at: None,
     }
 }
 
@@ -351,6 +408,8 @@ pub fn plan_containers(
         rows: Vec::new(),
         tiers: Vec::new(),
         squares: Vec::new(),
+        tray_at: None,
+        tasks_at: None,
     };
     let mut current = None;
     for (&row, &(cells, [side, stacked, compact], listed)) in rows.iter().zip(views) {
@@ -427,6 +486,8 @@ pub fn bar_layout_with_widgets(
         rows: Vec::new(),
         tiers: Vec::new(),
         squares: Vec::new(),
+        tray_at: None,
+        tasks_at: None,
     };
     bar_layout_with_plan(
         edge,
@@ -460,36 +521,88 @@ pub fn bar_layout_with_plan(
     button_gap: f32,
 ) -> BarLayout {
     let widgets = plan.lengths.as_slice();
-    let (mut cells, extent) = tray_cells(edge, width, height, scale, tray, clock_extent);
+    let none = Rect {
+        left: 0.0,
+        top: 0.0,
+        right: 0.0,
+        bottom: 0.0,
+    };
+    let tray_at = plan.tray_at.filter(|&at| at < widgets.len());
+    let tasks_at = plan.tasks_at.filter(|&at| at < widgets.len());
+    // With a widget for them, the icons are placed once its cell is known.
+    let (mut cells, extent) = match tray_at {
+        Some(_) => (vec![none; tray], 0.0),
+        None => tray_cells(edge, width, height, scale, tray, clock_extent),
+    };
+    let icon = TRAY_CELL * scale;
+    // Room for the buttons taken by widgets before the task list.
+    let mut lead = 0.0;
     let clock = clock_rect_sized(edge, width, height, scale, clock_extent);
     let pad = PAD * scale;
     let gap = GAP * scale;
-    let count = widgets.len() as f32;
     let mut reserved = extent;
     if !widgets.is_empty() {
+        let after_start =
+            pad + start_lead(edge, width, height, scale, buttons, start_size, button_gap);
+        let mut placed = vec![none; widgets.len()];
         if edge.is_horizontal() {
-            let total: f32 =
-                widgets.iter().map(|len| len * scale).sum::<f32>() + gap * (count - 1.0);
-            let mut left = (clock.left - extent - pad - total).max(0.0);
+            let long = |at: usize| match Some(at) == tray_at {
+                true => tray as f32 * icon,
+                false => widgets[at] * scale,
+            };
+            let span = |range: std::ops::Range<usize>| {
+                let n = range.len() as f32;
+                range.map(long).sum::<f32>() + gap * (n - 1.0).max(0.0)
+            };
+            let split = tasks_at.unwrap_or(0);
+            let after = split + usize::from(tasks_at.is_some())..widgets.len();
+            let (before_long, after_long) = (span(0..split), span(after.clone()));
+            let after_left = (clock.left - extent - pad - after_long).max(0.0);
             let top = pad;
             let bottom = (height - pad).max(pad);
-            for len in widgets {
-                let right = left + len * scale;
-                cells.push(Rect {
-                    left,
-                    top,
-                    right,
-                    bottom,
-                });
-                left = right + gap;
+            for (range, mut left) in [(0..split, after_start), (after.clone(), after_left)] {
+                for at in range {
+                    let right = left + long(at);
+                    placed[at] = Rect {
+                        left,
+                        top,
+                        right,
+                        bottom,
+                    };
+                    left = right + gap;
+                }
             }
-            reserved += total + pad;
+            if !after.is_empty() {
+                reserved += after_long + pad;
+            }
+            if split > 0 {
+                lead = before_long + gap;
+            }
+            if let Some(at) = tasks_at {
+                let end = match after.is_empty() {
+                    true => clock.left - extent - pad,
+                    false => after_left - pad,
+                };
+                placed[at] = Rect {
+                    left: after_start + lead,
+                    top,
+                    right: end.max(after_start + lead),
+                    bottom,
+                };
+            }
         } else {
             let each = plan.thick * scale;
             let room = (width - 2.0 * pad).max(0.0);
             // Each row's thickness and its cells: the widget's place in `widgets` and its length.
             let mut rows: Vec<(f32, Vec<(usize, f32)>)> = Vec::new();
-            let square = |at: usize| (room, vec![(at, room)]);
+            let columns = ((room / icon).floor() as usize).max(1);
+            let square = |at: usize| {
+                let thick = match Some(at) == tray_at {
+                    true => tray.div_ceil(columns).max(1) as f32 * icon,
+                    false => room,
+                };
+                (thick, vec![(at, room)])
+            };
             let mut first = 0;
             for &(thick, count) in &plan.rows {
                 let cell = (room - gap * (count as f32 - 1.0)) / count as f32;
@@ -524,46 +637,84 @@ pub fn bar_layout_with_plan(
                     }
                 }
             }
-            let block = rows.iter().map(|(t, _)| t + gap).sum::<f32>() - gap;
-            let mut top = (clock.top - extent - pad - block).max(0.0);
-            let none = Rect {
-                left: 0.0,
-                top: 0.0,
-                right: 0.0,
-                bottom: 0.0,
+            let tasks_row =
+                tasks_at.and_then(|at| rows.iter().position(|(_, r)| r.iter().any(|c| c.0 == at)));
+            let (upper, lower) = match tasks_row {
+                Some(k) => (&rows[..k], &rows[k + 1..]),
+                None => (&rows[..0], &rows[..]),
             };
-            let mut placed = vec![none; widgets.len()];
-            for (thick, row) in &rows {
-                let used: f32 =
-                    row.iter().map(|c| c.1).sum::<f32>() + gap * (row.len() as f32 - 1.0);
-                let extra = (room - used).max(0.0) / row.len() as f32;
-                let mut left = pad;
-                for &(at, length) in row {
-                    let right = left + length + extra;
-                    if let Some(cell) = placed.get_mut(at) {
-                        *cell = Rect {
-                            left,
-                            top,
-                            right,
-                            bottom: top + thick,
-                        };
+            let block = |rows: &[(f32, Vec<(usize, f32)>)]| {
+                (rows.iter().map(|(t, _)| t + gap).sum::<f32>() - gap).max(0.0)
+            };
+            let lower_top = (clock.top - extent - pad - block(lower)).max(0.0);
+            for (part, mut top) in [(upper, after_start), (lower, lower_top)] {
+                for (thick, row) in part {
+                    let used: f32 =
+                        row.iter().map(|c| c.1).sum::<f32>() + gap * (row.len() as f32 - 1.0);
+                    let extra = (room - used).max(0.0) / row.len() as f32;
+                    let mut left = pad;
+                    for &(at, length) in row {
+                        let right = left + length + extra;
+                        if let Some(cell) = placed.get_mut(at) {
+                            *cell = Rect {
+                                left,
+                                top,
+                                right,
+                                bottom: top + thick,
+                            };
+                        }
+                        left = right + gap;
                     }
-                    left = right + gap;
+                    top += thick + gap;
                 }
-                top += thick + gap;
             }
-            cells.extend(placed);
-            reserved += block + pad;
+            if !lower.is_empty() {
+                reserved += block(lower) + pad;
+            }
+            if !upper.is_empty() {
+                lead = block(upper) + gap;
+            }
+            if let Some(at) = tasks_at {
+                let end = match lower.is_empty() {
+                    true => clock.top - extent - pad,
+                    false => lower_top - pad,
+                };
+                placed[at] = Rect {
+                    left: pad,
+                    top: after_start + lead,
+                    right: pad + room,
+                    bottom: end.max(after_start + lead),
+                };
+            }
         }
+        if let Some(cell) = tray_at.map(|at| placed[at]) {
+            let wide = cell.right - cell.left;
+            let columns = ((wide / icon).floor() as usize).max(1);
+            let first = cell.left + (wide - columns.min(tray) as f32 * icon).max(0.0) / 2.0;
+            let high = tray.div_ceil(columns) as f32 * icon;
+            let top = cell.top + (cell.bottom - cell.top - high).max(0.0) / 2.0;
+            for (i, slot) in cells.iter_mut().take(tray).enumerate() {
+                let left = first + (i % columns) as f32 * icon;
+                let top = top + (i / columns) as f32 * icon;
+                *slot = Rect {
+                    left,
+                    top,
+                    right: left + icon,
+                    bottom: top + icon,
+                };
+            }
+        }
+        cells.extend(placed);
     }
     BarLayout {
-        rows: layout_rows_sized(
+        rows: layout_rows_led(
             edge,
             width,
             height,
             scale,
             buttons,
             start_size,
+            lead,
             reserved,
             clock_extent,
             button_gap,
@@ -779,6 +930,39 @@ pub fn hit_test(rects: &[Rect], x: f32, y: f32) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_task_list_splits_the_widgets_and_the_tray_fills_its_own_row() {
+        let mut plan = plan_widgets(Edge::Right, 200.0, 1.0, &[[50.0; 3]; 3]);
+        plan.rows = vec![(40.0, 1), (40.0, 1), (40.0, 1)];
+        plan.squares = vec![1, 2];
+        (plan.tasks_at, plan.tray_at) = (Some(1), Some(2));
+        let layout = bar_layout_with_plan(
+            Edge::Right,
+            200.0,
+            1000.0,
+            1.0,
+            3,
+            Some(54.0),
+            9,
+            &plan,
+            60.0,
+            2.0,
+        );
+        // Nine icons, then the three widgets.
+        assert_eq!(layout.tray.len(), 12);
+        let (icons, widgets) = layout.tray.split_at(9);
+        let [above, tasks, tray] = [widgets[0], widgets[1], widgets[2]];
+        let (start, buttons) = (layout.rows[0], &layout.rows[1..]);
+        assert!(above.top >= start.bottom && above.bottom <= tasks.top);
+        assert!(buttons
+            .iter()
+            .all(|b| b.top >= tasks.top && b.bottom <= tasks.bottom));
+        assert!(tasks.bottom <= tray.top);
+        assert!(icons
+            .iter()
+            .all(|i| i.top >= tray.top && i.bottom <= tray.bottom));
+    }
 
     fn button() -> Rect {
         Rect {

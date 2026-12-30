@@ -32,7 +32,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use crate::popup;
 
 /// What can be dragged onto the bar: a widget's name, or a new row.
-const WIDGETS: [&str; 13] = [
+const WIDGETS: [&str; 15] = [
     "ai-usage",
     "battery",
     "clock",
@@ -43,6 +43,8 @@ const WIDGETS: [&str; 13] = [
     "language",
     "network",
     "start",
+    "tasks",
+    "tray",
     "volume",
     "vpn",
     "weather",

@@ -9,7 +9,7 @@ use jtb_core::config::{WidgetConfig, WidgetPlace};
 use jtb_core::containers::{self, Container};
 use jtb_core::hardware::{self, Mode};
 use jtb_core::icon::Icon;
-use jtb_core::scene::{BigCover, PanelView, StartView, WidgetView};
+use jtb_core::scene::{BigCover, PanelView, Part, StartView, WidgetView};
 use jtb_core::settings::{Kind, OptionSpec};
 use jtb_core::usage;
 use jtb_core::weather;
@@ -643,6 +643,33 @@ impl Widget for Clock {
     }
 }
 
+/// A part of the bar that the layout puts where this widget is; it draws nothing itself.
+struct PartOfBar(&'static str);
+
+impl Widget for PartOfBar {
+    fn name(&self) -> &'static str {
+        self.0
+    }
+
+    fn title(&self) -> &'static str {
+        match self.0 {
+            containers::TRAY => "Notification area",
+            _ => "Task list",
+        }
+    }
+
+    fn description(&self) -> &'static str {
+        match self.0 {
+            containers::TRAY => "The tray icons, in a row of their own.",
+            _ => "The window buttons. They take the room the other rows leave.",
+        }
+    }
+
+    fn state(&mut self) -> Option<WidgetState> {
+        Some(widget::start_state())
+    }
+}
+
 struct Start;
 
 impl Widget for Start {
@@ -779,6 +806,8 @@ pub fn create(name: &str) -> Option<Box<dyn Widget>> {
     match name {
         containers::CLOCK => Some(Box::new(Clock)),
         containers::START => Some(Box::new(Start)),
+        containers::TRAY => Some(Box::new(PartOfBar(containers::TRAY))),
+        containers::TASKS => Some(Box::new(PartOfBar(containers::TASKS))),
         "battery" => Some(Box::new(Battery)),
         "volume" => Some(Box::new(Volume::default())),
         "network" => Some(Box::new(Network::default())),
@@ -835,6 +864,7 @@ thread_local! {
     /// their own.
     static CLOCK_PLACED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static START_PLACED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static TRAY_REMOVED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The slots that preview what a drag would place.
     static TARGETS: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
 }
@@ -910,7 +940,7 @@ fn show(
 
 /// Replaces the widgets with those in the config; unknown names are logged and skipped. With
 /// containers, their cells are the bar's widgets and `config` gives only the tray ones.
-pub fn rebuild(config: &[WidgetConfig], containers: &[Container]) {
+pub fn rebuild(config: &[WidgetConfig], containers: &[Container], removed: &[String]) {
     let known = |name: &str| {
         let widget = create(name);
         if widget.is_none() {
@@ -923,8 +953,13 @@ pub fn rebuild(config: &[WidgetConfig], containers: &[Container]) {
         place,
         shown: None,
     };
-    CLOCK_PLACED.set(containers::placed(config, containers, containers::CLOCK));
-    START_PLACED.set(containers::placed(config, containers, containers::START));
+    // A part taken off is as if placed: its fixed place stays empty.
+    let gone = |part: &str| removed.iter().any(|p| p == part);
+    let placed = |part: &str| containers::placed(config, containers, part) || gone(part);
+    CLOCK_PLACED.set(placed(containers::CLOCK));
+    START_PLACED.set(placed(containers::START));
+    TRAY_REMOVED
+        .set(gone(containers::TRAY) && !containers::placed(config, containers, containers::TRAY));
     let mut cells: Vec<Cell> = config
         .iter()
         .map(|entry| {
@@ -956,8 +991,43 @@ pub fn clock_placed() -> bool {
     CLOCK_PLACED.get()
 }
 
+pub fn tray_removed() -> bool {
+    TRAY_REMOVED.get()
+}
+
 pub fn start_placed() -> bool {
     START_PLACED.get()
+}
+
+/// The bar the row holding the notification area is on; `tray` is that of rows without one.
+pub fn tray_row_bar(tray: usize) -> Option<usize> {
+    CELLS.with_borrow(|cells| {
+        SLOTS.with_borrow(|slots| {
+            cells
+                .iter()
+                .filter(|c| c.place == WidgetPlace::Bar)
+                .zip(slots)
+                .find(|(cell, _)| cell.widget.name() == containers::TRAY)
+                .map(|(_, slot)| slot.2.unwrap_or(tray))
+        })
+    })
+}
+
+/// The bars the task list widget was put on; none while the bars keep their own lists.
+pub fn task_bars(tray: usize) -> Vec<usize> {
+    CELLS.with_borrow(|cells| {
+        SLOTS.with_borrow(|slots| {
+            let mut bars = cells
+                .iter()
+                .filter(|c| c.place == WidgetPlace::Bar)
+                .enumerate()
+                .filter(|(_, cell)| cell.widget.name() == containers::TASKS)
+                .map(|(i, _)| slots.get(i).and_then(|slot| slot.2).unwrap_or(tray))
+                .collect::<Vec<_>>();
+            bars.dedup();
+            bars
+        })
+    })
 }
 
 /// How many widgets the notification area shows.
@@ -1162,10 +1232,16 @@ pub fn bar_views(shown: &[usize], hovered: Option<usize>) -> Vec<WidgetView> {
                 let row = slots.get(slot).map(|&(row, cells, _)| (row, cells));
                 let hovered = hovered == Some(at);
                 let target = TARGETS.with_borrow(|t| t.contains(&slot));
-                match &cell.shown {
+                let mut drawn = match &cell.shown {
                     Some(shown) => view(shown, row, outlined, target, hovered),
                     None => empty_view(row, outlined, target, hovered),
-                }
+                };
+                drawn.part = match cell.widget.name() {
+                    containers::TRAY => Some(Part::Tray),
+                    containers::TASKS => Some(Part::Tasks),
+                    _ => None,
+                };
+                drawn
             })
             .collect()
     })
@@ -1180,6 +1256,7 @@ fn view(
     hovered: bool,
 ) -> WidgetView {
     WidgetView {
+        part: None,
         symbol: match &shown.hover {
             Some(hover) if hovered && !outlined => Some(Arc::clone(hover)),
             _ => moving(&shown.state)
@@ -1241,6 +1318,7 @@ pub fn empty_view(
     hovered: bool,
 ) -> WidgetView {
     WidgetView {
+        part: None,
         symbol: None,
         label: String::new(),
         detail: String::new(),
@@ -1356,6 +1434,11 @@ pub fn sample(name: &str) -> Option<WidgetView> {
             quality: 100,
         }),
         containers::START => widget::start_state(),
+        containers::TRAY | containers::TASKS => {
+            let mut state = widget::start_state();
+            state.label = create(name)?.title().into();
+            state
+        }
         "volume" => widget::volume_state(60, false),
         "vpn" => widget::vpn_state(Some(("tap", true)), Some("Office VPN"), "Home"),
         "weather" => sample_weather(),

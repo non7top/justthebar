@@ -479,6 +479,9 @@ pub struct Config {
     /// Rows of cells for the widgets on the bar; when there are any, they replace the `widgets`
     /// entries placed on the bar.
     pub containers: Vec<Container>,
+    /// Parts of the bar (`clock`, `start`, `tasks`, `tray`) whose widget was taken off: they do
+    /// not come back to their fixed places.
+    pub removed_parts: Vec<String>,
     pub throne: ThroneConfig,
     pub ai_usage: AiUsageConfig,
     pub weather: WeatherConfig,
@@ -509,6 +512,7 @@ impl Default for Config {
                 })
                 .collect(),
             containers: Vec::new(),
+            removed_parts: Vec::new(),
             throne: ThroneConfig::default(),
             ai_usage: AiUsageConfig::default(),
             weather: WeatherConfig::default(),

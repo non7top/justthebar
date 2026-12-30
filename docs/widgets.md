@@ -17,6 +17,8 @@ left of the clock). A change applies while the bar runs. An unknown name is skip
 |---|---|---|
 | `clock` | the clock, in the format of `clock.format`; once placed, the bars no longer show their own at the end (see below) | opens the [calendar](#calendar); right click: the bar menu |
 | `start` | the Start button, with the art and size of `start`; once placed, the bars no longer show their own at the start (see below) | opens the Start menu; right click: the Start menu's folders |
+| `tasks` | the task list: it takes the room the other rows of its bar leave, rows above it move to the start of the bar. Once it is placed, only the bars it is on have a list, and one of them also lists the windows of monitors without one | the buttons work as before; right click on empty room: the bar menu |
+| `tray` | the notification area in a row of its own, as tall as its icons need; placing it moves the icons to that bar | the icons work as before |
 | `battery` | a fat battery lying on its side, drawn by the bar as tall as the ink of the Wi-Fi glyph and filled from the left to the level, with the number on it (the percent sign is in the tooltip): green from 50%, yellow from 25%, orange above 15%, red at 15% or less; blue with a bolt while the power cable is connected (charging, or plugged in and full); hidden on a machine without a battery | opens the Windows quick settings |
 | `exit-flag` | the flag and country code of the address the internet sees (the address is in the tooltip), looked up at `https://www.cloudflare.com/cdn-cgi/trace` when the widget starts, when the network or VPN changes and every 15 minutes; blinks for 3 seconds when it changed; `?` while unknown | nothing |
 | `hardware` | on an ASUS laptop: CPU temperature and fan speed with those of the GPU under them, each beside its chip; the performance mode is named in the tooltip, and while there is no reading a dial stands for it (needle left and green for Silent, up and blue for Balanced, right and red for Turbo, no needle while not known); a value the driver does not give is left out, and without the driver the widget is hidden (see below) | opens a menu of Silent, Balanced and Turbo |
@@ -49,6 +51,10 @@ A right click on a widget opens its settings; the window is built from the optio
 declares (`ai-usage`, `vpn` and `weather`).
 
 ## Containers
+
+Taking the `clock`, `start`, `tasks` or `tray` widget off the bars removes that part: it does not
+return to its old place, and `jtb.json` lists it in `removed_parts`. Drag it back from the widgets
+window.
 
 Rows of 1 to 6 equal cells for the widgets on the bar. When `jtb.json` has any, they replace the
 `widgets` entries placed on the bar (those placed in the tray stay):

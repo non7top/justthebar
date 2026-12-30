@@ -724,6 +724,7 @@ mod tests {
     fn a_card_draws_its_widget_as_a_bar_does_inside_itself() {
         let state = widget::language_state("en");
         let view = WidgetView {
+            part: None,
             symbol: None,
             label: state.label.clone(),
             detail: String::new(),
@@ -782,6 +783,7 @@ mod tests {
     #[test]
     fn a_row_card_draws_its_cells_side_by_side() {
         let cell = WidgetView {
+            part: None,
             symbol: None,
             label: String::new(),
             detail: String::new(),
