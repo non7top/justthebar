@@ -234,6 +234,11 @@ pub struct WidgetPlan {
     pub factor: f32,
     /// Which widgets take a row of their own on a side bar; empty when none does.
     pub lines: Vec<bool>,
+    /// Containers: each row's thickness on a side bar and its cell count. Empty lays out by
+    /// `lengths` alone.
+    pub rows: Vec<(f32, usize)>,
+    /// Each widget's tier in containers; empty when all have `tier`.
+    pub tiers: Vec<WidgetTier>,
 }
 
 /// Picks the tier from each widget's `[side by side, stacked, icon only]` lengths: side by side
@@ -248,6 +253,8 @@ pub fn plan_widgets(edge: Edge, width: f32, scale: f32, sizes: &[[f32; 3]]) -> W
             thick: SIDE_THICK,
             factor: 1.0,
             lines: Vec::new(),
+            rows: Vec::new(),
+            tiers: Vec::new(),
         };
     }
     let room = (width - 2.0 * PAD * scale).max(0.0);
@@ -263,6 +270,8 @@ pub fn plan_widgets(edge: Edge, width: f32, scale: f32, sizes: &[[f32; 3]]) -> W
             thick: SIDE_THICK * factor,
             factor,
             lines: Vec::new(),
+            rows: Vec::new(),
+            tiers: Vec::new(),
         };
     }
     let stacked = pick(1);
@@ -273,6 +282,8 @@ pub fn plan_widgets(edge: Edge, width: f32, scale: f32, sizes: &[[f32; 3]]) -> W
             thick: STACKED_THICK,
             factor: 1.0,
             lines: Vec::new(),
+            rows: Vec::new(),
+            tiers: Vec::new(),
         };
     }
     WidgetPlan {
@@ -281,6 +292,8 @@ pub fn plan_widgets(edge: Edge, width: f32, scale: f32, sizes: &[[f32; 3]]) -> W
         thick: SIDE_THICK,
         factor: 1.0,
         lines: Vec::new(),
+        rows: Vec::new(),
+        tiers: Vec::new(),
     }
 }
 
@@ -308,6 +321,47 @@ pub fn plan_widgets_with_lines(
         plan.lengths.insert(at, width / scale);
     }
     plan.lines = lines.to_vec();
+    plan
+}
+
+/// The plan of widgets in containers. `rows` is each widget's row; `views` its row's cell count,
+/// its `[side by side, stacked, icon only]` lengths and whether it has two lines of text. Each
+/// widget takes the richest form its cell holds; all rows on a side bar are equally thick.
+pub fn plan_containers(
+    edge: Edge,
+    width: f32,
+    scale: f32,
+    rows: &[usize],
+    views: &[(usize, [f32; 3], bool)],
+) -> WidgetPlan {
+    let room = (width - 2.0 * PAD * scale).max(0.0);
+    let mut plan = WidgetPlan {
+        tier: WidgetTier::SideBySide,
+        lengths: Vec::new(),
+        thick: SIDE_THICK,
+        factor: 1.0,
+        lines: Vec::new(),
+        rows: Vec::new(),
+        tiers: Vec::new(),
+    };
+    let mut current = None;
+    for (&row, &(cells, [side, stacked, compact], two_lines)) in rows.iter().zip(views) {
+        let cell = (room - GAP * scale * (cells as f32 - 1.0)) / cells.max(1) as f32;
+        let tier = if edge.is_horizontal() || side * scale <= cell {
+            WidgetTier::SideBySide
+        } else if !two_lines && stacked * scale <= cell {
+            WidgetTier::Stacked
+        } else {
+            WidgetTier::GlyphOnly
+        };
+        plan.tiers.push(tier);
+        // On a top or bottom bar the cells of a row are as long as its widest content.
+        plan.lengths.push(side.max(compact).max(SIDE_THICK));
+        if current != Some(row) {
+            current = Some(row);
+            plan.rows.push((STACKED_THICK, cells));
+        }
+    }
     plan
 }
 
@@ -356,6 +410,8 @@ pub fn bar_layout_with_widgets(
         thick: SIDE_THICK,
         factor: 1.0,
         lines: Vec::new(),
+        rows: Vec::new(),
+        tiers: Vec::new(),
     };
     bar_layout_with_plan(
         edge,
@@ -418,7 +474,12 @@ pub fn bar_layout_with_plan(
             let room = (width - 2.0 * pad).max(0.0);
             let mut rows: Vec<(f32, Vec<f32>)> = Vec::new();
             let mut used = 0.0;
-            for (at, len) in widgets.iter().enumerate() {
+            for &(thick, cells) in &plan.rows {
+                let cell = (room - gap * (cells as f32 - 1.0)) / cells as f32;
+                rows.push((thick * scale, vec![cell; cells]));
+            }
+            let flowed = if plan.rows.is_empty() { widgets } else { &[] };
+            for (at, len) in flowed.iter().enumerate() {
                 let line = plan.lines.get(at) == Some(&true);
                 let thick = if line { LINE_THICK * scale } else { each };
                 let length = (len * scale).min(room);
@@ -1045,5 +1106,57 @@ mod tests {
     #[test]
     fn no_tasks_no_buttons() {
         assert!(layout_buttons(Edge::Bottom, 1920.0, 40.0, 1.0, 0).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod container_tests {
+    use super::*;
+
+    #[test]
+    fn a_cell_gets_the_richest_form_it_holds() {
+        let vpn = |cells| (cells, [150.0, 150.0, 150.0], true);
+        let wide = plan_containers(Edge::Right, 200.0, 1.0, &[0], &[vpn(1)]);
+        assert_eq!(wide.rows, [(STACKED_THICK, 1)]);
+        assert_eq!(wide.tiers, [WidgetTier::SideBySide]);
+        let narrow = plan_containers(Edge::Right, 200.0, 1.0, &[0], &[vpn(5)]);
+        assert_eq!(narrow.tiers, [WidgetTier::GlyphOnly]);
+        let stacked = (3, [70.0, 40.0, 24.0], false);
+        let plan = plan_containers(
+            Edge::Right,
+            200.0,
+            1.0,
+            &[0, 0, 1],
+            &[stacked, stacked, vpn(1)],
+        );
+        assert_eq!(plan.tiers[0], WidgetTier::Stacked);
+        assert_eq!(plan.rows, [(STACKED_THICK, 3), (STACKED_THICK, 1)]);
+    }
+
+    #[test]
+    fn container_cells_are_equal_and_fill_the_width() {
+        let plan = plan_containers(
+            Edge::Right,
+            200.0,
+            1.0,
+            &[0, 0, 0],
+            &[(3, [24.0; 3], false); 3],
+        );
+        let layout = bar_layout_with_plan(
+            Edge::Right,
+            200.0,
+            1000.0,
+            1.0,
+            0,
+            None,
+            0,
+            &plan,
+            default_clock_extent(Edge::Right),
+            0.0,
+        );
+        let widths: Vec<f32> = layout.tray.iter().map(|c| c.right - c.left).collect();
+        assert_eq!(widths.len(), 3);
+        assert!(widths.iter().all(|w| (w - widths[0]).abs() < 0.01));
+        assert!((layout.tray[2].right - (200.0 - PAD)).abs() < 0.01);
     }
 }

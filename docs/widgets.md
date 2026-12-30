@@ -37,6 +37,30 @@ Planned: a calendar on the clock, memory and CPU, weather.
 Drag a widget onto another to move it there; dropped on one in the other place (bar or tray), it
 moves to that place. The new order is written to `jtb.json`.
 
+## Containers
+
+Rows of 1 to 6 equal cells for the widgets on the bar. When `jtb.json` has any, they replace the
+`widgets` entries placed on the bar (those placed in the tray stay):
+
+```json
+"containers": [
+  { "cells": 1, "items": ["vpn"] },
+  { "cells": 5, "items": ["language", "exit-flag", "network", "volume", "battery"] }
+]
+```
+
+`null` leaves a cell empty and a name may appear more than once. A widget takes the richest form its
+cell holds: icon and text side by side, the text under the icon, or the icon alone. All rows on a
+side bar are equally tall, and a widget grows with its cell. While a widget is dragged the cells are
+outlined and the target is marked; dropped on another cell the
+two swap.
+
+"Edit widgets" in the bar's right click menu opens the widgets window, and the bar is in edit mode
+while it is open: a flat list is first turned into rows, widgets and new rows are dragged from the
+window onto the bar, a widget dragged off the bar is removed, a row dragged off by an empty cell or out of the window's
+row list is removed with its widgets, and clicks do nothing. The window also
+changes a row's cell count, moves and removes rows.
+
 ## Layout on a side bar
 
 The widgets sit in one row. Each cell is as long as its content: the measured width of the label plus

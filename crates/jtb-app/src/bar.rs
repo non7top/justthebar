@@ -2,8 +2,7 @@ use std::cell::{Cell, RefCell};
 use std::ops::Range;
 
 use jtb_core::buttons::{
-    bar_layout_with_plan, close_rect, hit_test, plan_widgets_with_lines, row_rect, tray_icon_rect,
-    BarLayout,
+    bar_layout_with_plan, close_rect, hit_test, row_rect, tray_icon_rect, BarLayout,
 };
 use jtb_core::config::{
     BarConfig, Button, ButtonStyle, Config, GlassKind, RendererKind, TitleScroll,
@@ -12,8 +11,8 @@ use jtb_core::drag::{drag_block_range, DragSprings};
 use jtb_core::intro::Motion;
 use jtb_core::layout::{corner_insets, edge_offsets, Slot};
 use jtb_core::scene::{
-    build_scene_with_widgets, hot_tint, start_art_size, ButtonView, Color, Drag, Rect, StartView,
-    HOT_PLAIN,
+    build_scene_with_widgets, hot_tint, start_art_size, widget_plan, ButtonView, Color, Drag, Rect,
+    StartView, HOT_PLAIN,
 };
 use jtb_core::scroll::TitleScroller;
 use jtb_core::tray::{Mouse, Side};
@@ -726,6 +725,105 @@ pub fn invalidate_all() {
     }
 }
 
+/// What is at a point of the screen, for a drag from another window.
+pub enum Under {
+    /// A notification area or widget cell.
+    Cell(usize),
+    Bar,
+    Nowhere,
+}
+
+fn window_under(point: POINT) -> Option<(HWND, Under)> {
+    let bars: Vec<(HWND, AppBar)> =
+        BARS.with_borrow(|bars| bars.iter().map(|b| (b.hwnd, b.bar)).collect());
+    bars.into_iter().find_map(|(hwnd, bar)| {
+        let mut at = point;
+        let _ = unsafe { ScreenToClient(hwnd, &mut at) };
+        let (width, height) = client_size(hwnd);
+        if at.x < 0 || at.y < 0 || at.x as u32 >= width || at.y as u32 >= height {
+            return None;
+        }
+        let packed = (at.x as u16 as u32) | ((at.y as u16 as u32) << 16);
+        match hit_at(hwnd, bar, LPARAM(packed as isize)) {
+            Hit::Tray(cell) => Some((hwnd, Under::Cell(cell))),
+            _ => Some((hwnd, Under::Bar)),
+        }
+    })
+}
+
+pub fn under(point: POINT) -> Under {
+    window_under(point).map_or(Under::Nowhere, |(_, under)| under)
+}
+
+/// The start and end of each cell from `first` on, along the long side of the bar under `point`,
+/// and the point's own place on that axis.
+pub fn cell_spans(point: POINT, first: usize) -> Option<(Vec<(f32, f32)>, f32)> {
+    let (hwnd, _) = window_under(point)?;
+    let bar = bar_for(hwnd)?;
+    let mut at = point;
+    let _ = unsafe { ScreenToClient(hwnd, &mut at) };
+    let across = bar.edge().is_horizontal();
+    let spans: Vec<(f32, f32)> = layout_of(hwnd, bar)
+        .tray
+        .iter()
+        .skip(first)
+        .map(|c| {
+            if across {
+                (c.left, c.right)
+            } else {
+                (c.top, c.bottom)
+            }
+        })
+        .collect();
+    let at = if across { at.x } else { at.y };
+    (!spans.is_empty()).then_some((spans, at as f32))
+}
+
+/// Whether the point is within the block of container cells, gaps included.
+fn over_widgets(hwnd: HWND, bar: AppBar, lparam: LPARAM) -> bool {
+    let (x, y) = point_of(lparam);
+    let (x, y) = (x as f32, y as f32);
+    let cells = layout_of(hwnd, bar).tray;
+    let block = cells
+        .iter()
+        .skip(crate::first_slot_cell())
+        .copied()
+        .reduce(|a, b| Rect {
+            left: a.left.min(b.left),
+            top: a.top.min(b.top),
+            right: a.right.max(b.right),
+            bottom: a.bottom.max(b.bottom),
+        });
+    block.is_some_and(|b| x >= b.left && x < b.right && y >= b.top && y < b.bottom)
+}
+
+/// Lights up the widget cell a drag from outside would drop into; true over a widget cell.
+pub fn preview(point: Option<POINT>) -> bool {
+    let target = point
+        .and_then(window_under)
+        .and_then(|(hwnd, under)| match under {
+            Under::Cell(at) if crate::is_widget_cell(at) => Some((hwnd, at)),
+            _ => None,
+        });
+    let changed: Vec<HWND> = BARS.with_borrow_mut(|bars| {
+        bars.iter_mut()
+            .filter_map(|bar| {
+                let hover = target
+                    .filter(|(hwnd, _)| *hwnd == bar.hwnd)
+                    .map(|(_, at)| at);
+                (bar.tray_hover != hover).then(|| {
+                    bar.tray_hover = hover;
+                    bar.hwnd
+                })
+            })
+            .collect()
+    });
+    for hwnd in changed {
+        let _ = unsafe { InvalidateRect(Some(hwnd), None, false) };
+    }
+    target.is_some()
+}
+
 /// Where the flyout of a widget clicked just now belongs: the bar under the cursor.
 pub fn flyout_anchor() -> Option<jtb_win::flyout::Anchor> {
     use windows::Win32::Graphics::Gdi::{
@@ -1256,9 +1354,7 @@ fn layout_for(hwnd: HWND, bar: AppBar, count: usize) -> BarLayout {
     let index = bar_index(hwnd);
     let tray = crate::tray_views(index, None);
     let widgets = crate::widget_views(index, tray.len(), None);
-    let sizes: Vec<[f32; 3]> = widgets.iter().map(|w| w.sizes.array()).collect();
-    let lines: Vec<bool> = widgets.iter().map(|w| !w.detail.is_empty()).collect();
-    let plan = plan_widgets_with_lines(bar.edge(), width as f32, scale, &sizes, &lines);
+    let plan = widget_plan(bar.edge(), width as f32, scale, &widgets);
     let clock_fmt = crate::clock_format();
     let clock_extent = jtb_core::clock::extent(&clock_fmt, bar.edge().is_horizontal());
     bar_layout_with_plan(
@@ -1957,7 +2053,9 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                 if let Some(bar) = bar {
                     if let Hit::Tray(at) = hit_at(hwnd, bar, lparam) {
                         jtb_win::tooltip::hide();
-                        if crate::is_widget_cell(at) {
+                        if crate::is_widget_cell(at)
+                            && (crate::widget_at(at).is_some() || crate::editing())
+                        {
                             // The click waits for the release, as the press may start a drag.
                             let (x, y) = point_of(lparam);
                             set_widget_press(hwnd, Some((at, x, y)));
@@ -1999,12 +2097,20 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                     }
                     if let Some((from, _, _)) = widget_press {
                         jtb_win::shell::set_arrow_cursor();
-                        if let Hit::Tray(to) = hit_at(hwnd, bar, lparam) {
-                            if widget_dragging {
-                                crate::drop_widget(from, to);
-                            } else if to == from {
+                        crate::arrange_widgets(false);
+                        match hit_at(hwnd, bar, lparam) {
+                            Hit::Tray(to) if widget_dragging => crate::drop_widget(from, to),
+                            Hit::Tray(to) if to == from => {
                                 crate::tray_press(from, Side::Left);
                             }
+                            Hit::Tray(_) => {}
+                            _ if widget_dragging
+                                && crate::editing()
+                                && !over_widgets(hwnd, bar, lparam) =>
+                            {
+                                crate::drag_off(from);
+                            }
+                            _ => {}
                         }
                         return LRESULT(0);
                     }
@@ -2133,6 +2239,7 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                     let before = hover_to(hwnd, button, tray);
                     if note_widget_drag(hwnd, lparam) {
                         // The highlight follows the pointer and marks where the widget lands.
+                        crate::arrange_widgets(true);
                         jtb_win::shell::set_move_cursor();
                         jtb_win::tooltip::hide();
                         return LRESULT(0);
@@ -2158,6 +2265,9 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                 let _ = set_close_press(hwnd, None);
                 let (_, dragging) = set_press(hwnd, None);
                 let (_, widget_dragging) = set_widget_press(hwnd, None);
+                if widget_dragging {
+                    crate::arrange_widgets(false);
+                }
                 if dragging || widget_dragging {
                     jtb_win::shell::set_arrow_cursor();
                     let _ = InvalidateRect(Some(hwnd), None, false);

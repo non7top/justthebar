@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use jtb_core::config::{WidgetConfig, WidgetPlace};
+use jtb_core::containers::Container;
 use jtb_core::icon::Icon;
 use jtb_core::scene::WidgetView;
 use jtb_core::widget::{self, WidgetState};
@@ -257,6 +258,19 @@ fn open_vpn() {
     }
 }
 
+/// The widget of an empty container cell.
+struct Empty;
+
+impl Widget for Empty {
+    fn name(&self) -> &'static str {
+        ""
+    }
+
+    fn state(&mut self) -> Option<WidgetState> {
+        None
+    }
+}
+
 fn create(name: &str) -> Option<Box<dyn Widget>> {
     match name {
         "battery" => Some(Box::new(Battery)),
@@ -286,6 +300,12 @@ struct Cell {
 
 thread_local! {
     static CELLS: RefCell<Vec<Cell>> = const { RefCell::new(Vec::new()) };
+    /// The row and cell count of each container slot; empty without containers.
+    static SLOTS: RefCell<Vec<(usize, usize)>> = const { RefCell::new(Vec::new()) };
+    static OUTLINED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static EDITING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The row boundary a dragged new row would take.
+    static ROW_DROP: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
 }
 
 fn draw(font: &str, text: &str, em: u32, tint: [u8; 3], center_on: &str) -> Option<Arc<Icon>> {
@@ -350,24 +370,77 @@ fn show(state: WidgetState) -> Shown {
     }
 }
 
-/// Replaces the widgets with those in `config`; unknown names are logged and skipped.
-pub fn rebuild(config: &[WidgetConfig]) {
-    let cells = config
+/// Replaces the widgets with those in the config; unknown names are logged and skipped. With
+/// containers, their cells are the bar's widgets and `config` gives only the tray ones.
+pub fn rebuild(config: &[WidgetConfig], containers: &[Container]) {
+    let known = |name: &str| {
+        let widget = create(name);
+        if widget.is_none() {
+            crate::log(&format!("widgets: unknown widget {name:?}"));
+        }
+        widget
+    };
+    let cell = |widget, place| Cell {
+        widget,
+        place,
+        shown: None,
+    };
+    let mut cells: Vec<Cell> = config
         .iter()
-        .filter_map(|entry| match create(&entry.name) {
-            Some(widget) => Some(Cell {
-                widget,
-                place: entry.place,
-                shown: None,
-            }),
-            None => {
-                crate::log(&format!("widgets: unknown widget {:?}", entry.name));
-                None
-            }
-        })
+        .filter(|entry| containers.is_empty() || entry.place == WidgetPlace::Tray)
+        .filter_map(|entry| known(&entry.name).map(|widget| cell(widget, entry.place)))
         .collect();
+    let mut slots = Vec::new();
+    for (row, container) in containers.iter().enumerate() {
+        for name in container.slots() {
+            let widget = name.and_then(known).unwrap_or_else(|| Box::new(Empty));
+            cells.push(cell(widget, WidgetPlace::Bar));
+            slots.push((row, container.cells));
+        }
+    }
+    SLOTS.set(slots);
     CELLS.set(cells);
     refresh();
+}
+
+/// How many widgets the notification area shows.
+pub fn in_tray() -> usize {
+    CELLS.with_borrow(|cells| {
+        cells
+            .iter()
+            .filter(|c| c.place == WidgetPlace::Tray && c.shown.is_some())
+            .count()
+    })
+}
+
+pub fn editing() -> bool {
+    EDITING.get()
+}
+
+pub fn set_editing(on: bool) {
+    EDITING.set(on);
+}
+
+/// Sets the row marker; true when it changed.
+pub fn mark_row(at: Option<usize>) -> bool {
+    ROW_DROP.replace(at) != at
+}
+
+/// The marker of the cell in `slot`: before its row, or after it when true.
+fn row_mark(slots: &[(usize, usize)], slot: usize) -> Option<bool> {
+    let (row, at) = (slots.get(slot)?.0, ROW_DROP.get()?);
+    let last = slots.last()?.0;
+    if at > last {
+        (row == last).then_some(true)
+    } else {
+        (row == at).then_some(false)
+    }
+}
+
+/// Turns the cell outlines on or off; true when that changed something to repaint.
+pub fn outline(on: bool) -> bool {
+    let contained = SLOTS.with_borrow(|slots| !slots.is_empty());
+    contained && OUTLINED.replace(on) != on
 }
 
 /// Reads every widget again; true when something on screen changed.
@@ -419,7 +492,8 @@ fn nth_shown(cells: &mut [Cell], at: usize) -> Option<&mut Cell> {
     let mut order = Vec::new();
     for place in [WidgetPlace::Tray, WidgetPlace::Bar] {
         for (i, cell) in cells.iter().enumerate() {
-            if cell.place == place && cell.shown.is_some() {
+            let slot = place == WidgetPlace::Bar && SLOTS.with_borrow(|s| !s.is_empty());
+            if cell.place == place && (slot || cell.shown.is_some()) {
                 order.push(i);
             }
         }
@@ -448,21 +522,50 @@ pub fn tray_icons() -> Vec<Arc<Icon>> {
 
 /// The widgets shown on the bar; `hovered` is the index among them.
 pub fn bar_views(hovered: Option<usize>) -> Vec<WidgetView> {
+    let slots = SLOTS.with_borrow(Vec::clone);
+    let outlined = OUTLINED.get() || EDITING.get();
     CELLS.with_borrow(|cells| {
         cells
             .iter()
             .filter(|c| c.place == WidgetPlace::Bar)
-            .filter_map(|c| c.shown.as_ref())
+            .filter(|c| !slots.is_empty() || c.shown.is_some())
             .enumerate()
-            .map(|(at, shown)| WidgetView {
-                symbol: shown.symbol.clone(),
-                label: shown.state.label.clone(),
-                detail: shown.state.detail.clone(),
-                sizes: widget::sizes(&shown.state, shown.label_width),
-                icon_size: shown.state.icon_size(),
-                icon_aspect: shown.state.icon_aspect(),
-                label_on_icon: shown.state.label_on_icon(),
-                hovered: hovered == Some(at),
+            .map(|(at, cell)| {
+                let row = slots.get(at).copied();
+                let hovered = hovered == Some(at);
+                match &cell.shown {
+                    Some(shown) => WidgetView {
+                        symbol: shown.symbol.clone(),
+                        label: shown.state.label.clone(),
+                        detail: shown.state.detail.clone(),
+                        row,
+                        outlined,
+                        insert: row_mark(&slots, at),
+                        sizes: widget::sizes(&shown.state, shown.label_width),
+                        icon_size: shown.state.icon_size(),
+                        icon_aspect: shown.state.icon_aspect(),
+                        label_on_icon: shown.state.label_on_icon(),
+                        hovered,
+                    },
+                    // An empty cell lights up only as the target of a drag.
+                    None => WidgetView {
+                        symbol: None,
+                        label: String::new(),
+                        detail: String::new(),
+                        row,
+                        outlined,
+                        insert: row_mark(&slots, at),
+                        sizes: widget::WidgetSizes {
+                            side: 0.0,
+                            stacked: 0.0,
+                            compact: 0.0,
+                        },
+                        icon_size: widget::ICON,
+                        icon_aspect: 1.0,
+                        label_on_icon: false,
+                        hovered: hovered && outlined,
+                    },
+                }
             })
             .collect()
     })
