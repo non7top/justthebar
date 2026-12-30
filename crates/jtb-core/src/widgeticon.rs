@@ -272,10 +272,10 @@ fn sun(canvas: &mut Canvas, x: f32, y: f32, size: f32, night: bool, alpha: f32) 
 
 /// A cloud 28 units wide with its flat base at `bottom`.
 fn cloud(canvas: &mut Canvas, bottom: f32, color: Color, alpha: f32) {
-    let base = rrect(2.0, bottom - 11.0, 30.0, bottom, 5.5);
+    let base = rrect(2.0, bottom - 10.0, 30.0, bottom, 5.0);
     let (left, right) = (
-        disc(12.0, bottom - 10.0, 7.0),
-        disc(20.5, bottom - 9.0, 6.0),
+        disc(10.0, bottom - 9.0, 5.5),
+        disc(19.0, bottom - 11.0, 7.5),
     );
     canvas.paint(color, alpha, &|x, y| {
         base(x, y) || left(x, y) || right(x, y)
