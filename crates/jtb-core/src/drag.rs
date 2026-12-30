@@ -215,6 +215,7 @@ mod tests {
             activity: ActivityState::default(),
             child: false,
             header: false,
+            idle: false,
             closable: true,
             close_slide: 0.0,
             close_hot: false,
