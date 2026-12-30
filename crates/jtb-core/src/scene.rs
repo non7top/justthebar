@@ -88,6 +88,15 @@ pub struct Round {
     pub radius: f32,
 }
 
+/// The outline of a rounded rectangle, drawn inside `rect` and over the fills.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Stroke {
+    pub rect: Rect,
+    pub radius: f32,
+    pub width: f32,
+    pub color: Color,
+}
+
 /// The part a button plays in a drag in progress.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Drag {
@@ -248,6 +257,7 @@ pub struct Scene {
     pub background: Color,
     pub font_px: f32,
     pub fills: Vec<Fill>,
+    pub strokes: Vec<Stroke>,
     pub icons: Vec<IconDraw>,
     /// Fills over the icons and under the labels.
     pub shades: Vec<Fill>,
@@ -1460,6 +1470,7 @@ pub fn build_scene_with_widgets(
         background,
         font_px: 14.0 * scale,
         fills,
+        strokes: Vec::new(),
         icons,
         shades,
         labels,
