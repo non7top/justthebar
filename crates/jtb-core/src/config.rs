@@ -415,6 +415,13 @@ impl Default for ActivityConfig {
 
 /// The only config file version this build understands.
 /// How to reach a Throne on this machine, for the VPN widget.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AiUsageConfig {
+    /// The file the agents' status lines write their limits to.
+    pub file: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ThroneConfig {
@@ -454,6 +461,7 @@ pub struct Config {
     /// entries placed on the bar.
     pub containers: Vec<Container>,
     pub throne: ThroneConfig,
+    pub ai_usage: AiUsageConfig,
     pub pins: Vec<PinConfig>,
     pub groups: Vec<GroupConfig>,
     pub activity: ActivityConfig,
@@ -481,6 +489,7 @@ impl Default for Config {
                 .collect(),
             containers: Vec::new(),
             throne: ThroneConfig::default(),
+            ai_usage: AiUsageConfig::default(),
             pins: Vec::new(),
             groups: Vec::new(),
             activity: ActivityConfig::default(),

@@ -20,6 +20,8 @@ const ID_CANCEL: usize = 2;
 const ID_ARRANGE: usize = 3;
 const ID_NOTE: usize = 90;
 const ID_FIELD: usize = 100;
+/// The buttons beside file fields; `ID_BROWSE + i` picks for field `i`.
+const ID_BROWSE: usize = 200;
 const ES_PASSWORD: u32 = 0x0020;
 const BM_GETCHECK: u32 = 0x00F0;
 const BM_SETCHECK: u32 = 0x00F1;
@@ -119,6 +121,13 @@ pub fn open(widget: Box<dyn Widget>, root: &Value) -> bool {
             Kind::Int { min, .. } if min >= 0 => {
                 let style = edit | ES_NUMBER as u32;
                 control(window, w!("EDIT"), &value, style, [16, y + 22, 120, 24], id);
+            }
+            Kind::File => {
+                let at = [16, y + 22, inner - 96, 24];
+                control(window, w!("EDIT"), &value, edit, at, id);
+                let push = WS_TABSTOP.0 | BS_PUSHBUTTON as u32;
+                let at = [16 + inner - 88, y + 21, 88, 26];
+                control(window, w!("BUTTON"), "Browse...", push, at, ID_BROWSE + i);
             }
             Kind::Secret => {
                 let style = edit | ES_PASSWORD;
@@ -276,6 +285,14 @@ unsafe extern "system" fn wnd_proc(
                 }
                 ID_CANCEL => {
                     let _ = unsafe { DestroyWindow(window) };
+                }
+                id if id >= ID_BROWSE => {
+                    if let Some(path) = jtb_win::shell::pick_file(window) {
+                        let field = (ID_FIELD + id - ID_BROWSE) as i32;
+                        if let Ok(field) = unsafe { GetDlgItem(Some(window), field) } {
+                            let _ = unsafe { SetWindowTextW(field, &HSTRING::from(path)) };
+                        }
+                    }
                 }
                 _ => {}
             }

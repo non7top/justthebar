@@ -10,6 +10,9 @@ const GRID: f32 = 32.0;
 const BATTERY_WIDTH: f32 = 56.0;
 /// Width of the memory bars in grid units.
 const MEMORY_WIDTH: f32 = 96.0;
+/// Room left of the usage bars for the marks of the two tools.
+const MARKS: f32 = 20.0;
+const USAGE_WIDTH: f32 = MARKS + MEMORY_WIDTH;
 const SAMPLES: u32 = 3;
 
 type Color = [f32; 3];
@@ -20,8 +23,19 @@ const ORANGE: Color = [1.0, 0.42, 0.17];
 const RED: Color = [0.97, 0.13, 0.20];
 const BLUE: Color = [0.20, 0.55, 1.0];
 
+/// One limit of the AI usage widget: the percent of it used and of its window gone by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UsageBar {
+    pub used: u8,
+    pub elapsed: u8,
+    /// The reading is old.
+    pub stale: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WidgetIcon {
+    /// Four thin bars, one per limit; none is an empty track.
+    Usage { bars: [Option<UsageBar>; 4] },
     /// A battery on its side filled to `percent`; the bolt shows the power cable is connected.
     Battery { percent: u8, power: Power },
     /// Three bars lit by level, left to right; all dim with a slash when muted.
@@ -40,6 +54,7 @@ impl WidgetIcon {
             WidgetIcon::Battery { .. } => BATTERY_WIDTH / GRID,
             WidgetIcon::Volume { .. } => 1.0,
             WidgetIcon::Memory { .. } => MEMORY_WIDTH / GRID,
+            WidgetIcon::Usage { .. } => USAGE_WIDTH / GRID,
             WidgetIcon::Flag { .. } => 4.0 / 3.0,
         }
     }
@@ -59,6 +74,7 @@ pub fn render(icon: &WidgetIcon) -> Bitmap {
     let width = match icon {
         WidgetIcon::Battery { .. } => BATTERY_WIDTH,
         WidgetIcon::Memory { .. } => MEMORY_WIDTH,
+        WidgetIcon::Usage { .. } => USAGE_WIDTH,
         WidgetIcon::Volume { .. } | WidgetIcon::Flag { .. } => GRID,
     };
     let mut canvas = Canvas::new(width);
@@ -66,6 +82,7 @@ pub fn render(icon: &WidgetIcon) -> Bitmap {
         WidgetIcon::Battery { percent, power } => battery(&mut canvas, *percent, *power),
         WidgetIcon::Volume { level, muted } => volume(&mut canvas, *level, *muted),
         WidgetIcon::Memory { ram, vram } => memory(&mut canvas, *ram, *vram),
+        WidgetIcon::Usage { bars } => usage(&mut canvas, bars),
         WidgetIcon::Flag { .. } => unreachable!("a flag is decoded, not drawn"),
     }
     canvas.into_bitmap()
@@ -142,6 +159,60 @@ fn battery(canvas: &mut Canvas, percent: u8, power: Power) {
 }
 
 const DIM: f32 = 0.28;
+
+/// The fill is what is used, the white mark how much of the window is gone; past the mark the
+/// fill is red, as the limit would run out before it resets.
+fn usage(canvas: &mut Canvas, bars: &[Option<UsageBar>; 4]) {
+    // Each beside its own two bars.
+    mark(canvas, 0, 1.0, 0.0);
+    mark(canvas, 1, 1.0, 17.0);
+    // The wider gap parts the two tools.
+    for (top, bar) in [1.0, 8.0, 19.0, 26.0].into_iter().zip(bars) {
+        let bottom = top + 5.0;
+        canvas.paint(WHITE, DIM, &rrect(MARKS, top, USAGE_WIDTH, bottom, 1.5));
+        let Some(bar) = bar else {
+            continue;
+        };
+        let strength = if bar.stale { 0.45 } else { 1.0 };
+        let at = |percent: u8| MARKS + MEMORY_WIDTH * f32::from(percent.min(100)) / 100.0;
+        let (used, gone) = (at(bar.used), at(bar.elapsed));
+        if used > MARKS {
+            let color = if used > gone { RED } else { GREEN };
+            canvas.paint(color, strength, &rrect(MARKS, top, used, bottom, 1.5));
+            if used > gone && gone > MARKS {
+                canvas.paint(GREEN, strength, &rrect(MARKS, top, gone, bottom, 1.5));
+            }
+        }
+        let mark = gone.clamp(MARKS + 1.25, USAGE_WIDTH - 1.25);
+        let tick = rrect(mark - 1.25, top - 1.0, mark + 1.25, bottom + 1.0, 0.5);
+        canvas.paint(WHITE, strength, &tick);
+    }
+}
+
+/// The marks of Claude Code and agy side by side, `MARK` pixels square each.
+const MARKS_SPRITE: &[u8] = include_bytes!("../../../assets/agent-marks.png");
+const MARK: u32 = 30;
+
+/// Copies the `nth` mark of the sprite to (`x`, `y`) in grid units, one pixel for one.
+fn mark(canvas: &mut Canvas, nth: u32, x: f32, y: f32) {
+    let Ok((width, height, rgba)) = crate::startart::decode_png(MARKS_SPRITE) else {
+        return;
+    };
+    let (left, top) = ((x * SCALE) as u32, (y * SCALE) as u32);
+    for row in 0..MARK.min(height) {
+        for column in 0..MARK {
+            let from = ((row * width + nth * MARK + column) * 4) as usize;
+            let Some(&[r, g, b, a]) = rgba.get(from..from + 4) else {
+                continue;
+            };
+            let alpha = f32::from(a) / 255.0;
+            let to = ((top + row) * canvas.width + left + column) as usize;
+            if let Some(pixel) = canvas.px.get_mut(to) {
+                *pixel = [r, g, b, 255].map(|c| f32::from(c) / 255.0 * alpha);
+            }
+        }
+    }
+}
 
 /// Memory above and video memory below: green, yellow from 70 percent, red from 90.
 fn memory(canvas: &mut Canvas, ram: u8, vram: Option<u8>) {

@@ -22,6 +22,7 @@ pub mod tasks;
 pub mod throne;
 pub mod tray;
 pub mod traypacket;
+pub mod usage;
 pub mod widget;
 pub mod widgeticon;
 
