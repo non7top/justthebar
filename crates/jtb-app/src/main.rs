@@ -2,6 +2,7 @@
 
 mod about;
 mod bar;
+mod editor;
 mod exitip;
 mod preview;
 mod reveal;
@@ -214,7 +215,7 @@ fn load_config(path: &PathBuf) -> std::result::Result<Config, String> {
 /// Applies `config`: explorer visibility first, then every bar is rebuilt.
 fn apply(config: &Config, force_hide_explorer: bool) {
     throne::configure(&config.throne);
-    widgets::rebuild(&config.widgets);
+    widgets::rebuild(&config.widgets, &config.containers);
     let hide = config.hide_explorer_taskbar || force_hide_explorer;
     let control = CONTROL.get();
     if hide != EXPLORER_HIDDEN.get() {
@@ -467,25 +468,152 @@ pub fn is_widget_cell(at: usize) -> bool {
     at >= tray_cell_count()
 }
 
+/// The name of the widget in cell `at`; none for a tray icon or an empty cell.
+pub fn widget_at(at: usize) -> Option<&'static str> {
+    at.checked_sub(tray_cell_count())
+        .and_then(widgets::name)
+        .filter(|name| !name.is_empty())
+}
+
+pub fn editing() -> bool {
+    widgets::editing()
+}
+
+/// Edit mode: turns a flat widget list into rows first, so that there are cells to drop into.
+pub fn start_editing() {
+    let config = current_config();
+    if config.containers.is_empty() {
+        let names = config
+            .widgets
+            .iter()
+            .filter(|w| w.place == jtb_core::config::WidgetPlace::Bar)
+            .map(|w| w.name.as_str());
+        let mut rows = jtb_core::containers::from_names(names);
+        if rows.is_empty() {
+            rows.push(jtb_core::containers::Container::new(3));
+        }
+        save_containers(&rows);
+    }
+    widgets::set_editing(true);
+    bar::invalidate_all();
+}
+
+pub fn stop_editing() {
+    widgets::set_editing(false);
+    bar::invalidate_all();
+}
+
+pub fn widget_rows() -> Vec<jtb_core::containers::Container> {
+    current_config().containers
+}
+
+/// The container slot of widget cell `at`; none for a tray cell.
+fn slot_of(at: usize) -> Option<usize> {
+    at.checked_sub(tray_cell_count())?
+        .checked_sub(widgets::in_tray())
+}
+
+/// A widget from the widgets window was dropped at `point` on the screen.
+pub fn place_widget(name: &str, point: POINT) {
+    let bar::Under::Cell(at) = bar::under(point) else {
+        return;
+    };
+    let mut rows = widget_rows();
+    if slot_of(at).is_some_and(|slot| jtb_core::containers::put(&mut rows, slot, name)) {
+        save_containers(&rows);
+    }
+}
+
+/// A new row was dropped at `point`: it goes above the row under it, or after the last one.
+pub fn place_row(cells: usize, point: POINT) {
+    let under = bar::under(point);
+    if matches!(under, bar::Under::Nowhere) {
+        return;
+    }
+    let mut rows = widget_rows();
+    let slot = match under {
+        bar::Under::Cell(at) => slot_of(at),
+        _ => None,
+    };
+    let mut before = 0;
+    let at = slot.and_then(|slot| {
+        rows.iter().position(|row| {
+            before += row.cells;
+            slot < before
+        })
+    });
+    let at = at.unwrap_or(rows.len());
+    jtb_core::containers::add_row(&mut rows, at, cells);
+    save_containers(&rows);
+}
+
+/// A widget was dragged off the bar in edit mode.
+pub fn remove_widget(at: usize) {
+    let mut rows = widget_rows();
+    if slot_of(at).is_some_and(|slot| jtb_core::containers::remove(&mut rows, slot)) {
+        save_containers(&rows);
+        editor::fill();
+    }
+}
+
+/// Outlines the container cells while a widget is being dragged.
+pub fn arrange_widgets(on: bool) {
+    if widgets::outline(on) {
+        bar::invalidate_all();
+    }
+}
+
 /// A widget was dragged from cell `from` onto cell `to`: saves the new order in the config file.
 pub fn drop_widget(from: usize, to: usize) {
     let tray_cells = tray_cell_count();
-    let name = |at: usize| at.checked_sub(tray_cells).and_then(widgets::name);
-    let (Some(from), Some(to)) = (name(from), name(to)) else {
+    let config = current_config();
+    if config.containers.is_empty() {
+        let (Some(from), Some(to)) = (widget_at(from), widget_at(to)) else {
+            return;
+        };
+        edit_config(|root| {
+            jtb_core::widget::move_widget(root, &config.widgets, from, to);
+        });
+        return;
+    }
+    let slot = |at: usize| {
+        at.checked_sub(tray_cells)
+            .and_then(|at| at.checked_sub(widgets::in_tray()))
+    };
+    let (Some(from), Some(to)) = (slot(from), slot(to)) else {
         return;
     };
+    let mut rows = config.containers;
+    if jtb_core::containers::move_item(&mut rows, from, to) {
+        save_containers(&rows);
+        editor::fill();
+    }
+}
+
+/// Writes the containers to the config file.
+pub fn save_containers(rows: &[jtb_core::containers::Container]) {
+    edit_config(|root| {
+        if let (Some(root), Ok(rows)) = (root.as_object_mut(), serde_json::to_value(rows)) {
+            root.insert("containers".to_string(), rows);
+        }
+    });
+}
+
+/// Changes the config file as JSON, keeping what the change does not touch, and applies it.
+fn edit_config(change: impl FnOnce(&mut serde_json::Value)) {
     let Some(path) = STATE.with_borrow(|s| s.as_ref().and_then(|s| s.config_path.clone())) else {
-        log("widgets: no config file to keep the new order in");
+        log("widgets: no config file to save to");
         return;
     };
-    let shown = current_config().widgets;
     let saved = std::fs::read_to_string(&path)
         .map_err(|e| e.to_string())
         .and_then(|text| {
             serde_json::from_str::<serde_json::Value>(&text).map_err(|e| e.to_string())
         })
         .and_then(|mut root| {
-            if !jtb_core::widget::move_widget(&mut root, &shown, from, to) {
+            let before = root.clone();
+            change(&mut root);
+            if root == before {
                 return Ok(());
             }
             let text = serde_json::to_string_pretty(&root).map_err(|e| e.to_string())?;
@@ -496,7 +624,7 @@ pub fn drop_widget(from: usize, to: usize) {
         });
     match saved {
         Ok(()) => poll_config(),
-        Err(e) => log(&format!("widgets: the new order is not saved: {e}")),
+        Err(e) => log(&format!("widgets: the change is not saved: {e}")),
     }
 }
 
@@ -567,6 +695,10 @@ pub fn tray_mouse(at: usize, event: Mouse) {
 
 /// A button press on an icon; two presses within the double click time make a double click.
 pub fn tray_press(at: usize, side: Side) {
+    // In edit mode widgets are only arranged.
+    if editing() && is_widget_cell(at) {
+        return;
+    }
     let slot = side as usize;
     let now = std::time::Instant::now();
     let limit = std::time::Duration::from_millis(u64::from(unsafe { GetDoubleClickTime() }));
@@ -620,6 +752,7 @@ fn poll_config() {
             Ok(config) if config != state.config => {
                 let mut rest = state.config.clone();
                 rest.widgets.clone_from(&config.widgets);
+                rest.containers.clone_from(&config.containers);
                 let widgets_only = rest == config;
                 state.config = config;
                 Some(widgets_only)
@@ -637,7 +770,8 @@ fn poll_config() {
     log("config reloaded");
     if widgets_only {
         // `apply` would destroy and recreate every bar.
-        widgets::rebuild(&current_config().widgets);
+        let config = current_config();
+        widgets::rebuild(&config.widgets, &config.containers);
         bar::invalidate_all();
     } else if let Some((config, force)) = current_settings() {
         apply(&config, force);
@@ -2058,25 +2192,27 @@ pub fn bar_menu(hwnd: HWND) {
     match shell::popup_menu(
         hwnd,
         &[
+            ("Edit widgets", config_file().is_some()),
             ("Advanced options...", true),
             ("Restart", true),
             (about_label.as_str(), true),
             ("Quit", true),
         ],
     ) {
-        Some(0) => match config_file() {
+        Some(0) => editor::open(),
+        Some(1) => match config_file() {
             Some(path) => settings::open(path),
             None => log("settings: the layout came from the command line, there is no config file"),
         },
-        Some(1) => restart(),
-        Some(2) => {
+        Some(2) => restart(),
+        Some(3) => {
             let exe = std::env::current_exe()
                 .ok()
                 .map(|p| p.display().to_string());
             let cfg = config_file().map(|p| p.display().to_string());
             about::open(hwnd, env!("JTB_VERSION"), exe, cfg);
         }
-        Some(3) => quit(),
+        Some(4) => quit(),
         _ => {}
     }
 }

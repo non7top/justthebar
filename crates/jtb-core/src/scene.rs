@@ -3,8 +3,8 @@ use std::sync::Arc;
 use crate::activity::ActivityState;
 use crate::buttons::{
     bar_layout_with_plan, bare_title_left, clock_rect_sized, close_rect, default_clock_extent,
-    icon_rect, plan_widgets_with_lines, row_rect, stripe_split, title_left, tray_icon_rect,
-    without_close, WidgetTier,
+    icon_rect, plan_containers, plan_widgets_with_lines, row_rect, stripe_split, title_left,
+    tray_icon_rect, without_close, WidgetPlan, WidgetTier,
 };
 use crate::clock::{self, Align, Line, Time};
 use crate::config::ButtonStyle;
@@ -154,6 +154,10 @@ pub struct WidgetView {
     pub label: String,
     /// A second line under the label; when set, the widget takes a row of its own.
     pub detail: String,
+    /// The container row the widget's cell is in and its cell count; none without containers.
+    pub row: Option<(usize, usize)>,
+    /// Draws the cell's outline, while widgets are being arranged.
+    pub outlined: bool,
     /// How long the widget is along the bar in each layout, in pixels at 100% scale.
     pub sizes: WidgetSizes,
     /// Height of the icon in pixels at 100% scale, and its width over its height.
@@ -475,6 +479,28 @@ pub fn build_scene(
     )
 }
 
+/// How the widgets are laid out: by their rows when they are in containers, else flowing.
+pub fn widget_plan(edge: Edge, width: f32, scale: f32, widgets: &[WidgetView]) -> WidgetPlan {
+    let sizes: Vec<[f32; 3]> = widgets.iter().map(|w| w.sizes.array()).collect();
+    if widgets.iter().all(|w| w.row.is_none()) {
+        let lines: Vec<bool> = widgets.iter().map(|w| !w.detail.is_empty()).collect();
+        return plan_widgets_with_lines(edge, width, scale, &sizes, &lines);
+    }
+    let views: Vec<(usize, [f32; 3], bool)> = widgets
+        .iter()
+        .zip(&sizes)
+        .map(|(w, size)| {
+            let cells = w.row.map_or(1, |(_, cells)| cells);
+            (cells, *size, !w.detail.is_empty())
+        })
+        .collect();
+    let rows: Vec<usize> = widgets
+        .iter()
+        .map(|w| w.row.map_or(0, |(row, _)| row))
+        .collect();
+    plan_containers(edge, width, scale, &rows, &views)
+}
+
 /// Like `build_scene`, with widgets on the bar itself, just before the tray cells, and the clock
 /// as `clock` lines taking `clock_extent` pixels (at 100% scale) along the bar.
 #[allow(clippy::too_many_arguments)]
@@ -514,9 +540,7 @@ pub fn build_scene_with_widgets(
             button: None,
         })
         .collect();
-    let sizes: Vec<[f32; 3]> = widgets.iter().map(|w| w.sizes.array()).collect();
-    let lines: Vec<bool> = widgets.iter().map(|w| !w.detail.is_empty()).collect();
-    let plan = plan_widgets_with_lines(edge, width, scale, &sizes, &lines);
+    let plan = widget_plan(edge, width, scale, widgets);
     let layout = bar_layout_with_plan(
         edge,
         width,
@@ -544,7 +568,15 @@ pub fn build_scene_with_widgets(
         });
     }
     let first_widget = layout.tray.len().saturating_sub(widgets.len());
-    for (cell, view) in layout.tray[first_widget..].iter().zip(widgets) {
+    for (at, (cell, view)) in layout.tray[first_widget..].iter().zip(widgets).enumerate() {
+        let tier = plan.tiers.get(at).copied().unwrap_or(plan.tier);
+        if view.outlined {
+            fills.push(Fill {
+                rect: *cell,
+                color: Color { a: 0.10, ..white },
+                round: None,
+            });
+        }
         if view.hovered {
             fills.push(Fill {
                 rect: *cell,
@@ -558,7 +590,7 @@ pub fn build_scene_with_widgets(
         let Some(symbol) = &view.symbol else {
             if has_label {
                 let mut rect = *cell;
-                if plan.tier == WidgetTier::Stacked {
+                if tier == WidgetTier::Stacked {
                     // Text alone sits on the row of the icons of the other widgets.
                     rect.top = cell.top + widget::PAD * scale;
                     rect.bottom = rect.top + widget::ICON * scale;
@@ -576,7 +608,7 @@ pub fn build_scene_with_widgets(
             }
             continue;
         };
-        if !view.detail.is_empty() {
+        if !view.detail.is_empty() && tier != WidgetTier::GlyphOnly {
             let size = widget::ICON * scale;
             let left = cell.left + widget::PAD * scale;
             let top = (cell.top + cell.bottom - size) / 2.0;
@@ -618,7 +650,7 @@ pub fn build_scene_with_widgets(
         let icon_width = size * view.icon_aspect;
         let middle = (cell.top + cell.bottom - size) / 2.0;
         let centered = (cell.left + cell.right - icon_width) / 2.0;
-        let (left, top) = match plan.tier {
+        let (left, top) = match tier {
             WidgetTier::SideBySide if has_label && !view.label_on_icon => {
                 // A cell stretched past the widget's own length centers its content.
                 let spare = (cell.right - cell.left - view.sizes.side * scale * factor).max(0.0);
@@ -684,7 +716,7 @@ pub fn build_scene_with_widgets(
             });
             continue;
         }
-        match plan.tier {
+        match tier {
             WidgetTier::SideBySide => labels.push(Label {
                 rect: Rect {
                     left: left + size + widget::GAP * scale * factor,

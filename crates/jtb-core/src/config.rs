@@ -1,3 +1,4 @@
+use crate::containers::Container;
 use serde::{Deserialize, Serialize};
 
 use crate::activity::NotificationRule;
@@ -439,6 +440,9 @@ pub struct Config {
     /// Built-in widgets (`battery`, `language`, ...) shown in the notification area of the tray
     /// bar, left to right, next to the clock.
     pub widgets: Vec<WidgetConfig>,
+    /// Rows of cells for the widgets on the bar; when there are any, they replace the `widgets`
+    /// entries placed on the bar.
+    pub containers: Vec<Container>,
     pub throne: ThroneConfig,
     pub pins: Vec<PinConfig>,
     pub groups: Vec<GroupConfig>,
@@ -465,6 +469,7 @@ impl Default for Config {
                     place: WidgetPlace::Bar,
                 })
                 .collect(),
+            containers: Vec::new(),
             throne: ThroneConfig::default(),
             pins: Vec::new(),
             groups: Vec::new(),
@@ -485,6 +490,12 @@ impl Config {
         for group in &config.groups {
             if group.name.trim().is_empty() || group.exes.is_empty() {
                 return Err("every group needs a name and at least one exe".to_string());
+            }
+        }
+        let cells = 1..=crate::containers::MAX_CELLS;
+        for row in &config.containers {
+            if !cells.contains(&row.cells) || row.items.len() > row.cells {
+                return Err("a container has 1 to 6 cells and no more items than cells".to_string());
             }
         }
         for pin in &config.pins {
