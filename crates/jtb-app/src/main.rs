@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 
 mod about;
+mod animate;
 mod bar;
 mod calendar;
 mod dialog;
@@ -1070,6 +1071,12 @@ fn poll_config() {
     } else if let Some((config, force)) = current_settings() {
         apply(&config, force);
     }
+}
+
+/// The sky of the weather widget in cell `at`, when its picture can move.
+pub fn animation_at(at: usize) -> Option<(jtb_core::widgeticon::Sky, bool)> {
+    at.checked_sub(tray_cell_count())
+        .and_then(widgets::animation)
 }
 
 /// What a bar button stands for.

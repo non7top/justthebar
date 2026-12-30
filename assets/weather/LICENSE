@@ -1,5 +1,6 @@
 The pictures here are rendered from the static "fill" icons of Meteocons
-(https://meteocons.com, npm @meteocons/svg-static 0.1.0).
+(https://meteocons.com, npm @meteocons/svg-static 0.1.0). The animations in lottie/ are
+from npm @meteocons/lottie.
 
 MIT License
 

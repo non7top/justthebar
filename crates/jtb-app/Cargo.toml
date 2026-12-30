@@ -8,6 +8,7 @@ license.workspace = true
 serde_json.workspace = true
 getrandom.workspace = true
 jtb-core = { path = "../jtb-core" }
+jtb-lottie = { path = "../jtb-lottie" }
 jtb-win = { path = "../jtb-win" }
 jtb-ui = { path = "../jtb-ui" }
 windows = { workspace = true, features = [

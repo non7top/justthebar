@@ -1108,6 +1108,25 @@ fn nth_shown(cells: &mut [Cell], at: usize) -> Option<&mut Cell> {
     cells.get_mut(index)
 }
 
+/// The sky of the `at`th shown widget, when its picture is a current weather one.
+pub fn animation(at: usize) -> Option<(widgeticon::Sky, bool)> {
+    if EDITING.get() || OUTLINED.get() {
+        return None;
+    }
+    CELLS.with_borrow_mut(|cells| moving(&nth_shown(cells, at)?.shown.as_ref()?.state))
+}
+
+fn moving(state: &WidgetState) -> Option<(widgeticon::Sky, bool)> {
+    match state.icon {
+        Some(widgeticon::WidgetIcon::Weather {
+            sky,
+            night,
+            stale: false,
+        }) => Some((sky, night)),
+        _ => None,
+    }
+}
+
 /// The icons of the widgets shown in the notification area: the glyph, or the text when the widget
 /// has no glyph.
 pub fn tray_icons() -> Vec<Arc<Icon>> {
@@ -1163,7 +1182,10 @@ fn view(
     WidgetView {
         symbol: match &shown.hover {
             Some(hover) if hovered && !outlined => Some(Arc::clone(hover)),
-            _ => shown.symbol.clone(),
+            _ => moving(&shown.state)
+                .filter(|_| hovered && !outlined)
+                .and_then(|(sky, night)| crate::animate::frame(sky, night))
+                .or_else(|| shown.symbol.clone()),
         },
         label: shown.state.label.clone(),
         detail: shown.state.detail.clone(),
