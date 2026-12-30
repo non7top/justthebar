@@ -221,7 +221,7 @@ pub const SCHEMA: &[OptionSpec] = &[
     OptionSpec {
         path: "clock.months",
         kind: Kind::Int { min: 1, max: 12 },
-        description: "Number of calendar months to display stacked vertically in the popup.",
+        description: "Number of months in the calendar flyout, stacked vertically; further columns when the screen is too short.",
         default: "3",
     },
     OptionSpec {

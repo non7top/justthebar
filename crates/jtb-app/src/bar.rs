@@ -809,6 +809,16 @@ fn over_widgets(hwnd: HWND, lparam: LPARAM) -> bool {
     block.is_some_and(|b| x >= b.left && x < b.right && y >= b.top && y < b.bottom)
 }
 
+/// The color of the bar `hwnd` and its glass, for a popup opened from it.
+pub fn popup_style(hwnd: HWND) -> (Color, Option<GlassKind>) {
+    let style = BARS.with_borrow(|bars| {
+        bars.iter()
+            .find(|b| b.hwnd == hwnd)
+            .map(|b| (b.background, b.aero.then_some(b.glass)))
+    });
+    style.unwrap_or_else(|| (background_of(hwnd), None))
+}
+
 /// Where the flyout of a widget clicked just now belongs: the bar under the cursor.
 pub fn flyout_anchor() -> Option<jtb_win::flyout::Anchor> {
     use windows::Win32::Graphics::Gdi::{
@@ -2007,12 +2017,7 @@ fn show_preview(hwnd: HWND, bar: AppBar) {
         bottom: origin.y + row.bottom as i32,
     };
     let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
-    let style = BARS.with_borrow(|bars| {
-        bars.iter()
-            .find(|b| b.hwnd == hwnd)
-            .map(|b| (b.background, b.aero.then_some(b.glass)))
-    });
-    let (background, glass) = style.unwrap_or_else(|| (background_of(hwnd), None));
+    let (background, glass) = popup_style(hwnd);
     let tint = crate::bar_views(bar_ref(hwnd))
         .get(at)
         .and_then(|view| view.icon.as_deref().map(hot_tint))
@@ -2251,7 +2256,7 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                         }
                         Hit::Clock => {
                             if let Some(anchor) = clock_anchor(hwnd, bar) {
-                                jtb_win::calendar::toggle(&anchor, crate::clock_months());
+                                crate::calendar::toggle(&anchor);
                             }
                             return LRESULT(0);
                         }

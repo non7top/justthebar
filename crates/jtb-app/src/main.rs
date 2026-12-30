@@ -2,9 +2,11 @@
 
 mod about;
 mod bar;
+mod calendar;
 mod dialog;
 mod editor;
 mod exitip;
+mod popup;
 mod preview;
 mod reveal;
 mod settings;

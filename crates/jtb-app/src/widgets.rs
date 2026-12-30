@@ -1213,7 +1213,7 @@ pub fn click(at: usize) {
         Some(Action::Start) => crate::open_start(),
         Some(Action::Calendar) => {
             if let Some(anchor) = crate::bar::flyout_anchor() {
-                jtb_win::calendar::toggle(&anchor, crate::clock_months());
+                crate::calendar::toggle(&anchor);
             }
         }
         None => {}
