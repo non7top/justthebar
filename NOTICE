@@ -20,3 +20,7 @@ The battery icon (crates/jtb-core/src/widgeticon.rs) is modeled on the design of
 charge status flat symbols set" by pch.vector (https://www.magnific.com/author/pch-vector), a
 free license that requires attribution. No artwork from the set is included; the icon is drawn
 in code.
+
+The processor and graphics card icons (assets/hardware) are icons 18380922 and 18380819 from
+Flaticon (https://www.flaticon.com), used with attribution. They are not covered by this
+project's license.

@@ -14,6 +14,8 @@ const MEMORY_WIDTH: f32 = 96.0;
 /// Room left of the usage bars for the marks of the two tools.
 const MARKS: f32 = 20.0;
 const USAGE_WIDTH: f32 = MARKS + MEMORY_WIDTH;
+/// Width of the hardware widget's chips in grid units; they are stacked.
+const CHIP_WIDTH: f32 = 16.0;
 const SAMPLES: u32 = 3;
 
 type Color = [f32; 3];
@@ -62,6 +64,8 @@ pub enum WidgetIcon {
     Weather { sky: Sky, night: bool, stale: bool },
     /// A dial whose needle and color show the performance mode; none has no needle.
     Gauge { mode: Option<Mode> },
+    /// The processor over the graphics card, each beside its line of readings.
+    Chips { cpu: bool, gpu: bool },
 }
 
 impl WidgetIcon {
@@ -72,6 +76,7 @@ impl WidgetIcon {
             WidgetIcon::Volume { .. } | WidgetIcon::Weather { .. } | WidgetIcon::Gauge { .. } => {
                 1.0
             }
+            WidgetIcon::Chips { .. } => CHIP_WIDTH / GRID,
             WidgetIcon::Memory { .. } => MEMORY_WIDTH / GRID,
             WidgetIcon::Usage { .. } => USAGE_WIDTH / GRID,
             WidgetIcon::Flag { .. } => 4.0 / 3.0,
@@ -92,6 +97,7 @@ pub fn render(icon: &WidgetIcon) -> Bitmap {
     }
     let width = match icon {
         WidgetIcon::Battery { .. } => BATTERY_WIDTH,
+        WidgetIcon::Chips { .. } => CHIP_WIDTH,
         WidgetIcon::Memory { .. } => MEMORY_WIDTH,
         WidgetIcon::Usage { .. } => USAGE_WIDTH,
         WidgetIcon::Volume { .. }
@@ -107,6 +113,7 @@ pub fn render(icon: &WidgetIcon) -> Bitmap {
         WidgetIcon::Usage { bars } => usage(&mut canvas, bars),
         WidgetIcon::Weather { sky, night, stale } => weather(&mut canvas, *sky, *night, *stale),
         WidgetIcon::Gauge { mode } => gauge(&mut canvas, *mode),
+        WidgetIcon::Chips { cpu, gpu } => chips(&mut canvas, *cpu, *gpu),
         WidgetIcon::Flag { .. } => unreachable!("a flag is decoded, not drawn"),
     }
     canvas.into_bitmap()
@@ -210,6 +217,23 @@ fn usage(canvas: &mut Canvas, bars: &[Option<UsageBar>; 4]) {
         let mark = gone.clamp(MARKS + 1.25, USAGE_WIDTH - 1.25);
         let tick = rrect(mark - 1.25, top - 1.0, mark + 1.25, bottom + 1.0, 0.5);
         canvas.paint(WHITE, strength, &tick);
+    }
+}
+
+const CPU_CHIP: &[u8] = include_bytes!("../../../assets/hardware/cpu.png");
+const GPU_CHIP: &[u8] = include_bytes!("../../../assets/hardware/gpu.png");
+
+/// A single chip is in the middle, where the single line is.
+fn chips(canvas: &mut Canvas, cpu: bool, gpu: bool) {
+    let shown: Vec<&[u8]> = [(cpu, CPU_CHIP), (gpu, GPU_CHIP)]
+        .into_iter()
+        .filter_map(|(on, png)| on.then_some(png))
+        .collect();
+    let half = GRID / 2.0;
+    let mut top = (GRID - half * shown.len() as f32) / 2.0;
+    for png in shown {
+        canvas.shrunk(png, (CHIP_WIDTH * SCALE) as u32, (top * SCALE) as u32);
+        top += half;
     }
 }
 
@@ -426,6 +450,36 @@ impl Canvas {
         }
     }
 
+    /// Draws the picture as a `side` pixel square at the left edge, `top` pixels down, each pixel
+    /// the average of those it covers.
+    fn shrunk(&mut self, png: &[u8], side: u32, top: u32) {
+        let Ok((width, height, rgba)) = crate::startart::decode_png(png) else {
+            return;
+        };
+        for y in 0..side {
+            for x in 0..side {
+                let mut sum = [0.0; 4];
+                let (xs, ys) = (x * width / side, y * height / side);
+                let (xe, ye) = ((x + 1) * width / side, (y + 1) * height / side);
+                for (row, column) in (ys..ye).flat_map(|r| (xs..xe).map(move |c| (r, c))) {
+                    let from = ((row * width + column) * 4) as usize;
+                    let Some(&[r, g, b, a]) = rgba.get(from..from + 4) else {
+                        continue;
+                    };
+                    let alpha = f32::from(a) / 255.0;
+                    for (to, c) in sum.iter_mut().zip([r, g, b, 255]) {
+                        *to += f32::from(c) / 255.0 * alpha;
+                    }
+                }
+                let count = ((xe - xs) * (ye - ys)).max(1) as f32;
+                let to = ((top + y) * self.width + x) as usize;
+                if let Some(pixel) = self.px.get_mut(to) {
+                    *pixel = sum.map(|c| c / count);
+                }
+            }
+        }
+    }
+
     fn into_bitmap(self) -> Bitmap {
         let byte = |v: f32| (v * 255.0).round().clamp(0.0, 255.0) as u8;
         let bgra = self
@@ -496,6 +550,22 @@ mod tests {
 
     fn battery_bitmap(percent: u8, power: Power) -> Bitmap {
         render(&WidgetIcon::Battery { percent, power })
+    }
+
+    #[test]
+    fn the_chips_are_stacked_and_a_single_one_is_in_the_middle() {
+        let both = render(&WidgetIcon::Chips {
+            cpu: true,
+            gpu: true,
+        });
+        assert_eq!((both.width, both.height), (32, 64));
+        assert!(alpha_at(&both, 8.0, 8.0) > 0 && alpha_at(&both, 8.0, 24.0) > 0);
+        let one = render(&WidgetIcon::Chips {
+            cpu: true,
+            gpu: false,
+        });
+        assert!(alpha_at(&one, 8.0, 16.0) > 0);
+        assert_eq!(alpha_at(&one, 8.0, 2.0), 0);
     }
 
     #[test]

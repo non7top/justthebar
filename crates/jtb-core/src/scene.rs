@@ -1068,13 +1068,13 @@ pub fn build_scene_with_widgets(
                 rect: Rect {
                     left,
                     top: icon_top,
-                    right: left + size,
+                    right: left + size * view.icon_aspect,
                     bottom: icon_top + size,
                 },
                 icon: Arc::clone(symbol),
                 opacity: 1.0,
             });
-            let text_left = left + size + widget::GAP * scale;
+            let text_left = left + size * view.icon_aspect + widget::GAP * scale;
             let texts = [&view.label, &view.detail];
             for (i, text) in texts.into_iter().filter(|t| !t.is_empty()).enumerate() {
                 let top = top + i as f32 * line;
