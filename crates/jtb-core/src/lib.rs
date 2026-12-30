@@ -9,6 +9,7 @@ pub mod drag;
 pub mod exitip;
 mod flags;
 pub mod grouping;
+pub mod hardware;
 pub mod icon;
 pub mod intro;
 pub mod layout;

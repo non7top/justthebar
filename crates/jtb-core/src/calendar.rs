@@ -314,6 +314,7 @@ pub fn scene(layout: &Layout, view: View, background: Color, aero: bool, scale: 
         fills: Vec::new(),
         strokes: Vec::new(),
         icons: Vec::new(),
+        shades: Vec::new(),
         labels: Vec::new(),
         hot: None,
         edge_line: None,

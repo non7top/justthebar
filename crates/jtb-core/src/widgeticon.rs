@@ -1,5 +1,6 @@
 //! Icons the bar draws itself, from shapes on a grid 32 units high, so they line up with each other
 //! and with the bar's text; the stock symbol font places every glyph differently. Pure pixels.
+use crate::hardware::Mode;
 use crate::widget::Power;
 
 /// Pixels per grid unit; the renderer shrinks the bitmaps to the icon size.
@@ -59,6 +60,8 @@ pub enum WidgetIcon {
     Flag { country: [u8; 2], dim: bool },
     /// The condition; `night` puts a moon for the sun, `stale` fades it.
     Weather { sky: Sky, night: bool, stale: bool },
+    /// A dial whose needle and color show the performance mode; none has no needle.
+    Gauge { mode: Option<Mode> },
 }
 
 impl WidgetIcon {
@@ -66,7 +69,9 @@ impl WidgetIcon {
     pub fn aspect(&self) -> f32 {
         match self {
             WidgetIcon::Battery { .. } => BATTERY_WIDTH / GRID,
-            WidgetIcon::Volume { .. } | WidgetIcon::Weather { .. } => 1.0,
+            WidgetIcon::Volume { .. } | WidgetIcon::Weather { .. } | WidgetIcon::Gauge { .. } => {
+                1.0
+            }
             WidgetIcon::Memory { .. } => MEMORY_WIDTH / GRID,
             WidgetIcon::Usage { .. } => USAGE_WIDTH / GRID,
             WidgetIcon::Flag { .. } => 4.0 / 3.0,
@@ -89,7 +94,10 @@ pub fn render(icon: &WidgetIcon) -> Bitmap {
         WidgetIcon::Battery { .. } => BATTERY_WIDTH,
         WidgetIcon::Memory { .. } => MEMORY_WIDTH,
         WidgetIcon::Usage { .. } => USAGE_WIDTH,
-        WidgetIcon::Volume { .. } | WidgetIcon::Flag { .. } | WidgetIcon::Weather { .. } => GRID,
+        WidgetIcon::Volume { .. }
+        | WidgetIcon::Flag { .. }
+        | WidgetIcon::Weather { .. }
+        | WidgetIcon::Gauge { .. } => GRID,
     };
     let mut canvas = Canvas::new(width);
     match icon {
@@ -98,6 +106,7 @@ pub fn render(icon: &WidgetIcon) -> Bitmap {
         WidgetIcon::Memory { ram, vram } => memory(&mut canvas, *ram, *vram),
         WidgetIcon::Usage { bars } => usage(&mut canvas, bars),
         WidgetIcon::Weather { sky, night, stale } => weather(&mut canvas, *sky, *night, *stale),
+        WidgetIcon::Gauge { mode } => gauge(&mut canvas, *mode),
         WidgetIcon::Flag { .. } => unreachable!("a flag is decoded, not drawn"),
     }
     canvas.into_bitmap()
@@ -315,6 +324,28 @@ fn volume(canvas: &mut Canvas, level: u8, muted: bool) {
     if muted {
         canvas.paint(RED, 0.95, &segment((4.0, 8.0), (28.0, 27.0), 1.3));
     }
+}
+
+/// The needle points left for Silent, up for Balanced and right for Turbo.
+fn gauge(canvas: &mut Canvas, mode: Option<Mode>) {
+    const CENTER: (f32, f32) = (16.0, 19.0);
+    let dial = |x: f32, y: f32| {
+        let (dx, dy) = (x - CENTER.0, y - CENTER.1);
+        // The bottom quarter is left open.
+        (11.5..=15.0).contains(&dx.hypot(dy)) && dy <= dx.abs()
+    };
+    let Some(mode) = mode else {
+        canvas.paint(WHITE, DIM, &dial);
+        return;
+    };
+    let (color, tip) = match mode {
+        Mode::Silent => (GREEN, (8.9, 14.9)),
+        Mode::Balanced => (BLUE, (16.0, 10.8)),
+        Mode::Turbo => (RED, (23.1, 14.9)),
+    };
+    canvas.paint(color, 1.0, &dial);
+    canvas.paint(WHITE, 1.0, &segment(CENTER, tip, 1.6));
+    canvas.paint(WHITE, 1.0, &rrect(13.0, 16.0, 19.0, 22.0, 3.0));
 }
 
 struct Canvas {
@@ -587,6 +618,22 @@ mod tests {
         assert_eq!(alpha_at(&day, 16.0, 16.0), 255);
         assert_ne!(day.bgra, icon(Sky::Clear, true, false).bgra);
         assert!(alpha_at(&icon(Sky::Clear, false, true), 16.0, 16.0) < 128);
+    }
+
+    #[test]
+    fn the_gauge_needle_and_color_follow_the_mode() {
+        let gauge = |mode| render(&WidgetIcon::Gauge { mode });
+        let silent = gauge(Some(Mode::Silent));
+        assert_eq!((silent.width, silent.height), (64, 64));
+        assert_eq!(rgb_at(&silent, 16.0, 5.5), [59, 224, 84]);
+        assert_eq!(rgb_at(&silent, 11.0, 16.5), [255, 255, 255]);
+        let turbo = gauge(Some(Mode::Turbo));
+        assert_eq!(rgb_at(&turbo, 16.0, 5.5), [247, 33, 51]);
+        assert_eq!(rgb_at(&turbo, 21.0, 16.5), [255, 255, 255]);
+        assert_eq!(alpha_at(&turbo, 11.0, 16.5), 0);
+        let unknown = gauge(None);
+        assert!(alpha_at(&unknown, 16.0, 5.5) < 100);
+        assert_eq!(alpha_at(&unknown, 16.0, 19.0), 0);
     }
 
     #[test]

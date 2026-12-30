@@ -6,6 +6,7 @@ mod calendar;
 mod dialog;
 mod editor;
 mod exitip;
+mod hardware;
 mod popup;
 mod preview;
 mod reveal;
