@@ -234,6 +234,8 @@ pub struct Scene {
     pub edge_line: Option<f32>,
     /// Set on a bar, whose buttons stand out from it; the width of the lines of their edges.
     pub bevel: Option<f32>,
+    /// The bordered panels behind listed widgets, which glass shines on.
+    pub panels: Vec<Rect>,
 }
 
 /// The Win7 light on the button under the pointer: a glow that follows it, a gloss and a rim.
@@ -398,9 +400,56 @@ impl Scene {
             color: white(0.35),
             round: None,
         });
+        for &panel in &self.panels {
+            let half = ((panel.top + panel.bottom) / 2.0).round();
+            glass.push(Fill {
+                rect: Rect {
+                    bottom: half,
+                    ..panel
+                },
+                color: white(PANEL_SHEEN),
+                round: None,
+            });
+            glass.push(Fill {
+                rect: Rect {
+                    bottom: panel.top + line,
+                    ..panel
+                },
+                color: white(PANEL_SHINE),
+                round: None,
+            });
+        }
         // First, so that buttons and icons are drawn over the glass.
         self.fills.splice(0..0, glass);
     }
+}
+
+/// A widget panel's face and border, and what glass adds on its upper half and top edge.
+const PANEL_FILL: f32 = 0.07;
+const PANEL_BORDER: f32 = 0.22;
+const PANEL_SHEEN: f32 = 0.06;
+const PANEL_SHINE: f32 = 0.25;
+
+/// The top, bottom, left and right lines inside `rect`.
+fn edges(rect: Rect, line: f32) -> [Rect; 4] {
+    [
+        Rect {
+            bottom: rect.top + line,
+            ..rect
+        },
+        Rect {
+            top: rect.bottom - line,
+            ..rect
+        },
+        Rect {
+            right: rect.left + line,
+            ..rect
+        },
+        Rect {
+            left: rect.right - line,
+            ..rect
+        },
+    ]
 }
 
 /// How faint a minimized window's icon and title are drawn.
@@ -573,6 +622,7 @@ pub fn build_scene_with_widgets(
         })
         .collect();
     let plan = widget_plan(edge, width, scale, widgets);
+    let mut panels = Vec::new();
     let layout = bar_layout_with_plan(
         edge,
         width,
@@ -602,6 +652,26 @@ pub fn build_scene_with_widgets(
     let first_widget = layout.tray.len().saturating_sub(widgets.len());
     for (at, (cell, view)) in layout.tray[first_widget..].iter().zip(widgets).enumerate() {
         let tier = plan.tiers.get(at).copied().unwrap_or(plan.tier);
+        if view.listed && view.row.is_some() {
+            panels.push(*cell);
+            fills.push(Fill {
+                rect: *cell,
+                color: Color {
+                    a: PANEL_FILL,
+                    ..white
+                },
+                round: None,
+            });
+            let line = scale.round().max(1.0);
+            fills.extend(edges(*cell, line).map(|rect| Fill {
+                rect,
+                color: Color {
+                    a: PANEL_BORDER,
+                    ..white
+                },
+                round: None,
+            }));
+        }
         if view.outlined {
             fills.push(Fill {
                 rect: *cell,
@@ -619,25 +689,7 @@ pub fn build_scene_with_widgets(
                 },
                 round: None,
             });
-            let line = 2.0 * scale;
-            for rect in [
-                Rect {
-                    bottom: cell.top + line,
-                    ..*cell
-                },
-                Rect {
-                    top: cell.bottom - line,
-                    ..*cell
-                },
-                Rect {
-                    right: cell.left + line,
-                    ..*cell
-                },
-                Rect {
-                    left: cell.right - line,
-                    ..*cell
-                },
-            ] {
+            for rect in edges(*cell, 2.0 * scale) {
                 fills.push(Fill {
                     rect,
                     color: DROP_MARK,
@@ -1134,6 +1186,7 @@ pub fn build_scene_with_widgets(
         hot: None,
         edge_line: None,
         bevel: (style == ButtonStyle::Raised).then(|| scale.round().max(1.0)),
+        panels,
     }
 }
 

@@ -392,6 +392,7 @@ mod tests {
             hot: None,
             edge_line: None,
             bevel: None,
+            panels: Vec::new(),
         };
         (scene, buttons)
     }
