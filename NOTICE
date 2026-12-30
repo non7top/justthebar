@@ -24,3 +24,6 @@ in code.
 The processor and graphics card icons (assets/hardware) are icons 18380922 and 18380819 from
 Flaticon (https://www.flaticon.com), used with attribution. They are not covered by this
 project's license.
+
+The animated weather pictures are drawn with ThorVG (https://github.com/thorvg/thorvg), MIT
+licensed, Copyright (c) 2020-2026 ThorVG Project, linked through the thorvg-sys crate.

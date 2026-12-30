@@ -73,6 +73,8 @@ const TIMER_TITLE_SCROLL: usize = 5;
 const SCROLL_TICK_MS: u32 = 30;
 /// Drives the push-aside wobble-rebounce springs during button drag-and-drop.
 const TIMER_DRAG_SPRING: usize = 7;
+const TIMER_ANIMATE: usize = 10;
+const ANIMATE_TICK_MS: u32 = 33;
 const DRAG_TICK_MS: u32 = 16;
 /// How long the pointer rests on a button before its window previews open.
 const TIMER_PREVIEW: usize = 6;
@@ -1392,6 +1394,28 @@ fn scroll_tick(hwnd: HWND) {
 
 /// Moves the Start button's blend one tick toward hot (pointer on it) or normal, and stops the
 /// timer once it got there.
+/// Moves the weather picture in the hovered `cell` one frame on, or stops it when there is none.
+fn animate_under(hwnd: HWND, cell: Option<usize>) {
+    match cell.and_then(crate::animation_at) {
+        Some((sky, night)) => {
+            crate::animate::tick(sky, night);
+            unsafe {
+                SetTimer(Some(hwnd), TIMER_ANIMATE, ANIMATE_TICK_MS, None);
+            }
+        }
+        None => {
+            let was_running = unsafe { KillTimer(Some(hwnd), TIMER_ANIMATE) }.is_ok();
+            if !was_running {
+                return;
+            }
+            crate::animate::stop();
+        }
+    }
+    unsafe {
+        let _ = InvalidateRect(Some(hwnd), None, false);
+    }
+}
+
 fn fade_step(hwnd: HWND) {
     let fixed = crate::start_enabled();
     let cell = BARS.with_borrow(|bars| bars.iter().find(|b| b.hwnd == hwnd)?.tray_hover);
@@ -2432,6 +2456,7 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                     set_close_hot(hwnd, close_hit(hwnd, bar, lparam).is_some());
                     crate::tray_hover_events(before, tray);
                     if before != tray {
+                        animate_under(hwnd, tray);
                         match tray {
                             Some(at) => show_tray_tip(hwnd, bar, at),
                             None => jtb_win::tooltip::hide(),
@@ -2483,7 +2508,14 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                 let _ = KillTimer(Some(hwnd), TIMER_PREVIEW);
                 let before = hover_to(hwnd, None, None);
                 crate::tray_hover_events(before, None);
+                animate_under(hwnd, None);
                 jtb_win::tooltip::hide();
+                LRESULT(0)
+            }
+            WM_TIMER if wparam.0 == TIMER_ANIMATE => {
+                let cell =
+                    BARS.with_borrow(|bars| bars.iter().find(|b| b.hwnd == hwnd)?.tray_hover);
+                animate_under(hwnd, cell);
                 LRESULT(0)
             }
             WM_TIMER if wparam.0 == TIMER_GROUP => {

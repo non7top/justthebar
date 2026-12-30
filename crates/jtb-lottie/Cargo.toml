@@ -1,0 +1,8 @@
+[package]
+name = "jtb-lottie"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+thorvg-sys = { version = "0.4", default-features = false, features = ["vendored", "lottie"] }
