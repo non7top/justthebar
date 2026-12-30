@@ -21,6 +21,19 @@ pub fn is_fixed_part(name: &str) -> bool {
     [CLOCK, START, TRAY, TASKS].contains(&name)
 }
 
+/// The parts that are gone after the rows go from `before` to `after`, `removed` being those
+/// gone until now.
+pub fn removed_parts(before: &[Container], after: &[Container], removed: &[String]) -> Vec<String> {
+    [CLOCK, START, TRAY, TASKS]
+        .into_iter()
+        .filter(|&part| {
+            !placed(&[], after, part)
+                && (placed(&[], before, part) || removed.iter().any(|r| r == part))
+        })
+        .map(String::from)
+        .collect()
+}
+
 /// Whether the config puts `name` among the widgets on a bar: in a row, or without rows in the
 /// flat list.
 pub fn placed(widgets: &[WidgetConfig], rows: &[Container], name: &str) -> bool {
@@ -390,6 +403,16 @@ mod tests {
         let (moved, _) = preview(&r, put(TASKS, 3)).unwrap();
         assert_eq!(moved[0].items[1].as_deref(), Some(TASKS));
         assert_eq!(moved[2].items, [None]);
+    }
+
+    #[test]
+    fn a_part_taken_off_stays_gone_until_it_is_placed_again() {
+        let with = rows(&[&["clock", "start"]]);
+        let without = rows(&[&["clock", ""]]);
+        let removed = removed_parts(&with, &without, &[]);
+        assert_eq!(removed, [START]);
+        assert_eq!(removed_parts(&without, &without, &removed), [START]);
+        assert!(removed_parts(&without, &with, &removed).is_empty());
     }
 
     #[test]

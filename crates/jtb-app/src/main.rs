@@ -239,7 +239,7 @@ fn load_config(path: &PathBuf) -> std::result::Result<Config, String> {
 /// Applies `config`: explorer visibility first, then every bar is rebuilt.
 fn apply(config: &Config, force_hide_explorer: bool) {
     throne::configure(&config.throne);
-    widgets::rebuild(&config.widgets, &config.containers);
+    widgets::rebuild(&config.widgets, &config.containers, &config.removed_parts);
     let hide = config.hide_explorer_taskbar || force_hide_explorer;
     let control = CONTROL.get();
     if hide != EXPLORER_HIDDEN.get() {
@@ -454,7 +454,7 @@ pub fn tray_views(bar_index: usize, hovered: Option<usize>) -> Vec<TrayView> {
         return Vec::new();
     }
     let mut icons: Vec<Arc<Icon>> = Vec::new();
-    if config.tray.enabled && tray::is_active() {
+    if config.tray.enabled && tray::is_active() && !widgets::tray_removed() {
         TRAY_ICONS.with_borrow(|list| icons.extend(list.visible().filter_map(|i| i.icon.clone())));
     }
     icons.extend(widgets::tray_icons());
@@ -514,6 +514,9 @@ pub fn bar_cells(index: usize) -> Vec<usize> {
 
 /// How many cells of the notification area belong to tray icons; the widgets follow them.
 fn tray_cell_count() -> usize {
+    if widgets::tray_removed() {
+        return 0;
+    }
     TRAY_ICONS.with_borrow(|icons| icons.visible().filter(|i| i.icon.is_some()).count())
 }
 
@@ -747,7 +750,8 @@ pub fn drag_over(dragged: Dragged, point: POINT) -> bool {
 
 fn show_rows(rows: &[jtb_core::containers::Container], marked: Vec<usize>) {
     widgets::set_targets(marked);
-    widgets::rebuild(&current_config().widgets, rows);
+    let config = current_config();
+    widgets::rebuild(&config.widgets, rows, &config.removed_parts);
     bar::invalidate_all();
 }
 
@@ -867,9 +871,17 @@ fn media_menu(hwnd: HWND) {
 
 /// Writes the containers to the config file.
 pub fn save_containers(rows: &[jtb_core::containers::Container]) {
+    let config = current_config();
+    let removed =
+        jtb_core::containers::removed_parts(&config.containers, rows, &config.removed_parts);
     edit_config(|root| {
         if let (Some(root), Ok(rows)) = (root.as_object_mut(), serde_json::to_value(rows)) {
             root.insert("containers".to_string(), rows);
+            if removed.is_empty() {
+                root.remove("removed_parts");
+            } else {
+                root.insert("removed_parts".to_string(), removed.into());
+            }
         }
     });
 }
@@ -1077,6 +1089,7 @@ fn poll_config() {
                 rest.containers.clone_from(&config.containers);
                 rest.throne.clone_from(&config.throne);
                 rest.weather.clone_from(&config.weather);
+                rest.removed_parts.clone_from(&config.removed_parts);
                 rest.media.clone_from(&config.media);
                 let widgets_only = rest == config;
                 state.config = config;
@@ -1097,7 +1110,7 @@ fn poll_config() {
         // `apply` would destroy and recreate every bar.
         let config = current_config();
         throne::configure(&config.throne);
-        widgets::rebuild(&config.widgets, &config.containers);
+        widgets::rebuild(&config.widgets, &config.containers, &config.removed_parts);
         bar::invalidate_all();
     } else if let Some((config, force)) = current_settings() {
         apply(&config, force);
@@ -1604,7 +1617,13 @@ fn build_bar(at: BarRef, config: &Config, pins: &[PinConfig]) -> Vec<(ButtonView
     let rules = Rules::with_names(&groups, &names);
     // Once the task list is put on a bar, only the bars it is on have one.
     let listing = bar::task_monitors(&widgets::task_bars(config.tray.bar));
-    let listed = listing.is_empty() || listing.iter().any(|&(index, _)| index == at.index);
+    let listed = match listing.is_empty() {
+        true => !config
+            .removed_parts
+            .iter()
+            .any(|p| p == jtb_core::containers::TASKS),
+        false => listing.iter().any(|&(index, _)| index == at.index),
+    };
     let pins = if listed { pins } else { &[] };
     // A monitor none of them covers would otherwise have its windows nowhere.
     let covered = |window: RECT| listing.iter().any(|&(_, m)| m.is_none_or(|m| m == window));

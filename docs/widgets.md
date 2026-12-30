@@ -52,6 +52,10 @@ declares (`ai-usage`, `vpn` and `weather`).
 
 ## Containers
 
+Taking the `clock`, `start`, `tasks` or `tray` widget off the bars removes that part: it does not
+return to its old place, and `jtb.json` lists it in `removed_parts`. Drag it back from the widgets
+window.
+
 Rows of 1 to 6 equal cells for the widgets on the bar. When `jtb.json` has any, they replace the
 `widgets` entries placed on the bar (those placed in the tray stay):
 

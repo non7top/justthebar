@@ -864,6 +864,7 @@ thread_local! {
     /// their own.
     static CLOCK_PLACED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static START_PLACED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static TRAY_REMOVED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The slots that preview what a drag would place.
     static TARGETS: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
 }
@@ -939,7 +940,7 @@ fn show(
 
 /// Replaces the widgets with those in the config; unknown names are logged and skipped. With
 /// containers, their cells are the bar's widgets and `config` gives only the tray ones.
-pub fn rebuild(config: &[WidgetConfig], containers: &[Container]) {
+pub fn rebuild(config: &[WidgetConfig], containers: &[Container], removed: &[String]) {
     let known = |name: &str| {
         let widget = create(name);
         if widget.is_none() {
@@ -952,8 +953,13 @@ pub fn rebuild(config: &[WidgetConfig], containers: &[Container]) {
         place,
         shown: None,
     };
-    CLOCK_PLACED.set(containers::placed(config, containers, containers::CLOCK));
-    START_PLACED.set(containers::placed(config, containers, containers::START));
+    // A part taken off is as if placed: its fixed place stays empty.
+    let gone = |part: &str| removed.iter().any(|p| p == part);
+    let placed = |part: &str| containers::placed(config, containers, part) || gone(part);
+    CLOCK_PLACED.set(placed(containers::CLOCK));
+    START_PLACED.set(placed(containers::START));
+    TRAY_REMOVED
+        .set(gone(containers::TRAY) && !containers::placed(config, containers, containers::TRAY));
     let mut cells: Vec<Cell> = config
         .iter()
         .map(|entry| {
@@ -983,6 +989,10 @@ pub fn rebuild(config: &[WidgetConfig], containers: &[Container]) {
 
 pub fn clock_placed() -> bool {
     CLOCK_PLACED.get()
+}
+
+pub fn tray_removed() -> bool {
+    TRAY_REMOVED.get()
 }
 
 pub fn start_placed() -> bool {
