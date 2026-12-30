@@ -33,6 +33,10 @@ const ROWS: [(&str, usize); 3] = [
 
 const WIDTH: i32 = 456;
 const ITEM_HEIGHT: i32 = 22;
+/// Tall enough for every entry of the palette.
+const PALETTE_HEIGHT: i32 = (WIDGETS.len() + ROWS.len()) as i32 * ITEM_HEIGHT + 4;
+/// How far what is under the palette starts below its top.
+const BELOW: i32 = PALETTE_HEIGHT + 34;
 const LB_SETITEMHEIGHT: u32 = 0x01A0;
 const LBS_NOINTEGRALHEIGHT: u32 = 0x0100;
 const ID_PALETTE: usize = 100;
@@ -73,8 +77,13 @@ pub fn open() {
     crate::start_editing();
     unsafe {
         DRAG_MESSAGE.set(RegisterWindowMessageW(w!("commctrl_DragListMsg")));
-        let created =
-            crate::dialog::window(w!("JtbWidgets"), "PryBar - widgets", WIDTH, 540, wnd_proc);
+        let created = crate::dialog::window(
+            w!("JtbWidgets"),
+            "PryBar - widgets",
+            WIDTH,
+            BELOW + 300,
+            wnd_proc,
+        );
         match created {
             Ok(window) => {
                 WINDOW.set(window);
@@ -87,6 +96,11 @@ pub fn open() {
             }
         }
     }
+}
+
+fn item_height(list: HWND) {
+    let height = crate::dialog::scale(ITEM_HEIGHT) as isize;
+    unsafe { SendMessageW(list, LB_SETITEMHEIGHT, None, Some(LPARAM(height))) };
 }
 
 fn add(list: HWND, text: &str) {
@@ -121,9 +135,11 @@ fn create(window: HWND) {
         w!("LISTBOX"),
         "",
         list,
-        [16, 34, inner, 206],
+        [16, 34, inner, PALETTE_HEIGHT],
         ID_PALETTE,
     );
+    // Before the entries: the scrollbar is not worked out again when the height changes.
+    item_height(palette);
     for name in WIDGETS {
         add(palette, title(name));
     }
@@ -135,7 +151,7 @@ fn create(window: HWND) {
         w!("STATIC"),
         "Rows on the bar",
         0,
-        [16, 254, inner, 20],
+        [16, BELOW + 14, inner, 20],
         0,
     );
     let rows = control(
@@ -143,13 +159,10 @@ fn create(window: HWND) {
         w!("LISTBOX"),
         "",
         list,
-        [16, 276, inner, 134],
+        [16, BELOW + 36, inner, 134],
         ID_ROWS,
     );
-    for list in [palette, rows] {
-        let height = crate::dialog::scale(ITEM_HEIGHT) as isize;
-        unsafe { SendMessageW(list, LB_SETITEMHEIGHT, None, Some(LPARAM(height))) };
-    }
+    item_height(rows);
     let buttons = [
         (ID_FEWER, "Fewer cells"),
         (ID_MORE, "More cells"),
@@ -164,14 +177,21 @@ fn create(window: HWND) {
             w!("BUTTON"),
             label,
             WS_TABSTOP.0,
-            [x, 420, 80, 30],
+            [x, BELOW + 180, 80, 30],
             id,
         );
     }
     let hint =
         "Drag a widget off the bar to remove it, and a row by an empty cell or out of the list \
                 above. Right click a widget for its settings once this window is closed.";
-    control(window, w!("STATIC"), hint, 0, [16, 468, inner, 56], 0);
+    control(
+        window,
+        w!("STATIC"),
+        hint,
+        0,
+        [16, BELOW + 228, inner, 56],
+        0,
+    );
     let _ = unsafe { MakeDragList(palette) };
     let _ = unsafe { MakeDragList(rows) };
     LISTS.set((palette, rows));
