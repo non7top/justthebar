@@ -674,8 +674,11 @@ fn refresh_where(wanted: impl Fn(&dyn Widget) -> bool) -> bool {
             if !wanted(cell.widget.as_ref()) {
                 continue;
             }
-            let state = cell.widget.state();
-            let picture = cell.widget.picture();
+            let (mut state, mut picture) = (None, None);
+            crate::timed(cell.widget.name(), || {
+                state = cell.widget.state();
+                picture = cell.widget.picture();
+            });
             let same = match (&state, &cell.shown) {
                 (Some(new), Some(old)) => {
                     *new == old.state && picture.as_ref().map(|icon| icon.id) == old.picture

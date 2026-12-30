@@ -132,6 +132,8 @@ thread_local! {
     static BARS: RefCell<Vec<BarWindow>> = const { RefCell::new(Vec::new()) };
     static BEHIND_FULLSCREEN: RefCell<Vec<HWND>> = const { RefCell::new(Vec::new()) };
     static LAST_FULLSCREEN: Cell<Option<std::time::Instant>> = const { Cell::new(None) };
+    /// What the tooltip of a tray or widget cell last said.
+    static TIP_TEXT: RefCell<String> = const { RefCell::new(String::new()) };
     /// The window that last made a bar step back.
     static FULLSCREEN_WINDOW: Cell<Option<HWND>> = const { Cell::new(None) };
     static RESERVE_TICKS: Cell<u32> = const { Cell::new(0) };
@@ -1513,12 +1515,31 @@ fn hit_at(hwnd: HWND, bar: AppBar, lparam: LPARAM) -> Hit {
     }
 }
 
+/// Writes the tooltip again when what it says has changed under the pointer.
+pub fn refresh_tip() {
+    if !jtb_win::tooltip::visible() {
+        return;
+    }
+    let under = BARS.with_borrow(|bars| {
+        bars.iter()
+            .find_map(|b| Some((b.hwnd, b.bar, b.tray_hover?)))
+    });
+    let Some((hwnd, bar, at)) = under else {
+        return;
+    };
+    let changed = crate::tray_tooltip(at).is_some_and(|now| TIP_TEXT.with_borrow(|t| *t != now));
+    if changed {
+        show_tray_tip(hwnd, bar, at);
+    }
+}
+
 /// Shows the tooltip of tray icon `at` on the side of its cell that faces into the screen.
 fn show_tray_tip(hwnd: HWND, bar: AppBar, at: usize) {
     let Some(text) = crate::tray_tooltip(at) else {
         jtb_win::tooltip::hide();
         return;
     };
+    TIP_TEXT.set(text.clone());
     let local = crate::bar_cells(bar_index(hwnd))
         .iter()
         .position(|&c| c == at);

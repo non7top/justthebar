@@ -131,6 +131,22 @@ fn uptime() -> std::time::Duration {
 
 /// Appends a line, prefixed with milliseconds since start and the process id, to `jtb.log` next to the exe;
 /// failures are ignored.
+/// Runs `work`, and says so in the log when it held up the thread long enough to see.
+fn timed(what: &str, work: impl FnOnce()) {
+    /// Animations step every 30 ms.
+    const SEEN_MS: u128 = 20;
+    /// The log need not fill up with the same news.
+    const MOST: u32 = 40;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static SAID: AtomicU32 = AtomicU32::new(0);
+    let from = std::time::Instant::now();
+    work();
+    let took = from.elapsed().as_millis();
+    if took >= SEEN_MS && SAID.fetch_add(1, Ordering::Relaxed) < MOST {
+        log(&format!("slow: {what} took {took} ms"));
+    }
+}
+
 fn log(line: &str) {
     use std::io::Write;
     let ms = uptime().as_millis();
@@ -2666,12 +2682,15 @@ extern "system" fn control_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
                     }
                 }
                 TIMER_CLOCK => {
-                    drop_dead_tray_icons();
-                    drop_stale_microphone_icon();
-                    widgets::refresh();
-                    sync_tasks();
-                    queue_order_save();
+                    timed("dead tray icons", drop_dead_tray_icons);
+                    timed("microphone icon", drop_stale_microphone_icon);
+                    timed("widgets", || {
+                        widgets::refresh();
+                    });
+                    timed("tasks", sync_tasks);
+                    timed("order save", queue_order_save);
                     bar::invalidate_all();
+                    bar::refresh_tip();
                     let now = explorer::snapshot();
                     LAST_SNAPSHOT.with_borrow_mut(|last| {
                         if *last != now {
@@ -2683,6 +2702,7 @@ extern "system" fn control_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
                 TIMER_WIDGETS => {
                     if widgets::refresh_quick() {
                         bar::invalidate_all();
+                        bar::refresh_tip();
                     }
                     BLINK_COUNTER.set((BLINK_COUNTER.get() + 1) % 5);
                     if BLINK_COUNTER.get() == 0 {
