@@ -64,6 +64,9 @@ pub struct Label {
     pub font_scale: f32,
     /// Horizontal scroll offset in physical pixels when the text overflows `rect`.
     pub scroll_x: f32,
+    /// Set for text that goes round when it does not fit: the pixels between the starts of its
+    /// two copies, zero until it was measured.
+    pub marquee: Option<f32>,
     /// Button index for task/header labels eligible for title scrolling.
     pub button: Option<usize>,
     /// Fades the text as a whole: `color.a` does not reach the colored glyphs of emoji.
@@ -564,6 +567,7 @@ pub fn build_scene_with_widgets(
             align: line.align,
             font_scale: 1.0,
             scroll_x: 0.0,
+            marquee: None,
             opacity: 1.0,
             button: None,
         })
@@ -669,6 +673,7 @@ pub fn build_scene_with_widgets(
                     align: Align::Center,
                     font_scale: factor,
                     scroll_x: 0.0,
+                    marquee: None,
                     opacity: 1.0,
                     button: None,
                 });
@@ -676,12 +681,17 @@ pub fn build_scene_with_widgets(
             continue;
         };
         if view.listed && tier != WidgetTier::GlyphOnly {
-            let size = widget::ICON * scale;
+            let size = (view.icon_size * scale).min(cell.bottom - cell.top);
             let line = widget::LABEL_LINE * scale;
             let lines = if view.detail.is_empty() { 1.0 } else { 2.0 };
             let left = cell.left + widget::PAD * scale;
             let top = (cell.top + cell.bottom - lines * line) / 2.0;
-            let icon_top = top + (line - size) / 2.0;
+            // A picture larger than a line stands beside both.
+            let icon_top = if size > line {
+                (cell.top + cell.bottom - size) / 2.0
+            } else {
+                top + (line - size) / 2.0
+            };
             icons.push(IconDraw {
                 rect: Rect {
                     left,
@@ -708,6 +718,7 @@ pub fn build_scene_with_widgets(
                     align: Align::Left,
                     font_scale: 1.0,
                     scroll_x: 0.0,
+                    marquee: Some(0.0),
                     opacity: 1.0,
                     button: None,
                 });
@@ -768,6 +779,7 @@ pub fn build_scene_with_widgets(
                     align: Align::Center,
                     font_scale: OVERLAY_FONT * factor,
                     scroll_x: 0.0,
+                    marquee: None,
                     opacity: 1.0,
                     button: None,
                 });
@@ -779,6 +791,7 @@ pub fn build_scene_with_widgets(
                 align: Align::Center,
                 font_scale: OVERLAY_FONT * factor,
                 scroll_x: 0.0,
+                marquee: None,
                 opacity: 1.0,
                 button: None,
             });
@@ -795,6 +808,7 @@ pub fn build_scene_with_widgets(
                 align: Align::Left,
                 font_scale: factor,
                 scroll_x: 0.0,
+                marquee: None,
                 opacity: 1.0,
                 button: None,
             }),
@@ -808,6 +822,7 @@ pub fn build_scene_with_widgets(
                 align: Align::Center,
                 font_scale: 1.0,
                 scroll_x: 0.0,
+                marquee: None,
                 opacity: 1.0,
                 button: None,
             }),
@@ -1073,6 +1088,7 @@ pub fn build_scene_with_widgets(
             align: Align::Left,
             font_scale: 1.0,
             scroll_x: 0.0,
+            marquee: None,
             opacity: 1.0,
             button: button.start.is_none().then_some(i),
         });
@@ -1095,6 +1111,7 @@ pub fn build_scene_with_widgets(
                     align: Align::Center,
                     font_scale: 1.0,
                     scroll_x: 0.0,
+                    marquee: None,
                     opacity: 1.0,
                     button: None,
                 });

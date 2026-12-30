@@ -11,6 +11,18 @@ pub const END_PAUSE_SECS: f32 = 1.0;
 /// Ignore sub-pixel overflows smaller than this so rounding jitter does not trigger scrolling.
 pub const MIN_OVERFLOW_PX: f32 = 1.0;
 
+/// Scroll speed of a marquee in pixels per second at 100% DPI scale, the space between its two
+/// copies, and how long it rests at the start of each round.
+pub const MARQUEE_SPEED_PX: f32 = 25.0;
+pub const MARQUEE_GAP_PX: f32 = 30.0;
+const MARQUEE_PAUSE_SECS: f32 = 3.0;
+
+/// How far a text that goes round every `period` pixels has moved after `secs`.
+pub fn marquee_offset(secs: f32, period: f32, speed: f32) -> f32 {
+    let round = MARQUEE_PAUSE_SECS + period / speed;
+    ((secs % round - MARQUEE_PAUSE_SECS).max(0.0) * speed).min(period)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
     PauseStart,
@@ -236,6 +248,13 @@ impl TitleScroller {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_marquee_rests_then_goes_round() {
+        assert_eq!(marquee_offset(2.0, 100.0, 25.0), 0.0);
+        assert_eq!(marquee_offset(5.0, 100.0, 25.0), 50.0);
+        assert_eq!(marquee_offset(7.5, 100.0, 25.0), 0.0);
+    }
 
     #[test]
     fn off_mode_never_scrolls_or_needs_timer() {

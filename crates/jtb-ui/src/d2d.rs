@@ -531,7 +531,8 @@ impl ScenePainter {
                     None => None,
                 };
                 let px = scene.font_px * label.font_scale;
-                if label.scroll_x > 0.0 {
+                let round = label.marquee.filter(|period| *period > 0.0);
+                if label.scroll_x > 0.0 || round.is_some() {
                     let format =
                         cached_format(&self.text, &mut self.formats, px, label.align, false)?;
                     let left = label.rect.left - label.scroll_x;
@@ -551,6 +552,22 @@ impl ScenePainter {
                         &brush,
                         shadow.as_ref(),
                     )?;
+                    if let Some(period) = round {
+                        let next = D2D_RECT_F {
+                            left: shifted.left + period,
+                            right: shifted.right + period,
+                            ..shifted
+                        };
+                        draw_text(
+                            &self.text,
+                            target,
+                            &label.text,
+                            format,
+                            next,
+                            &brush,
+                            shadow.as_ref(),
+                        )?;
+                    }
                     target.PopAxisAlignedClip();
                 } else {
                     let format =

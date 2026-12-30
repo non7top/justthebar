@@ -724,8 +724,17 @@ pub fn bar_views(shown: &[usize], hovered: Option<usize>) -> Vec<WidgetView> {
                         row,
                         outlined,
                         target: TARGETS.with_borrow(|t| t.contains(&slot)),
-                        sizes: widget::sizes(&shown.state, shown.label_width),
-                        icon_size: shown.state.icon_size(),
+                        sizes: {
+                            let mut sizes = widget::sizes(&shown.state, shown.label_width);
+                            if shown.picture.is_some() {
+                                sizes.side += widget::COVER - widget::ICON;
+                            }
+                            sizes
+                        },
+                        icon_size: match shown.picture {
+                            Some(_) => widget::COVER,
+                            None => shown.state.icon_size(),
+                        },
                         icon_aspect: shown.state.icon_aspect(),
                         label_on_icon: shown.state.label_on_icon(),
                         listed: shown.state.listed(),

@@ -65,6 +65,8 @@ const LISTED_LABEL: f32 = 180.0;
 
 /// Size of an icon on the bar, in pixels at 100% scale.
 pub const ICON: f32 = 20.0;
+/// A cover beside two lines of text.
+pub const COVER: f32 = 36.0;
 const VOLUME_ICON: f32 = 26.0;
 const BATTERY_ICON: f32 = 18.0;
 const FLAG_ICON: f32 = 15.0;
