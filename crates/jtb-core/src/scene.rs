@@ -191,6 +191,8 @@ pub struct WidgetView {
     pub panel: Option<PanelView>,
     /// Set on a widget expanded to a square of its picture, which only side bars do.
     pub cover: Option<BigCover>,
+    /// Set on a widget that only marks where a part of the bar goes.
+    pub part: Option<Part>,
 }
 
 /// The weather panel and the bitmaps of its hours, in order.
@@ -581,11 +583,22 @@ fn cell_factor(cell: Rect, scale: f32, tier: WidgetTier, view: &WidgetView) -> f
     wide.min(tall).clamp(1.0, MAX_CELL_FACTOR)
 }
 
+/// The part of the bar a widget stands for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    Tray,
+    Tasks,
+}
+
 /// How the widgets are laid out: by their rows when they are in containers, else flowing.
 pub fn widget_plan(edge: Edge, width: f32, scale: f32, widgets: &[WidgetView]) -> WidgetPlan {
     let sizes: Vec<[f32; 3]> = widgets.iter().map(|w| w.sizes.array()).collect();
+    let part = |part| widgets.iter().position(|w| w.part == Some(part));
+    let (tray_at, tasks_at) = (part(Part::Tray), part(Part::Tasks));
+    // A square cover and a part of the bar each have a row of their own.
     let squares: Vec<usize> = (0..widgets.len())
-        .filter(|&at| widgets[at].cover.is_some() && !edge.is_horizontal())
+        .filter(|&at| widgets[at].cover.is_some() || widgets[at].part.is_some())
+        .filter(|_| !edge.is_horizontal())
         .collect();
     if widgets.iter().all(|w| w.row.is_none()) {
         // Parts of the bar do not fit the thickness of the others.
@@ -604,6 +617,7 @@ pub fn widget_plan(edge: Edge, width: f32, scale: f32, widgets: &[WidgetView]) -
             .collect();
         let mut plan = plan_widgets_with_lines(edge, width, scale, &sizes, &lines);
         plan.squares = squares;
+        (plan.tray_at, plan.tasks_at) = (tray_at, tasks_at);
         return plan;
     }
     let views: Vec<(usize, [f32; 3], bool)> = widgets
@@ -620,6 +634,7 @@ pub fn widget_plan(edge: Edge, width: f32, scale: f32, widgets: &[WidgetView]) -
         .collect();
     let mut plan = plan_containers(edge, width, scale, &rows, &views);
     plan.squares = squares;
+    (plan.tray_at, plan.tasks_at) = (tray_at, tasks_at);
     let mut at = 0;
     for (i, view) in widgets.iter().enumerate() {
         at += usize::from(i > 0 && rows[i] != rows[i - 1]);
@@ -911,7 +926,11 @@ pub fn build_scene_with_widgets(
                     round: None,
                 });
             }
-        } else if view.hovered && !faced && view.start.as_ref().is_none_or(|s| s.frames.is_none()) {
+        } else if view.hovered
+            && !faced
+            && view.part.is_none()
+            && view.start.as_ref().is_none_or(|s| s.frames.is_none())
+        {
             fills.push(Fill {
                 rect: *cell,
                 color: Color { a: 0.22, ..white },
@@ -1491,6 +1510,7 @@ mod tests {
     fn clock_view(row: Option<(usize, usize)>, format: &str) -> WidgetView {
         let state = widget::clock_state(format, &Time::hm(9, 5));
         WidgetView {
+            part: None,
             symbol: None,
             label: String::new(),
             detail: String::new(),
@@ -1512,6 +1532,7 @@ mod tests {
 
     fn start_view(row: (usize, usize), frames: Option<[Arc<Icon>; 3]>) -> WidgetView {
         WidgetView {
+            part: None,
             row: Some(row),
             sizes: WidgetSizes {
                 side: 54.0,
@@ -1532,6 +1553,7 @@ mod tests {
     fn media_view(row: Option<(usize, usize)>, art: Option<Arc<Icon>>) -> WidgetView {
         let state = widget::media_state("Song", "Band", false);
         WidgetView {
+            part: None,
             symbol: Some(icon(2, 32, 32)),
             label: state.label.clone(),
             detail: state.detail.clone(),
@@ -1612,6 +1634,7 @@ mod tests {
     fn an_expanded_cover_takes_a_row_of_its_own_and_the_rows_make_room() {
         let other = |row| media_view(Some((row, 2)), None);
         let plain = WidgetView {
+            part: None,
             cover: None,
             ..other(1)
         };
@@ -1635,6 +1658,7 @@ mod tests {
     fn a_top_or_bottom_bar_does_not_expand_the_cover() {
         let view = media_view(None, Some(icon(1, 300, 300)));
         let normal = WidgetView {
+            part: None,
             cover: None,
             ..view.clone()
         };
@@ -1714,6 +1738,7 @@ mod tests {
             temperature: "-12\u{B0}".to_string(),
         };
         WidgetView {
+            part: None,
             symbol: Some(frame(1)),
             label: "-12\u{B0}".to_string(),
             sizes: WidgetSizes {
@@ -1761,6 +1786,7 @@ mod tests {
         for scale in [1.0, 1.5] {
             for row in [Some((0, 1)), None] {
                 let view = WidgetView {
+                    part: None,
                     row,
                     ..weather_view(1)
                 };
@@ -1785,6 +1811,7 @@ mod tests {
     fn a_collapsed_weather_widget_is_a_small_row_on_a_wide_side_bar() {
         for row in [Some((0, 1)), None] {
             let view = WidgetView {
+                part: None,
                 row,
                 panel: None,
                 ..weather_view(1)
@@ -1801,6 +1828,7 @@ mod tests {
             190.0,
             1.0,
             &[WidgetView {
+                part: None,
                 panel: None,
                 ..weather_view(1)
             }],

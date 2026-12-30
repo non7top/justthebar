@@ -11,9 +11,14 @@ pub const CLOCK: &str = "clock";
 /// The Start button as a widget; unplaced, it is at the start of every bar.
 pub const START: &str = "start";
 
+/// The notification area as a widget: a row as tall as its icons need.
+pub const TRAY: &str = "tray";
+/// The task list as a widget: it takes the room the other rows of its bar leave.
+pub const TASKS: &str = "tasks";
+
 /// Whether `name` is a part that every bar has at a fixed place until it is made a widget.
 pub fn is_fixed_part(name: &str) -> bool {
-    name == CLOCK || name == START
+    [CLOCK, START, TRAY, TASKS].contains(&name)
 }
 
 /// Whether the config puts `name` among the widgets on a bar: in a row, or without rows in the
@@ -169,6 +174,20 @@ pub enum Placing<'a> {
 /// The rows as they would be after `placing`, and the slots that show what was placed.
 pub fn preview(rows: &[Container], placing: Placing) -> Option<(Vec<Container>, Vec<usize>)> {
     let mut rows = rows.to_vec();
+    // There is one notification area, and one task list on a bar.
+    match placing {
+        Placing::Widget { name: TRAY, .. } | Placing::NewRow { name: TRAY, .. } => {
+            displace(&mut rows, TRAY, None);
+        }
+        Placing::Widget { name: TASKS, slot } => {
+            let bar = row_of(&rows, slot).map(|row| rows[row].bar);
+            displace(&mut rows, TASKS, bar);
+        }
+        Placing::NewRow {
+            name: TASKS, bar, ..
+        } => displace(&mut rows, TASKS, Some(bar)),
+        _ => {}
+    }
     let marked = match placing {
         Placing::Move { from, to } => {
             cell(&mut rows, from)?.as_ref()?;
@@ -199,6 +218,17 @@ pub fn preview(rows: &[Container], placing: Placing) -> Option<(Vec<Container>, 
         }
     };
     Some((rows, marked))
+}
+
+/// Empties the cells holding `name`, on `bar` only when one is given.
+fn displace(rows: &mut [Container], name: &str, bar: Option<Option<usize>>) {
+    for row in rows.iter_mut().filter(|r| bar.is_none_or(|b| r.bar == b)) {
+        for item in &mut row.items {
+            if item.as_deref() == Some(name) {
+                *item = None;
+            }
+        }
+    }
 }
 
 /// Adds a one-cell row holding `name`; returns its slot.
@@ -344,6 +374,22 @@ mod tests {
         // Rows replace the list.
         assert!(!placed(&list, &rows(&[&["a"]]), CLOCK));
         assert!(placed(&[], &rows(&[&["a", "clock"]]), CLOCK));
+    }
+
+    #[test]
+    fn the_tray_is_single_and_a_bar_has_one_task_list() {
+        let mut r = rows(&[&["tray", "tasks"], &[""], &["tasks"]]);
+        r[2].bar = Some(1);
+        let put = |name, at| Placing::NewRow {
+            name,
+            at,
+            bar: Some(1),
+        };
+        let (moved, _) = preview(&r, put(TRAY, 3)).unwrap();
+        assert_eq!(moved[0].items[0], None);
+        let (moved, _) = preview(&r, put(TASKS, 3)).unwrap();
+        assert_eq!(moved[0].items[1].as_deref(), Some(TASKS));
+        assert_eq!(moved[2].items, [None]);
     }
 
     #[test]

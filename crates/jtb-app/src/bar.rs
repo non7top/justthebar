@@ -1582,7 +1582,13 @@ fn hit_at(hwnd: HWND, bar: AppBar, lparam: LPARAM) -> Hit {
     let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
     let layout = layout_of(hwnd, bar);
     let cell = hit_test(&layout.tray, x, y)
-        .and_then(|at| crate::bar_cells(bar_index(hwnd)).get(at).copied());
+        .and_then(|at| crate::bar_cells(bar_index(hwnd)).get(at).copied())
+        // The buttons lie on the task list widget; arranging picks the widget instead.
+        .filter(|&at| {
+            crate::editing()
+                || crate::widget_at(at) != Some(jtb_core::containers::TASKS)
+                || hit_row(hwnd, bar, &layout.rows, x, y).is_none()
+        });
     if let Some(at) = cell {
         Hit::Tray(at)
     } else if let Some(at) = hit_row(hwnd, bar, &layout.rows, x, y) {

@@ -427,7 +427,7 @@ fn on_icon_query(data: &[u8]) -> Option<isize> {
             .filter(|i| i.icon.is_some())
             .position(|i| i.key == key)
     })?;
-    let rect = bar::tray_icon_screen_rect(current_config().tray.bar, at)?;
+    let rect = bar::tray_icon_screen_rect(icons_bar(), at)?;
     let (x, y) = match query.message {
         1 => (rect.left, rect.top),
         2 => (rect.right, rect.bottom),
@@ -450,7 +450,7 @@ fn next_icon_id() -> u64 {
 /// the widgets); none for other bars.
 pub fn tray_views(bar_index: usize, hovered: Option<usize>) -> Vec<TrayView> {
     let config = current_config();
-    if config.tray.bar != bar_index {
+    if icons_bar() != bar_index {
         return Vec::new();
     }
     let mut icons: Vec<Arc<Icon>> = Vec::new();
@@ -466,6 +466,12 @@ pub fn tray_views(bar_index: usize, hovered: Option<usize>) -> Vec<TrayView> {
             hovered: hovered == Some(at),
         })
         .collect()
+}
+
+/// The bar with the notification area: where its widget is, else as configured.
+pub fn icons_bar() -> usize {
+    let tray = current_config().tray.bar;
+    widgets::tray_row_bar(tray).unwrap_or(tray)
 }
 
 /// The widgets the bar with this config index shows on the bar itself; `hovered` is the cell the
@@ -492,7 +498,7 @@ pub fn widget_views(
 pub fn bar_cells(index: usize) -> Vec<usize> {
     let tray = current_config().tray.bar;
     let first = first_slot_cell();
-    let mut cells: Vec<usize> = if index == tray {
+    let mut cells: Vec<usize> = if index == icons_bar() {
         (0..first).collect()
     } else {
         Vec::new()
@@ -789,7 +795,8 @@ pub fn widget_menu(hwnd: HWND, at: usize) {
         start_context_menu(hwnd);
         return;
     }
-    if widget_at(at) == Some(jtb_core::containers::CLOCK) {
+    use jtb_core::containers::{CLOCK, TASKS, TRAY};
+    if matches!(widget_at(at), Some(CLOCK | TASKS | TRAY)) {
         bar_menu(hwnd);
         return;
     }
