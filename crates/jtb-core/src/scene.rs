@@ -760,16 +760,20 @@ fn draw_panel(
             top,
             bottom: top + line,
         };
-        labels.push(text(rect, words, Align::Left, 1.0));
+        let wide = words.chars().count() as f32 * DIGIT_EM * FONT_PX * scale;
+        let shrunk = ((rect.right - rect.left) / wide.max(1.0)).clamp(HOUR_FONT, 1.0);
+        labels.push(text(rect, words, Align::Left, shrunk));
     }
     let hours_top = top + size + widget::GAP * scale;
-    let column = (right - left) / panel.face.hours.len().max(5) as f32;
+    let fits = ((right - left) / (widget::MIN_HOUR_WIDTH * scale)) as usize;
+    let shown = fits.clamp(1, 5);
+    let column = (right - left) / shown as f32;
     let shrunk = |words: &str| {
         let wide = words.chars().count() as f32 * DIGIT_EM * FONT_PX * scale;
         (column / wide.max(1.0)).min(HOUR_FONT)
     };
     let hours = panel.face.hours.iter().zip(&panel.icons);
-    for (i, (hour, icon)) in hours.enumerate() {
+    for (i, (hour, icon)) in hours.take(shown).enumerate() {
         let left = left + i as f32 * column;
         let right = left + column;
         let row = |top: f32| Rect {
@@ -1805,6 +1809,15 @@ mod tests {
                 assert!(scene.labels.iter().all(|l| l.marquee.is_none()));
             }
         }
+    }
+
+    #[test]
+    fn a_narrow_side_bar_keeps_the_weather_panel_with_fewer_hours() {
+        let wide = weather_scene(Edge::Right, 190.0, 1.0, &[weather_view(1)]);
+        let narrow = weather_scene(Edge::Left, 120.0, 1.0, &[weather_view(1)]);
+        assert_eq!(narrow.panels.len(), wide.panels.len());
+        assert!(narrow.icons.len() > 1 && narrow.icons.len() < wide.icons.len());
+        assert!(narrow.labels.iter().all(|l| l.rect.right <= 120.0));
     }
 
     #[test]
