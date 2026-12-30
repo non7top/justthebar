@@ -14,7 +14,7 @@ use jtb_core::scene::{
     build_scene_with_widgets, hot_tint, start_art_size, widget_plan, ButtonView, Color, Drag, Rect,
     StartView, HOT_PLAIN,
 };
-use jtb_core::scroll::TitleScroller;
+use jtb_core::scroll::{marquee_offset, TitleScroller, MARQUEE_GAP_PX, MARQUEE_SPEED_PX};
 use jtb_core::tray::{Mouse, Side};
 use jtb_core::Edge;
 use jtb_ui::{D2dRenderer, D3dRenderer, Renderer};
@@ -117,6 +117,8 @@ struct BarWindow {
     close_press: Option<usize>,
     title_scroll: TitleScroll,
     scroller: TitleScroller,
+    /// The texts going round and since when; none while every one fits.
+    marquee: Option<(String, std::time::Instant)>,
     scroll_timer: bool,
     scroll_last_tick: Option<std::time::Instant>,
     drag_springs: DragSprings,
@@ -252,6 +254,7 @@ pub fn build(planned: Vec<Planned>, flush: bool, config: &Config) {
                 close_press: None,
                 title_scroll: config.tasks.title_scroll,
                 scroller: TitleScroller::default(),
+                marquee: None,
                 scroll_timer: false,
                 scroll_last_tick: None,
                 drag_springs: DragSprings::default(),
@@ -1146,6 +1149,25 @@ fn paint(hwnd: HWND, bar: AppBar) {
         let bounds = row_rect(bar.edge(), *row, view.child, scale);
         scene.hot_track(bounds, at, tint.unwrap_or(HOT_PLAIN), scale);
     }
+    if tray_hover.is_some() && !dragging {
+        let at =
+            BARS.with_borrow(|bars| bars.iter().find(|b| b.hwnd == hwnd).and_then(|b| b.pointer));
+        let under = at.and_then(|(x, y)| {
+            let holds = |p: &&Rect| x >= p.left && x < p.right && y >= p.top && y < p.bottom;
+            scene.panels.iter().find(holds).copied()
+        });
+        if let Some(panel) = under {
+            // Colored by the icon or cover on it, as a task button is by its icon.
+            let inside = |r: &Rect| r.left >= panel.left && r.right <= panel.right;
+            let level = |r: &Rect| r.top >= panel.top && r.bottom <= panel.bottom;
+            let icon = scene
+                .icons
+                .iter()
+                .find(|i| inside(&i.rect) && level(&i.rect));
+            let tint = icon.map_or(HOT_PLAIN, |i| hot_tint(&i.icon));
+            scene.hot_track(panel, at, tint, scale);
+        }
+    }
     let mut timer_edge = None;
     with_renderer(hwnd, |r| {
         let mut overflows = Vec::new();
@@ -1157,9 +1179,37 @@ fn paint(hwnd: HWND, bar: AppBar) {
             let box_w = (label.rect.right - label.rect.left).max(0.0);
             overflows.push((label_idx, button_idx, (text_w - box_w).max(0.0)));
         }
+        let mut round = Vec::new();
+        for (label_idx, label) in scene.labels.iter().enumerate() {
+            if label.marquee.is_none() {
+                continue;
+            }
+            let text_w = r.measure_text_width(scene.font_px * label.font_scale, &label.text)?;
+            if text_w > label.rect.right - label.rect.left {
+                round.push((label_idx, text_w + MARQUEE_GAP_PX * scale));
+            }
+        }
         timer_edge = BARS.with_borrow_mut(|bars| {
             let bar = bars.iter_mut().find(|b| b.hwnd == hwnd)?;
             bar.scroller.truncate(button_count);
+            let texts: Vec<&str> = round
+                .iter()
+                .map(|&(i, _)| scene.labels[i].text.as_str())
+                .collect();
+            let texts = texts.join("\n");
+            bar.marquee = match bar.marquee.take() {
+                _ if round.is_empty() => None,
+                Some(old) if old.0 == texts => Some(old),
+                _ => Some((texts, std::time::Instant::now())),
+            };
+            if let Some((_, since)) = &bar.marquee {
+                let secs = since.elapsed().as_secs_f32();
+                for &(i, period) in &round {
+                    scene.labels[i].scroll_x =
+                        marquee_offset(secs, period, MARQUEE_SPEED_PX * scale);
+                    scene.labels[i].marquee = Some(period);
+                }
+            }
             for (label_idx, button_idx, overflow) in overflows {
                 let offset = bar.scroller.sync_button(
                     button_idx,
@@ -1170,7 +1220,8 @@ fn paint(hwnd: HWND, bar: AppBar) {
                 );
                 scene.labels[label_idx].scroll_x = offset;
             }
-            let want = bar.scroller.needs_timer(bar.title_scroll, bar.hover);
+            let want =
+                bar.marquee.is_some() || bar.scroller.needs_timer(bar.title_scroll, bar.hover);
             if want && !bar.scroll_timer {
                 bar.scroll_timer = true;
                 bar.scroll_last_tick = Some(std::time::Instant::now());
@@ -1257,8 +1308,9 @@ fn scroll_tick(hwnd: HWND) {
             .scroll_last_tick
             .replace(now)
             .map_or(0.0, |prev| now.duration_since(prev).as_secs_f32().min(0.25));
-        let changed = bar.scroller.tick(dt, bar.title_scroll, bar.hover, scale);
-        let stop = !bar.scroller.needs_timer(bar.title_scroll, bar.hover);
+        let moved = bar.scroller.tick(dt, bar.title_scroll, bar.hover, scale);
+        let changed = moved || bar.marquee.is_some();
+        let stop = bar.marquee.is_none() && !bar.scroller.needs_timer(bar.title_scroll, bar.hover);
         if stop {
             bar.scroll_timer = false;
             bar.scroll_last_tick = None;
@@ -2239,7 +2291,7 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                     } else if moved {
                         follow_preview(hwnd, bar, button);
                     }
-                    follow_pointer(hwnd, button, lparam);
+                    follow_pointer(hwnd, button.or(tray), lparam);
                     set_close_hot(hwnd, close_hit(hwnd, bar, lparam).is_some());
                     crate::tray_hover_events(before, tray);
                     if before != tray {

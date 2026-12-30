@@ -754,6 +754,10 @@ pub fn widget_menu(hwnd: HWND, at: usize) {
     if editing() {
         return;
     }
+    if widget_at(at) == Some("media") {
+        media_menu(hwnd);
+        return;
+    }
     let Some(path) = config_file() else {
         return;
     };
@@ -770,6 +774,24 @@ pub fn widget_menu(hwnd: HWND, at: usize) {
         .unwrap_or_default();
     if widgetconfig::open(widget, &root) {
         editor::open();
+    }
+}
+
+fn media_menu(hwnd: HWND) {
+    use jtb_win::media::Command;
+    let items = [
+        ("Previous", true),
+        ("Play or pause", true),
+        ("Next", true),
+        ("-", false),
+        ("Edit widgets", true),
+    ];
+    match shell::popup_menu(hwnd, &items) {
+        Some(0) => jtb_win::media::send(Command::Previous),
+        Some(1) => jtb_win::media::send(Command::Toggle),
+        Some(2) => jtb_win::media::send(Command::Next),
+        Some(4) => editor::open(),
+        _ => {}
     }
 }
 

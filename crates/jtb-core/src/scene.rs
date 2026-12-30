@@ -64,6 +64,9 @@ pub struct Label {
     pub font_scale: f32,
     /// Horizontal scroll offset in physical pixels when the text overflows `rect`.
     pub scroll_x: f32,
+    /// Set for text that goes round when it does not fit: the pixels between the starts of its
+    /// two copies, zero until it was measured.
+    pub marquee: Option<f32>,
     /// Button index for task/header labels eligible for title scrolling.
     pub button: Option<usize>,
     /// Fades the text as a whole: `color.a` does not reach the colored glyphs of emoji.
@@ -231,6 +234,8 @@ pub struct Scene {
     pub edge_line: Option<f32>,
     /// Set on a bar, whose buttons stand out from it; the width of the lines of their edges.
     pub bevel: Option<f32>,
+    /// The bordered panels behind listed widgets, which glass shines on.
+    pub panels: Vec<Rect>,
 }
 
 /// The Win7 light on the button under the pointer: a glow that follows it, a gloss and a rim.
@@ -395,9 +400,47 @@ impl Scene {
             color: white(0.35),
             round: None,
         });
+        for &panel in &self.panels {
+            let half = ((panel.top + panel.bottom) / 2.0).round();
+            glass.push(Fill {
+                rect: Rect {
+                    bottom: half,
+                    ..panel
+                },
+                color: white(PANEL_SHEEN),
+                round: None,
+            });
+        }
         // First, so that buttons and icons are drawn over the glass.
         self.fills.splice(0..0, glass);
     }
+}
+
+/// A widget panel's face, and the gloss glass adds on its upper half.
+const PANEL_FILL: f32 = 0.10;
+const PANEL_HOVERED: f32 = 0.17;
+const PANEL_SHEEN: f32 = 0.12;
+
+/// The top, bottom, left and right lines inside `rect`.
+fn edges(rect: Rect, line: f32) -> [Rect; 4] {
+    [
+        Rect {
+            bottom: rect.top + line,
+            ..rect
+        },
+        Rect {
+            top: rect.bottom - line,
+            ..rect
+        },
+        Rect {
+            right: rect.left + line,
+            ..rect
+        },
+        Rect {
+            left: rect.right - line,
+            ..rect
+        },
+    ]
 }
 
 /// How faint a minimized window's icon and title are drawn.
@@ -564,11 +607,13 @@ pub fn build_scene_with_widgets(
             align: line.align,
             font_scale: 1.0,
             scroll_x: 0.0,
+            marquee: None,
             opacity: 1.0,
             button: None,
         })
         .collect();
     let plan = widget_plan(edge, width, scale, widgets);
+    let mut panels = Vec::new();
     let layout = bar_layout_with_plan(
         edge,
         width,
@@ -598,6 +643,25 @@ pub fn build_scene_with_widgets(
     let first_widget = layout.tray.len().saturating_sub(widgets.len());
     for (at, (cell, view)) in layout.tray[first_widget..].iter().zip(widgets).enumerate() {
         let tier = plan.tiers.get(at).copied().unwrap_or(plan.tier);
+        // A rounded face like a task button's, so that it gets the same edges and hover glow.
+        if view.listed && view.row.is_some() {
+            panels.push(*cell);
+            fills.push(Fill {
+                rect: *cell,
+                color: Color {
+                    a: if view.hovered {
+                        PANEL_HOVERED
+                    } else {
+                        PANEL_FILL
+                    },
+                    ..white
+                },
+                round: Some(Round {
+                    bounds: *cell,
+                    radius: BUTTON_RADIUS * scale,
+                }),
+            });
+        }
         if view.outlined {
             fills.push(Fill {
                 rect: *cell,
@@ -615,32 +679,14 @@ pub fn build_scene_with_widgets(
                 },
                 round: None,
             });
-            let line = 2.0 * scale;
-            for rect in [
-                Rect {
-                    bottom: cell.top + line,
-                    ..*cell
-                },
-                Rect {
-                    top: cell.bottom - line,
-                    ..*cell
-                },
-                Rect {
-                    right: cell.left + line,
-                    ..*cell
-                },
-                Rect {
-                    left: cell.right - line,
-                    ..*cell
-                },
-            ] {
+            for rect in edges(*cell, 2.0 * scale) {
                 fills.push(Fill {
                     rect,
                     color: DROP_MARK,
                     round: None,
                 });
             }
-        } else if view.hovered {
+        } else if view.hovered && !(view.listed && view.row.is_some()) {
             fills.push(Fill {
                 rect: *cell,
                 color: Color { a: 0.22, ..white },
@@ -669,6 +715,7 @@ pub fn build_scene_with_widgets(
                     align: Align::Center,
                     font_scale: factor,
                     scroll_x: 0.0,
+                    marquee: None,
                     opacity: 1.0,
                     button: None,
                 });
@@ -676,12 +723,17 @@ pub fn build_scene_with_widgets(
             continue;
         };
         if view.listed && tier != WidgetTier::GlyphOnly {
-            let size = widget::ICON * scale;
+            let size = (view.icon_size * scale).min(cell.bottom - cell.top);
             let line = widget::LABEL_LINE * scale;
             let lines = if view.detail.is_empty() { 1.0 } else { 2.0 };
             let left = cell.left + widget::PAD * scale;
             let top = (cell.top + cell.bottom - lines * line) / 2.0;
-            let icon_top = top + (line - size) / 2.0;
+            // A picture larger than a line stands beside both.
+            let icon_top = if size > line {
+                (cell.top + cell.bottom - size) / 2.0
+            } else {
+                top + (line - size) / 2.0
+            };
             icons.push(IconDraw {
                 rect: Rect {
                     left,
@@ -708,6 +760,7 @@ pub fn build_scene_with_widgets(
                     align: Align::Left,
                     font_scale: 1.0,
                     scroll_x: 0.0,
+                    marquee: Some(0.0),
                     opacity: 1.0,
                     button: None,
                 });
@@ -768,6 +821,7 @@ pub fn build_scene_with_widgets(
                     align: Align::Center,
                     font_scale: OVERLAY_FONT * factor,
                     scroll_x: 0.0,
+                    marquee: None,
                     opacity: 1.0,
                     button: None,
                 });
@@ -779,6 +833,7 @@ pub fn build_scene_with_widgets(
                 align: Align::Center,
                 font_scale: OVERLAY_FONT * factor,
                 scroll_x: 0.0,
+                marquee: None,
                 opacity: 1.0,
                 button: None,
             });
@@ -795,6 +850,7 @@ pub fn build_scene_with_widgets(
                 align: Align::Left,
                 font_scale: factor,
                 scroll_x: 0.0,
+                marquee: None,
                 opacity: 1.0,
                 button: None,
             }),
@@ -808,6 +864,7 @@ pub fn build_scene_with_widgets(
                 align: Align::Center,
                 font_scale: 1.0,
                 scroll_x: 0.0,
+                marquee: None,
                 opacity: 1.0,
                 button: None,
             }),
@@ -1073,6 +1130,7 @@ pub fn build_scene_with_widgets(
             align: Align::Left,
             font_scale: 1.0,
             scroll_x: 0.0,
+            marquee: None,
             opacity: 1.0,
             button: button.start.is_none().then_some(i),
         });
@@ -1095,6 +1153,7 @@ pub fn build_scene_with_widgets(
                     align: Align::Center,
                     font_scale: 1.0,
                     scroll_x: 0.0,
+                    marquee: None,
                     opacity: 1.0,
                     button: None,
                 });
@@ -1117,6 +1176,7 @@ pub fn build_scene_with_widgets(
         hot: None,
         edge_line: None,
         bevel: (style == ButtonStyle::Raised).then(|| scale.round().max(1.0)),
+        panels,
     }
 }
 

@@ -11,7 +11,7 @@ use jtb_core::scene::WidgetView;
 use jtb_core::settings::{Kind, OptionSpec};
 use jtb_core::widget::{self, WidgetState};
 use jtb_core::widgeticon;
-use jtb_win::{glyph, system};
+use jtb_win::{glyph, media, system};
 
 const SYMBOL_FONT: &str = "Segoe MDL2 Assets";
 const TEXT_FONT: &str = "Segoe UI Semibold";
@@ -57,6 +57,10 @@ pub trait Widget {
     /// A tooltip read when it is shown, for what is too costly or gated to read on every poll; none
     /// uses the one in the state.
     fn tooltip(&mut self) -> Option<String> {
+        None
+    }
+    /// A picture that takes the place of the glyph.
+    fn picture(&mut self) -> Option<Arc<Icon>> {
         None
     }
     /// A left click on the widget.
@@ -346,6 +350,49 @@ fn open_vpn() {
     }
 }
 
+#[derive(Default)]
+struct Media {
+    /// The cover last seen, with the icon made of it.
+    cover: Option<(Arc<Vec<u8>>, Arc<Icon>)>,
+}
+
+impl Widget for Media {
+    fn name(&self) -> &'static str {
+        "media"
+    }
+
+    fn title(&self) -> &'static str {
+        "Now playing"
+    }
+
+    fn state(&mut self) -> Option<WidgetState> {
+        let playing = media::playing();
+        let art = playing.as_ref().and_then(|p| p.art.clone());
+        self.cover = art.map(|art| match self.cover.take() {
+            Some((old, icon)) if Arc::ptr_eq(&old, &art) => (old, icon),
+            _ => {
+                let icon = Arc::new(Icon {
+                    id: crate::next_icon_id(),
+                    width: media::ART,
+                    height: media::ART,
+                    bgra: art.to_vec(),
+                });
+                (art, icon)
+            }
+        });
+        playing.map(|p| widget::media_state(&p.title, &p.artist, p.paused))
+    }
+
+    fn picture(&mut self) -> Option<Arc<Icon>> {
+        self.cover.as_ref().map(|(_, icon)| Arc::clone(icon))
+    }
+
+    fn click(&mut self) -> Option<Action> {
+        media::send(media::Command::Toggle);
+        None
+    }
+}
+
 /// The widget of an empty container cell.
 struct Empty;
 
@@ -371,6 +418,7 @@ pub fn create(name: &str) -> Option<Box<dyn Widget>> {
         "language" => Some(Box::new(Language)),
         "vpn" => Some(Box::new(Vpn::default())),
         "exit-flag" => Some(Box::new(ExitFlag::default())),
+        "media" => Some(Box::new(Media::default())),
         _ => None,
     }
 }
@@ -382,6 +430,8 @@ struct Shown {
     label: Option<Arc<Icon>>,
     /// Width of the label on the bar in pixels at 100% scale; zero without a label.
     label_width: f32,
+    /// The id of the widget's own picture, when that is the symbol.
+    picture: Option<u64>,
 }
 
 struct Cell {
@@ -424,7 +474,7 @@ fn centering_glyph(symbol: &str) -> &str {
     }
 }
 
-fn show(state: WidgetState) -> Shown {
+fn show(state: WidgetState, picture: Option<Arc<Icon>>) -> Shown {
     let symbol = match &state.icon {
         Some(icon) => {
             let bitmap = widgeticon::render(icon);
@@ -449,7 +499,8 @@ fn show(state: WidgetState) -> Shown {
         .map(|text| glyph::text_width(BAR_FONT, text, BAR_FONT_PX) as f32)
         .fold(0.0, f32::max);
     Shown {
-        symbol,
+        picture: picture.as_ref().map(|icon| icon.id),
+        symbol: picture.or(symbol),
         label: draw(
             TEXT_FONT,
             &state.label,
@@ -505,12 +556,29 @@ pub fn in_tray() -> usize {
     })
 }
 
-/// The slots of the rows on bar `index`; `tray` is the bar rows without one are on.
+/// The slots of the rows on bar `index`; `tray` is the bar rows without one are on. A row whose
+/// widgets all have nothing to show is left out unless widgets are being arranged.
 pub fn bar_slots(index: usize, tray: usize) -> Vec<usize> {
-    SLOTS.with_borrow(|slots| {
-        (0..slots.len())
-            .filter(|&i| slots[i].2.unwrap_or(tray) == index)
-            .collect()
+    let arranging = EDITING.get() || OUTLINED.get();
+    CELLS.with_borrow(|cells| {
+        SLOTS.with_borrow(|slots| {
+            let cells: Vec<&Cell> = cells
+                .iter()
+                .filter(|c| c.place == WidgetPlace::Bar)
+                .collect();
+            let idle = |row: usize| {
+                let mut widgets = cells
+                    .iter()
+                    .zip(slots)
+                    .filter(|(cell, slot)| slot.0 == row && !cell.widget.name().is_empty())
+                    .peekable();
+                widgets.peek().is_some() && widgets.all(|(cell, _)| cell.shown.is_none())
+            };
+            (0..slots.len())
+                .filter(|&i| slots[i].2.unwrap_or(tray) == index)
+                .filter(|&i| arranging || !idle(slots[i].0))
+                .collect()
+        })
     })
 }
 
@@ -566,8 +634,11 @@ fn refresh_where(wanted: impl Fn(&dyn Widget) -> bool) -> bool {
                 continue;
             }
             let state = cell.widget.state();
+            let picture = cell.widget.picture();
             let same = match (&state, &cell.shown) {
-                (Some(new), Some(old)) => *new == old.state,
+                (Some(new), Some(old)) => {
+                    *new == old.state && picture.as_ref().map(|icon| icon.id) == old.picture
+                }
                 (None, None) => true,
                 _ => false,
             };
@@ -576,7 +647,11 @@ fn refresh_where(wanted: impl Fn(&dyn Widget) -> bool) -> bool {
             }
             changed = true;
             let tooltip = cell.shown.as_ref().map(|s| s.state.tooltip.clone());
-            cell.shown = state.map(show);
+            cell.shown = state.map(|state| show(state, picture));
+            // What plays is nobody's business in the log.
+            if cell.widget.name() == "media" {
+                continue;
+            }
             // A blink changes only the picture.
             if tooltip == cell.shown.as_ref().map(|s| s.state.tooltip.clone()) {
                 continue;
@@ -649,8 +724,17 @@ pub fn bar_views(shown: &[usize], hovered: Option<usize>) -> Vec<WidgetView> {
                         row,
                         outlined,
                         target: TARGETS.with_borrow(|t| t.contains(&slot)),
-                        sizes: widget::sizes(&shown.state, shown.label_width),
-                        icon_size: shown.state.icon_size(),
+                        sizes: {
+                            let mut sizes = widget::sizes(&shown.state, shown.label_width);
+                            if shown.picture.is_some() {
+                                sizes.side += widget::COVER - widget::ICON;
+                            }
+                            sizes
+                        },
+                        icon_size: match shown.picture {
+                            Some(_) => widget::COVER,
+                            None => shown.state.icon_size(),
+                        },
                         icon_aspect: shown.state.icon_aspect(),
                         label_on_icon: shown.state.label_on_icon(),
                         listed: shown.state.listed(),

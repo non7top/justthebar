@@ -9,6 +9,9 @@ jtb-core = { path = "../jtb-core" }
 # The `implement` macro of `windows` expands to paths in this crate.
 windows-core = "0.101"
 windows = { workspace = true, features = [
+    "Graphics_Imaging",
+    "Media_Control",
+    "Storage_Streams",
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
     "Win32_Globalization",

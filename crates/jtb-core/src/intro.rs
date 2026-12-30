@@ -392,6 +392,7 @@ mod tests {
             hot: None,
             edge_line: None,
             bevel: None,
+            panels: Vec::new(),
         };
         (scene, buttons)
     }
@@ -416,6 +417,7 @@ mod tests {
             align: crate::clock::Align::Left,
             font_scale: 1.0,
             scroll_x: 0.0,
+            marquee: None,
             opacity: 1.0,
             button: Some(0),
         });
@@ -434,6 +436,7 @@ mod tests {
             align: crate::clock::Align::Center,
             font_scale: 1.0,
             scroll_x: 0.0,
+            marquee: None,
             opacity: 1.0,
             button: None,
         });
