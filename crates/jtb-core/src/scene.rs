@@ -3,8 +3,8 @@ use std::sync::Arc;
 use crate::activity::ActivityState;
 use crate::buttons::{
     bar_layout_with_plan, bare_title_left, clock_rect_sized, close_rect, default_clock_extent,
-    icon_rect, plan_widgets, row_rect, stripe_split, title_left, tray_icon_rect, without_close,
-    WidgetTier,
+    icon_rect, plan_widgets_with_lines, row_rect, stripe_split, title_left, tray_icon_rect,
+    without_close, WidgetTier,
 };
 use crate::clock::{self, Align, Line, Time};
 use crate::config::ButtonStyle;
@@ -152,6 +152,8 @@ pub struct WidgetView {
     pub symbol: Option<Arc<Icon>>,
     /// Text next to or under the icon (or alone).
     pub label: String,
+    /// A second line under the label; when set, the widget takes a row of its own.
+    pub detail: String,
     /// How long the widget is along the bar in each layout, in pixels at 100% scale.
     pub sizes: WidgetSizes,
     /// Height of the icon in pixels at 100% scale, and its width over its height.
@@ -513,7 +515,8 @@ pub fn build_scene_with_widgets(
         })
         .collect();
     let sizes: Vec<[f32; 3]> = widgets.iter().map(|w| w.sizes.array()).collect();
-    let plan = plan_widgets(edge, width, scale, &sizes);
+    let lines: Vec<bool> = widgets.iter().map(|w| !w.detail.is_empty()).collect();
+    let plan = plan_widgets_with_lines(edge, width, scale, &sizes, &lines);
     let layout = bar_layout_with_plan(
         edge,
         width,
@@ -573,6 +576,44 @@ pub fn build_scene_with_widgets(
             }
             continue;
         };
+        if !view.detail.is_empty() {
+            let size = widget::ICON * scale;
+            let left = cell.left + widget::PAD * scale;
+            let top = (cell.top + cell.bottom - size) / 2.0;
+            icons.push(IconDraw {
+                rect: Rect {
+                    left,
+                    top,
+                    right: left + size,
+                    bottom: top + size,
+                },
+                icon: Arc::clone(symbol),
+                opacity: 1.0,
+            });
+            let text_left = left + size + widget::GAP * scale;
+            let half = (cell.top + cell.bottom) / 2.0;
+            for (text, top, bottom) in [
+                (&view.label, cell.top, half),
+                (&view.detail, half, cell.bottom),
+            ] {
+                labels.push(Label {
+                    rect: Rect {
+                        left: text_left,
+                        right: cell.right,
+                        top,
+                        bottom,
+                    },
+                    text: text.clone(),
+                    color: white,
+                    align: Align::Left,
+                    font_scale: 1.0,
+                    scroll_x: 0.0,
+                    opacity: 1.0,
+                    button: None,
+                });
+            }
+            continue;
+        }
         let size = view.icon_size * scale * factor;
         let icon_width = size * view.icon_aspect;
         let middle = (cell.top + cell.bottom - size) / 2.0;

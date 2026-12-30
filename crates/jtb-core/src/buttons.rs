@@ -1,6 +1,6 @@
 use crate::config::ButtonStyle;
 use crate::scene::Rect;
-use crate::widget::{SIDE_THICK, STACKED_THICK};
+use crate::widget::{LINE_THICK, SIDE_THICK, STACKED_THICK};
 use crate::Edge;
 
 const CLOCK_LONG: f32 = 80.0;
@@ -232,6 +232,8 @@ pub struct WidgetPlan {
     pub lengths: Vec<f32>,
     pub thick: f32,
     pub factor: f32,
+    /// Which widgets take a row of their own on a side bar; empty when none does.
+    pub lines: Vec<bool>,
 }
 
 /// Picks the tier from each widget's `[side by side, stacked, icon only]` lengths: side by side
@@ -245,6 +247,7 @@ pub fn plan_widgets(edge: Edge, width: f32, scale: f32, sizes: &[[f32; 3]]) -> W
             lengths: pick(0),
             thick: SIDE_THICK,
             factor: 1.0,
+            lines: Vec::new(),
         };
     }
     let room = (width - 2.0 * PAD * scale).max(0.0);
@@ -259,6 +262,7 @@ pub fn plan_widgets(edge: Edge, width: f32, scale: f32, sizes: &[[f32; 3]]) -> W
             lengths: side.iter().map(|len| len * factor).collect(),
             thick: SIDE_THICK * factor,
             factor,
+            lines: Vec::new(),
         };
     }
     let stacked = pick(1);
@@ -268,6 +272,7 @@ pub fn plan_widgets(edge: Edge, width: f32, scale: f32, sizes: &[[f32; 3]]) -> W
             lengths: stacked,
             thick: STACKED_THICK,
             factor: 1.0,
+            lines: Vec::new(),
         };
     }
     WidgetPlan {
@@ -275,7 +280,35 @@ pub fn plan_widgets(edge: Edge, width: f32, scale: f32, sizes: &[[f32; 3]]) -> W
         lengths: pick(2),
         thick: SIDE_THICK,
         factor: 1.0,
+        lines: Vec::new(),
     }
+}
+
+/// `plan_widgets` where those marked in `lines` take a full row on a side bar and do not count
+/// towards how the others fit.
+pub fn plan_widgets_with_lines(
+    edge: Edge,
+    width: f32,
+    scale: f32,
+    sizes: &[[f32; 3]],
+    lines: &[bool],
+) -> WidgetPlan {
+    if edge.is_horizontal() || !lines.contains(&true) {
+        return plan_widgets(edge, width, scale, sizes);
+    }
+    let rest: Vec<[f32; 3]> = sizes
+        .iter()
+        .zip(lines)
+        .filter(|(_, line)| !**line)
+        .map(|(size, _)| *size)
+        .collect();
+    let mut plan = plan_widgets(edge, width, scale, &rest);
+    for (at, _) in lines.iter().enumerate().filter(|(_, line)| **line) {
+        // The whole width: the layout clamps it to the room of a row.
+        plan.lengths.insert(at, width / scale);
+    }
+    plan.lines = lines.to_vec();
+    plan
 }
 
 /// Lays out `buttons` rows and `tray` icon cells. The cells sit at the end of the bar before the
@@ -322,6 +355,7 @@ pub fn bar_layout_with_widgets(
         lengths: widgets.to_vec(),
         thick: SIDE_THICK,
         factor: 1.0,
+        lines: Vec::new(),
     };
     bar_layout_with_plan(
         edge,
@@ -382,26 +416,26 @@ pub fn bar_layout_with_plan(
         } else {
             let each = plan.thick * scale;
             let room = (width - 2.0 * pad).max(0.0);
-            let mut rows: Vec<Vec<f32>> = Vec::new();
+            let mut rows: Vec<(f32, Vec<f32>)> = Vec::new();
             let mut used = 0.0;
-            for len in widgets {
+            for (at, len) in widgets.iter().enumerate() {
+                let line = plan.lines.get(at) == Some(&true);
+                let thick = if line { LINE_THICK * scale } else { each };
                 let length = (len * scale).min(room);
                 match rows.last_mut() {
-                    Some(row) if used + gap + length <= room => {
+                    Some((t, row)) if *t == thick && used + gap + length <= room => {
                         row.push(length);
                         used += gap + length;
                     }
                     _ => {
-                        rows.push(vec![length]);
+                        rows.push((thick, vec![length]));
                         used = length;
                     }
                 }
             }
-            let row_count = rows.len() as f32;
-            let block = row_count * each + (row_count - 1.0) * gap;
-            let first_top = (clock.top - extent - pad - block).max(0.0);
-            for (i, row) in rows.iter().enumerate() {
-                let top = first_top + i as f32 * (each + gap);
+            let block = rows.iter().map(|(t, _)| t + gap).sum::<f32>() - gap;
+            let mut top = (clock.top - extent - pad - block).max(0.0);
+            for (thick, row) in &rows {
                 let used: f32 = row.iter().sum::<f32>() + gap * (row.len() as f32 - 1.0);
                 let extra = (room - used).max(0.0) / row.len() as f32;
                 let mut left = pad;
@@ -411,10 +445,11 @@ pub fn bar_layout_with_plan(
                         left,
                         top,
                         right,
-                        bottom: top + each,
+                        bottom: top + thick,
                     });
                     left = right + gap;
                 }
+                top += thick + gap;
             }
             reserved += block + pad;
         }
