@@ -7,6 +7,7 @@ pub mod fullscreen;
 pub mod glass;
 pub mod glyph;
 pub mod hookdll;
+pub mod http;
 pub mod langmenu;
 pub mod menuhost;
 pub mod monitors;

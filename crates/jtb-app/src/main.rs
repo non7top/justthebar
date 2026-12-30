@@ -2,9 +2,11 @@
 
 mod about;
 mod bar;
+mod exitip;
 mod preview;
 mod reveal;
 mod settings;
+mod throne;
 mod widgets;
 
 use std::cell::{Cell, RefCell};
@@ -211,6 +213,7 @@ fn load_config(path: &PathBuf) -> std::result::Result<Config, String> {
 
 /// Applies `config`: explorer visibility first, then every bar is rebuilt.
 fn apply(config: &Config, force_hide_explorer: bool) {
+    throne::configure(&config.throne);
     widgets::rebuild(&config.widgets);
     let hide = config.hide_explorer_taskbar || force_hide_explorer;
     let control = CONTROL.get();
