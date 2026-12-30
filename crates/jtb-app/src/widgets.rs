@@ -24,6 +24,8 @@ pub enum Action {
     QuickSettings,
     /// The list of input languages.
     LanguageMenu,
+    /// The VPN client, or the VPN page of Windows settings.
+    Vpn,
 }
 
 pub trait Widget {
@@ -156,12 +158,42 @@ impl Widget for Network {
     }
 }
 
+struct Vpn;
+
+impl Widget for Vpn {
+    fn name(&self) -> &'static str {
+        "vpn"
+    }
+
+    fn state(&mut self) -> Option<WidgetState> {
+        Some(widget::vpn_state(system::vpn().as_deref()))
+    }
+
+    fn click(&mut self) -> Option<Action> {
+        Some(Action::Vpn)
+    }
+}
+
+fn open_vpn() {
+    let client = std::env::var_os("ProgramFiles")
+        .map(|dir| std::path::Path::new(&dir).join(r"OpenVPN Connect\OpenVPNConnect.exe"))
+        .filter(|exe| exe.is_file());
+    let target = match &client {
+        Some(exe) => exe.to_string_lossy().into_owned(),
+        None => "ms-settings:network-vpn".to_string(),
+    };
+    if !jtb_win::tasks::launch(&target, &[]) {
+        crate::log(&format!("widgets: cannot open {target}"));
+    }
+}
+
 fn create(name: &str) -> Option<Box<dyn Widget>> {
     match name {
         "battery" => Some(Box::new(Battery)),
         "volume" => Some(Box::new(Volume::default())),
         "network" => Some(Box::new(Network::default())),
         "language" => Some(Box::new(Language)),
+        "vpn" => Some(Box::new(Vpn)),
         _ => None,
     }
 }
@@ -398,6 +430,7 @@ pub fn click(at: usize) {
                 crate::log(&jtb_win::langmenu::show(&anchor));
             }
         }
+        Some(Action::Vpn) => open_vpn(),
         None => {}
     }
 }

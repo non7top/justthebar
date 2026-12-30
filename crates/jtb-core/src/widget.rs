@@ -212,6 +212,39 @@ pub fn network_state(network: &Network) -> WidgetState {
     }
 }
 
+/// Whether an adapter of this interface type and driver description carries a VPN while it is up.
+pub fn is_vpn_adapter(if_type: u32, description: &str) -> bool {
+    // PPP is what the VPN client built into Windows creates.
+    const PPP: u32 = 23;
+    const DRIVERS: [&str; 8] = [
+        "tap-windows",
+        "openvpn",
+        "wintun",
+        "wireguard",
+        "tailscale",
+        "anyconnect",
+        "fortinet",
+        "vpn",
+    ];
+    let description = description.to_lowercase();
+    if_type == PPP || DRIVERS.iter().any(|driver| description.contains(driver))
+}
+
+/// The VPN glyph, green while connected and grey otherwise; `adapter` names the connected one.
+pub fn vpn_state(adapter: Option<&str>) -> WidgetState {
+    let (tooltip, tint) = match adapter {
+        Some(name) => (format!("VPN: connected ({name})"), [0x6C, 0xCB, 0x5F]),
+        None => ("VPN: not connected".to_string(), [0x8A, 0x8A, 0x8A]),
+    };
+    WidgetState {
+        icon: None,
+        symbol: glyph(0xE705),
+        label: String::new(),
+        tooltip,
+        tint: Some(tint),
+    }
+}
+
 /// The input language indicator: the language code in capitals, two letters such as `EN` (three
 /// for a language that has no two letter code).
 pub fn language_state(iso_code: &str) -> WidgetState {
@@ -289,6 +322,30 @@ mod tests {
             network_state(&Network::Offline).tint,
             Some([0xFF, 0x99, 0xA4])
         );
+    }
+
+    #[test]
+    fn vpn_adapters_are_told_from_the_others() {
+        assert!(is_vpn_adapter(
+            6,
+            "TAP-Windows Adapter V9 for OpenVPN Connect"
+        ));
+        assert!(is_vpn_adapter(53, "OpenVPN Data Channel Offload"));
+        assert!(is_vpn_adapter(53, "WireGuard Tunnel"));
+        assert!(is_vpn_adapter(23, "Work"));
+        assert!(!is_vpn_adapter(6, "Intel(R) Ethernet Connection"));
+        assert!(!is_vpn_adapter(6, "Hyper-V Virtual Ethernet Adapter"));
+        assert!(!is_vpn_adapter(71, "Intel(R) Wi-Fi 6 AX201 160MHz"));
+    }
+
+    #[test]
+    fn vpn_state_says_whether_it_is_connected() {
+        let on = vpn_state(Some("Local Area Connection"));
+        let off = vpn_state(None);
+        assert_eq!(on.tooltip, "VPN: connected (Local Area Connection)");
+        assert_eq!(off.tooltip, "VPN: not connected");
+        assert_eq!(on.symbol, off.symbol);
+        assert_ne!(on.tint, off.tint);
     }
 
     #[test]
