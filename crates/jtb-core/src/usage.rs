@@ -101,6 +101,7 @@ pub fn usage_state(text: &str, now: u64, problem: Option<&str>) -> WidgetState {
         tooltip,
         tint: None,
         clock: None,
+        panel: None,
     }
 }
 

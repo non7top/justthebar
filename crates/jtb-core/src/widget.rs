@@ -3,6 +3,7 @@ use crate::clock;
 use crate::config::{WidgetConfig, WidgetPlace};
 use crate::exitip::Exit;
 use crate::throne;
+use crate::weather;
 use crate::widgeticon::WidgetIcon;
 use serde_json::Value;
 
@@ -23,6 +24,8 @@ pub struct WidgetState {
     pub tint: Option<[u8; 3]>,
     /// Set on the clock widget, which shows these lines instead of an icon and label.
     pub clock: Option<ClockFace>,
+    /// Set on the weather widget, which shows this instead where its cell is large enough.
+    pub panel: Option<weather::Panel>,
 }
 
 /// The clock as a widget: its lines and, in pixels at 100% scale, its length on a top or bottom
@@ -49,6 +52,7 @@ pub fn clock_state(format: &str, time: &clock::Time) -> WidgetState {
             long: clock::extent(format, true) as u32,
             tall: clock::extent(format, false) as u32,
         }),
+        panel: None,
     }
 }
 
@@ -120,6 +124,12 @@ pub const STACKED_THICK: f32 = PAD + ICON + 1.0 + LABEL_LINE + PAD;
 pub const LINE_THICK: f32 = 2.0 * LABEL_LINE + 2.0 * PAD;
 /// The narrowest cell a listed widget's text is shown in; longer lines are cut short.
 pub const MIN_LINES_WIDTH: f32 = 70.0;
+/// The narrowest and, with its two parts, the height of the weather panel on a side bar.
+pub const MIN_PANEL_WIDTH: f32 = 140.0;
+pub const PANEL_THICK: f32 = 2.0 * PAD + 2.0 * LABEL_LINE + GAP + 2.0 * HOUR_LINE + HOUR_ICON;
+/// A line of small text and the icon in an hour's column.
+pub const HOUR_LINE: f32 = 16.0;
+pub const HOUR_ICON: f32 = 24.0;
 
 /// How long a widget is along the bar in each layout: icon and label side by side, the label under
 /// the icon, and the icon alone (a text-only widget keeps its text).
@@ -146,6 +156,7 @@ pub fn start_state() -> WidgetState {
         tooltip: String::new(),
         tint: None,
         clock: None,
+        panel: None,
     }
 }
 
@@ -220,6 +231,7 @@ pub fn memory_state(ram: (u64, u64), vram: Option<(u64, u64)>) -> WidgetState {
         tooltip,
         tint: None,
         clock: None,
+        panel: None,
     }
 }
 
@@ -294,6 +306,7 @@ pub fn battery_state(percent: u8, power: Power) -> WidgetState {
         tooltip: format!("Battery: {percent}%{note}"),
         tint: None,
         clock: None,
+        panel: None,
     }
 }
 
@@ -325,6 +338,7 @@ pub fn volume_state(percent: u8, muted: bool) -> WidgetState {
         tooltip,
         tint: None,
         clock: None,
+        panel: None,
     }
 }
 
@@ -381,6 +395,7 @@ pub fn network_state(network: &Network) -> WidgetState {
         tooltip,
         tint,
         clock: None,
+        panel: None,
     }
 }
 
@@ -448,6 +463,7 @@ fn route_state(
         } else {
             [0x8A, 0x8A, 0x8A]
         }),
+        panel: None,
     }
 }
 
@@ -489,6 +505,7 @@ pub fn exit_state(exit: Option<&Exit>, dim: bool) -> WidgetState {
         ),
         tint: None,
         clock: None,
+        panel: None,
     }
 }
 
@@ -547,6 +564,7 @@ pub fn media_state(title: &str, artist: &str, paused: bool) -> WidgetState {
         tooltip,
         tint: None,
         clock: None,
+        panel: None,
     }
 }
 
@@ -566,6 +584,7 @@ pub fn language_state(iso_code: &str) -> WidgetState {
         detail: String::new(),
         tint: None,
         clock: None,
+        panel: None,
     }
 }
 

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant, SystemTime};
 use jtb_core::config::{WidgetConfig, WidgetPlace};
 use jtb_core::containers::{self, Container};
 use jtb_core::icon::Icon;
-use jtb_core::scene::{StartView, WidgetView};
+use jtb_core::scene::{PanelView, StartView, WidgetView};
 use jtb_core::settings::{Kind, OptionSpec};
 use jtb_core::usage;
 use jtb_core::weather;
@@ -664,6 +664,17 @@ struct Shown {
     picture: Option<u64>,
     hover: Option<Arc<Icon>>,
     start: Option<StartView>,
+    panel: Option<PanelView>,
+}
+
+fn bitmap(icon: &widgeticon::WidgetIcon) -> Arc<Icon> {
+    let bitmap = widgeticon::render(icon);
+    Arc::new(Icon {
+        id: crate::next_icon_id(),
+        width: bitmap.width,
+        height: bitmap.height,
+        bgra: bitmap.bgra,
+    })
 }
 
 struct Cell {
@@ -717,15 +728,7 @@ fn show(
     start: Option<StartView>,
 ) -> Shown {
     let symbol = match &state.icon {
-        Some(icon) => {
-            let bitmap = widgeticon::render(icon);
-            Some(Arc::new(Icon {
-                id: crate::next_icon_id(),
-                width: bitmap.width,
-                height: bitmap.height,
-                bgra: bitmap.bgra,
-            }))
-        }
+        Some(icon) => Some(bitmap(icon)),
         None => draw(
             SYMBOL_FONT,
             &state.symbol,
@@ -754,6 +757,10 @@ fn show(
         ),
         label_width,
         start,
+        panel: state.panel.clone().map(|face| PanelView {
+            icons: face.hours.iter().map(|hour| bitmap(&hour.icon)).collect(),
+            face,
+        }),
         state,
     }
 }
@@ -1024,6 +1031,7 @@ pub fn bar_views(shown: &[usize], hovered: Option<usize>) -> Vec<WidgetView> {
                         hovered,
                         clock: shown.state.clock.clone(),
                         start: shown.start.clone(),
+                        panel: shown.panel.clone(),
                     },
                     // An empty cell lights up only as the target of a drag.
                     None => WidgetView {
@@ -1045,6 +1053,7 @@ pub fn bar_views(shown: &[usize], hovered: Option<usize>) -> Vec<WidgetView> {
                         hovered: hovered && outlined,
                         clock: None,
                         start: None,
+                        panel: None,
                     },
                 }
             })

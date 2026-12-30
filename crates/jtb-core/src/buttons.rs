@@ -1,7 +1,7 @@
 use crate::config::ButtonStyle;
 use crate::scene::Rect;
 use crate::widget::{
-    CELL_GAP as GAP, LINE_THICK, MIN_LINES_WIDTH, PANEL_PAD as PAD, SIDE_THICK, STACKED_THICK,
+    CELL_GAP as GAP, MIN_LINES_WIDTH, PANEL_PAD as PAD, SIDE_THICK, STACKED_THICK,
 };
 use crate::Edge;
 
@@ -232,8 +232,9 @@ pub struct WidgetPlan {
     pub lengths: Vec<f32>,
     pub thick: f32,
     pub factor: f32,
-    /// Which widgets take a row of their own on a side bar; empty when none does.
-    pub lines: Vec<bool>,
+    /// The height of each widget's own row on a side bar, zero for one that shares; empty when
+    /// none has one.
+    pub lines: Vec<f32>,
     /// Containers: each row's thickness on a side bar and its cell count. Empty lays out by
     /// `lengths` alone.
     pub rows: Vec<(f32, usize)>,
@@ -297,26 +298,26 @@ pub fn plan_widgets(edge: Edge, width: f32, scale: f32, sizes: &[[f32; 3]]) -> W
     }
 }
 
-/// `plan_widgets` where those marked in `lines` take a full row on a side bar and do not count
-/// towards how the others fit.
+/// `plan_widgets` where those with a height in `lines` take a full row that high on a side bar and
+/// do not count towards how the others fit.
 pub fn plan_widgets_with_lines(
     edge: Edge,
     width: f32,
     scale: f32,
     sizes: &[[f32; 3]],
-    lines: &[bool],
+    lines: &[f32],
 ) -> WidgetPlan {
-    if edge.is_horizontal() || !lines.contains(&true) {
+    if edge.is_horizontal() || lines.iter().all(|line| *line == 0.0) {
         return plan_widgets(edge, width, scale, sizes);
     }
     let rest: Vec<[f32; 3]> = sizes
         .iter()
         .zip(lines)
-        .filter(|(_, line)| !**line)
+        .filter(|(_, line)| **line == 0.0)
         .map(|(size, _)| *size)
         .collect();
     let mut plan = plan_widgets(edge, width, scale, &rest);
-    for (at, _) in lines.iter().enumerate().filter(|(_, line)| **line) {
+    for (at, _) in lines.iter().enumerate().filter(|(_, line)| **line > 0.0) {
         // The whole width: the layout clamps it to the room of a row.
         plan.lengths.insert(at, width / scale);
     }
@@ -486,8 +487,8 @@ pub fn bar_layout_with_plan(
             }
             let flowed = if plan.rows.is_empty() { widgets } else { &[] };
             for (at, len) in flowed.iter().enumerate() {
-                let line = plan.lines.get(at) == Some(&true);
-                let thick = if line { LINE_THICK * scale } else { each };
+                let line = plan.lines.get(at).copied().filter(|line| *line > 0.0);
+                let thick = line.map_or(each, |line| line * scale);
                 let length = (len * scale).min(room);
                 match rows.last_mut() {
                     Some((t, row)) if *t == thick && used + gap + length <= room => {

@@ -12,6 +12,9 @@ pub const FORECAST_HOST: &str = "api.open-meteo.com";
 
 /// Seconds between fetches when nothing else changes.
 const REFRESH: u64 = 900;
+/// Hours asked for, so that an old reading still has the ones ahead.
+const FETCHED_HOURS: usize = 12;
+const PANEL_HOURS: usize = 5;
 /// A reading older than this is shown faded.
 const STALE: u64 = 3 * REFRESH;
 /// Open-Meteo asks for this wherever its data is shown.
@@ -43,6 +46,36 @@ pub struct Reading {
     /// WMO weather code.
     pub code: u64,
     pub day: bool,
+    /// The place's local time minus UTC, in seconds.
+    pub utc_offset: i64,
+    pub hours: Vec<Hour>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Hour {
+    /// Seconds since 1970.
+    pub at: u64,
+    pub temperature: f64,
+    pub code: u64,
+    pub day: bool,
+}
+
+/// What the widget shows on itself when its cell is large enough.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Panel {
+    /// The temperature and the town.
+    pub title: String,
+    pub feels_like: String,
+    /// The hours ahead, the soonest first.
+    pub hours: Vec<PanelHour>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PanelHour {
+    /// The place's local time, such as `15:00`.
+    pub time: String,
+    pub icon: WidgetIcon,
+    pub temperature: String,
 }
 
 fn place(name: &Value, country: &Value, latitude: f64, longitude: f64) -> Option<Place> {
@@ -120,6 +153,8 @@ pub fn forecast_path(place: &Place, units: Units) -> String {
         "/v1/forecast?latitude={:.2}&longitude={:.2}\
          &current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,is_day\
          &daily=temperature_2m_max,temperature_2m_min&forecast_days=1&timezone=auto\
+         &hourly=temperature_2m,weather_code,is_day&forecast_hours={FETCHED_HOURS}\
+         &timeformat=unixtime\
          &temperature_unit={temperature}&wind_speed_unit={wind}",
         place.latitude, place.longitude
     )
@@ -130,7 +165,28 @@ pub fn parse_forecast(text: &str) -> Option<Reading> {
     let current = root.get("current")?;
     let now = |key: &str| current.get(key)?.as_f64();
     let today = |key: &str| root.get("daily")?.get(key)?.get(0)?.as_f64();
+    let hourly = root.get("hourly")?;
+    let series = |key: &str| hourly.get(key)?.as_array();
+    let (temperatures, codes, days) = (
+        series("temperature_2m")?,
+        series("weather_code")?,
+        series("is_day")?,
+    );
+    let hours = series("time")?
+        .iter()
+        .enumerate()
+        .filter_map(|(i, at)| {
+            Some(Hour {
+                at: at.as_u64()?,
+                temperature: temperatures.get(i)?.as_f64()?,
+                code: codes.get(i)?.as_u64()?,
+                day: days.get(i)?.as_u64()? != 0,
+            })
+        })
+        .collect();
     Some(Reading {
+        utc_offset: root.get("utc_offset_seconds")?.as_i64()?,
+        hours,
         temperature: now("temperature_2m")?,
         feels_like: now("apparent_temperature")?,
         wind: now("wind_speed_10m")?,
@@ -301,16 +357,50 @@ fn age(seconds: u64) -> String {
     }
 }
 
+// Adding zero turns a rounded -0 into 0.
+fn whole(value: f64) -> f64 {
+    value.round() + 0.0
+}
+
+fn short_degrees(value: f64) -> String {
+    format!("{:.0}\u{B0}", whole(value))
+}
+
+fn panel(place: &str, reading: &Reading, stale: bool, now: u64) -> Panel {
+    let town = place.split(", ").next().unwrap_or_default();
+    let hours = reading
+        .hours
+        .iter()
+        .filter(|hour| hour.at > now)
+        .take(PANEL_HOURS)
+        .map(|hour| {
+            let local = (hour.at as i64 + reading.utc_offset).rem_euclid(86400);
+            PanelHour {
+                time: format!("{:02}:{:02}", local / 3600, local / 60 % 60),
+                icon: WidgetIcon::Weather {
+                    sky: condition(hour.code).1,
+                    night: !hour.day,
+                    stale,
+                },
+                temperature: short_degrees(hour.temperature),
+            }
+        })
+        .collect();
+    Panel {
+        title: format!("{} {town}", short_degrees(reading.temperature)),
+        feels_like: format!("Feels like {}", short_degrees(reading.feels_like)),
+        hours,
+    }
+}
+
 /// The widget at `now`, in seconds since 1970.
 pub fn weather_state(view: &View, now: u64) -> WidgetState {
-    let (sky, night, stale, label, mut lines) = match &view.reading {
+    let (sky, night, stale, label, mut lines, panel) = match &view.reading {
         Some((reading, units, at)) => {
             let (scale, speed) = match units {
                 Units::Celsius => ("C", "km/h"),
                 Units::Fahrenheit => ("F", "mph"),
             };
-            // Adding zero turns a rounded -0 into 0.
-            let whole = |value: f64| value.round() + 0.0;
             let degrees = |value: f64| format!("{:.0}\u{B0}{scale}", whole(value));
             let (name, sky) = condition(reading.code);
             let place = view.place.as_deref().unwrap_or_default();
@@ -333,8 +423,9 @@ pub fn weather_state(view: &View, now: u64) -> WidgetState {
             if stale {
                 lines.push(format!("Stale: read {} ago", age(old)));
             }
-            let label = format!("{:.0}\u{B0}", whole(reading.temperature));
-            (sky, !reading.day, stale, label, lines)
+            let label = short_degrees(reading.temperature);
+            let panel = panel(place, reading, stale, now);
+            (sky, !reading.day, stale, label, lines, Some(panel))
         }
         None => {
             let what = match (view.problem, &view.place) {
@@ -343,7 +434,7 @@ pub fn weather_state(view: &View, now: u64) -> WidgetState {
                 (None, None) => "looking for the location".to_string(),
             };
             let line = format!("Weather: {what}");
-            (Sky::Cloudy, false, true, "?".to_string(), vec![line])
+            (Sky::Cloudy, false, true, "?".to_string(), vec![line], None)
         }
     };
     lines.push(CREDIT.to_string());
@@ -355,6 +446,7 @@ pub fn weather_state(view: &View, now: u64) -> WidgetState {
         tooltip: lines.join("\n"),
         tint: None,
         clock: None,
+        panel,
     }
 }
 
@@ -362,7 +454,11 @@ pub fn weather_state(view: &View, now: u64) -> WidgetState {
 mod tests {
     use super::*;
 
-    const FORECAST: &str = r#"{"current":{"temperature_2m":-0.3,"apparent_temperature":-4.6,
+    const FORECAST: &str = r#"{"utc_offset_seconds":10800,
+        "hourly":{"time":[0,3600,7200,10800,14400,18000,21600,25200],
+        "temperature_2m":[1,2,-0.4,4,5,6,7,8],"weather_code":[0,0,0,3,61,71,95,0],
+        "is_day":[1,1,1,1,1,0,0,0]},
+        "current":{"temperature_2m":-0.3,"apparent_temperature":-4.6,
         "weather_code":71,"wind_speed_10m":12.4,"is_day":0},
         "daily":{"temperature_2m_max":[1.6],"temperature_2m_min":[-5.0]}}"#;
 
@@ -413,7 +509,14 @@ mod tests {
         let path = forecast_path(&somewhere("x"), Units::Fahrenheit);
         assert!(path.starts_with("/v1/forecast?latitude=10.00&longitude=20.00&current="));
         assert!(path.ends_with("&temperature_unit=fahrenheit&wind_speed_unit=mph"));
+        assert!(path.contains("&hourly=temperature_2m,weather_code,is_day&forecast_hours=12&"));
+        assert!(path.contains("&timeformat=unixtime&"));
         assert_eq!(parse_forecast(FORECAST).unwrap().code, 71);
+        assert_eq!(parse_forecast(FORECAST).unwrap().hours.len(), 8);
+        let gap = FORECAST.replace("[1,2,-0.4,", "[1,2,null,");
+        assert_eq!(parse_forecast(&gap).unwrap().hours.len(), 7);
+        let bare = FORECAST.replace("\"hourly\"", "\"other\"");
+        assert_eq!(parse_forecast(&bare), None);
         assert_eq!(parse_forecast(r#"{"error":true,"reason":"x"}"#), None);
     }
 
@@ -443,6 +546,30 @@ mod tests {
         assert_eq!(old.icon, icon(true));
         assert!(old.tooltip.contains("Stale: read 1h 5m ago"));
         assert_eq!(weather_state(&View::default(), 0).label, "?");
+    }
+
+    #[test]
+    fn the_panel_has_the_town_and_the_next_five_local_hours() {
+        let view = View {
+            place: Some("Sampletown, Nowhere".to_string()),
+            reading: Some((parse_forecast(FORECAST).unwrap(), Units::Celsius, 3600)),
+            problem: None,
+        };
+        let panel = weather_state(&view, 3660).panel.unwrap();
+        assert_eq!(panel.title, "0\u{B0} Sampletown");
+        assert_eq!(panel.feels_like, "Feels like -5\u{B0}");
+        let times: Vec<&str> = panel.hours.iter().map(|h| h.time.as_str()).collect();
+        assert_eq!(times, ["05:00", "06:00", "07:00", "08:00", "09:00"]);
+        assert_eq!(panel.hours[0].temperature, "0\u{B0}");
+        let fourth = WidgetIcon::Weather {
+            sky: Sky::Snow,
+            night: true,
+            stale: false,
+        };
+        assert_eq!(panel.hours[3].icon, fourth);
+        let late = weather_state(&view, 21600).panel.unwrap();
+        assert_eq!(late.hours.len(), 1);
+        assert_eq!(weather_state(&View::default(), 0).panel, None);
     }
 
     #[test]

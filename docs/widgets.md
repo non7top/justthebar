@@ -26,7 +26,7 @@ left of the clock). A change applies while the bar runs. An unknown name is skip
 | `memory` | two thin bars filled with the share of memory (above) and of video memory (below) in use: green, yellow from 70%, red from 90%; the figures are in the tooltip. The video memory is that of the adapter with the most of its own | nothing |
 | `vpn` | on the bar a row of its own: a VPN glyph and the name of what has the default route, green when that is a VPN (the profile, else the adapter), grey when it is not (the Wi-Fi name, or `Ethernet`); under it, after `↳`, the VPNs that are up without the default route (OpenVPN, WireGuard, Wintun, Tailscale, AnyConnect, Fortinet or a Windows VPN); the tooltip also names the adapter. The profile name is known only for OpenVPN Connect | opens OpenVPN Connect if it is installed, else the VPN page of Windows settings |
 | `volume` | three bars drawn by the bar, lit from the left by the level in red, green and orange, or all dim with a red slash when muted or at 0% (the percentage is in the tooltip) | opens the Windows quick settings; the mouse wheel turns the volume up and down |
-| `weather` | the condition icon (a moon for the sun at night) and the temperature; the tooltip has the place, the condition, feels-like, wind and today's high and low. See below | right click to choose the place and units |
+| `weather` | the condition icon (a moon for the sun at night) and the temperature, or a panel on a wide side bar (see below); the tooltip has the place, the condition, feels-like, wind and today's high and low | right click to choose the place and units |
 
 `vpn` can also follow [Throne](https://github.com/throneproj/Throne): turn on its remote API (it is
 off by default), right click the `vpn` widget and paste the key there. In `jtb.json` it is:
@@ -146,6 +146,12 @@ writer replaces only the lines of its own tool, at most once a minute.
 ```
 
 `units` is `celsius` (wind in km/h) or `fahrenheit` (wind in mph).
+
+On a side bar, a cell at least 140 px wide at 100% scale shows a panel: the icon with the
+temperature, the town and the feels-like temperature, and under them the next five hours, each with
+its time at that place, condition icon and temperature. A long town name is cut short. In a narrower
+cell, on a top or bottom bar, in the notification area and before the first reading, the widget is
+the icon and temperature alone.
 
 With `place` empty the widget finds the location from the IP address, with no setting needed. The
 `exit-flag` lookup (Cloudflare) tells when the address changes, and
