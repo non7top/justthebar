@@ -118,6 +118,13 @@ pub fn temperature(reply: &[u8]) -> Option<u8> {
     u8::try_from(value).ok().filter(|t| (1..125).contains(t))
 }
 
+/// The display driver's tenths of a degree, for a GPU the ASUS sensor does not cover.
+pub fn driver_temperature(deci: u32) -> Option<u8> {
+    u8::try_from(deci.div_ceil(10))
+        .ok()
+        .filter(|t| (1..125).contains(t))
+}
+
 /// Revolutions per minute; 0 is a stopped fan.
 pub fn fan_rpm(reply: &[u8]) -> Option<u32> {
     status(reply)
@@ -309,6 +316,13 @@ mod tests {
         assert_eq!(fan_rpm(&reply(0x1_0000)), Some(0));
         assert_eq!(fan_rpm(&reply(0x1_0079)), None);
         assert_eq!(fan_rpm(&reply(0)), None);
+    }
+
+    #[test]
+    fn a_driver_temperature_is_in_tenths_and_zero_is_none() {
+        assert_eq!(driver_temperature(470), Some(47));
+        assert_eq!(driver_temperature(0), None);
+        assert_eq!(driver_temperature(1250), None);
     }
 
     #[test]

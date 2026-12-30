@@ -7,6 +7,7 @@ pub mod flyout;
 pub mod fullscreen;
 pub mod glass;
 pub mod glyph;
+pub mod gputemp;
 pub mod hookdll;
 pub mod http;
 pub mod langmenu;
