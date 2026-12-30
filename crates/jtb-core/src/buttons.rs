@@ -326,7 +326,7 @@ pub fn plan_widgets_with_lines(
 
 /// The plan of widgets in containers. `rows` is each widget's row; `views` its row's cell count,
 /// its `[side by side, stacked, icon only]` lengths and whether it has two lines of text. Each
-/// widget takes the richest form its cell holds, and a row is as thick as its tallest.
+/// widget takes the richest form its cell holds; all rows on a side bar are equally thick.
 pub fn plan_containers(
     edge: Edge,
     width: f32,
@@ -347,22 +347,19 @@ pub fn plan_containers(
     let mut current = None;
     for (&row, &(cells, [side, stacked, compact], two_lines)) in rows.iter().zip(views) {
         let cell = (room - GAP * scale * (cells as f32 - 1.0)) / cells.max(1) as f32;
-        let (tier, thick) = if edge.is_horizontal() || side * scale <= cell {
-            let thick = if two_lines { LINE_THICK } else { SIDE_THICK };
-            (WidgetTier::SideBySide, thick)
+        let tier = if edge.is_horizontal() || side * scale <= cell {
+            WidgetTier::SideBySide
         } else if !two_lines && stacked * scale <= cell {
-            (WidgetTier::Stacked, STACKED_THICK)
+            WidgetTier::Stacked
         } else {
-            (WidgetTier::GlyphOnly, SIDE_THICK)
+            WidgetTier::GlyphOnly
         };
         plan.tiers.push(tier);
         // On a top or bottom bar the cells of a row are as long as its widest content.
         plan.lengths.push(side.max(compact).max(SIDE_THICK));
         if current != Some(row) {
             current = Some(row);
-            plan.rows.push((thick, cells));
-        } else if let Some(last) = plan.rows.last_mut() {
-            last.0 = last.0.max(thick);
+            plan.rows.push((STACKED_THICK, cells));
         }
     }
     plan
@@ -1120,7 +1117,7 @@ mod container_tests {
     fn a_cell_gets_the_richest_form_it_holds() {
         let vpn = |cells| (cells, [150.0, 150.0, 150.0], true);
         let wide = plan_containers(Edge::Right, 200.0, 1.0, &[0], &[vpn(1)]);
-        assert_eq!(wide.rows, [(LINE_THICK, 1)]);
+        assert_eq!(wide.rows, [(STACKED_THICK, 1)]);
         assert_eq!(wide.tiers, [WidgetTier::SideBySide]);
         let narrow = plan_containers(Edge::Right, 200.0, 1.0, &[0], &[vpn(5)]);
         assert_eq!(narrow.tiers, [WidgetTier::GlyphOnly]);
@@ -1133,7 +1130,7 @@ mod container_tests {
             &[stacked, stacked, vpn(1)],
         );
         assert_eq!(plan.tiers[0], WidgetTier::Stacked);
-        assert_eq!(plan.rows, [(STACKED_THICK, 3), (LINE_THICK, 1)]);
+        assert_eq!(plan.rows, [(STACKED_THICK, 3), (STACKED_THICK, 1)]);
     }
 
     #[test]

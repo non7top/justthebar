@@ -158,6 +158,8 @@ pub struct WidgetView {
     pub row: Option<(usize, usize)>,
     /// Draws the cell's outline, while widgets are being arranged.
     pub outlined: bool,
+    /// Marks where a dragged new row goes: above the cell, or below it when true.
+    pub insert: Option<bool>,
     /// How long the widget is along the bar in each layout, in pixels at 100% scale.
     pub sizes: WidgetSizes,
     /// Height of the icon in pixels at 100% scale, and its width over its height.
@@ -479,6 +481,26 @@ pub fn build_scene(
     )
 }
 
+const DROP_MARK: Color = Color {
+    r: 0.25,
+    g: 0.65,
+    b: 1.0,
+    a: 1.0,
+};
+const MAX_CELL_FACTOR: f32 = 1.6;
+
+/// How much a widget's content can be enlarged to fill its cell.
+fn cell_factor(cell: Rect, scale: f32, tier: WidgetTier, view: &WidgetView) -> f32 {
+    let (length, height) = match tier {
+        WidgetTier::SideBySide => (view.sizes.side, view.icon_size + 2.0 * widget::PAD),
+        WidgetTier::Stacked => (view.sizes.stacked, widget::STACKED_THICK),
+        WidgetTier::GlyphOnly => (view.sizes.compact, view.icon_size + 2.0 * widget::PAD),
+    };
+    let wide = (cell.right - cell.left) / (length * scale).max(1.0);
+    let tall = (cell.bottom - cell.top) / (height * scale).max(1.0);
+    wide.min(tall).clamp(1.0, MAX_CELL_FACTOR)
+}
+
 /// How the widgets are laid out: by their rows when they are in containers, else flowing.
 pub fn widget_plan(edge: Edge, width: f32, scale: f32, widgets: &[WidgetView]) -> WidgetPlan {
     let sizes: Vec<[f32; 3]> = widgets.iter().map(|w| w.sizes.array()).collect();
@@ -577,15 +599,66 @@ pub fn build_scene_with_widgets(
                 round: None,
             });
         }
-        if view.hovered {
+        if view.hovered && view.outlined {
+            // The drop target has to stand out from the outlines around it.
+            fills.push(Fill {
+                rect: *cell,
+                color: Color {
+                    a: 0.55,
+                    ..DROP_MARK
+                },
+                round: None,
+            });
+            let line = 2.0 * scale;
+            for rect in [
+                Rect {
+                    bottom: cell.top + line,
+                    ..*cell
+                },
+                Rect {
+                    top: cell.bottom - line,
+                    ..*cell
+                },
+                Rect {
+                    right: cell.left + line,
+                    ..*cell
+                },
+                Rect {
+                    left: cell.right - line,
+                    ..*cell
+                },
+            ] {
+                fills.push(Fill {
+                    rect,
+                    color: DROP_MARK,
+                    round: None,
+                });
+            }
+        } else if view.hovered {
             fills.push(Fill {
                 rect: *cell,
                 color: Color { a: 0.22, ..white },
                 round: None,
             });
         }
+        if let Some(below) = view.insert {
+            let edge = if below { cell.bottom } else { cell.top };
+            fills.push(Fill {
+                rect: Rect {
+                    top: edge - 2.0 * scale,
+                    bottom: edge + 2.0 * scale,
+                    ..*cell
+                },
+                color: DROP_MARK,
+                round: None,
+            });
+        }
         let has_label = !view.label.is_empty();
-        let factor = plan.factor;
+        // A widget in a container grows with its cell.
+        let factor = match view.row {
+            Some(_) => cell_factor(*cell, scale, tier, view),
+            None => plan.factor,
+        };
         let pad = widget::PAD * scale * factor;
         let Some(symbol) = &view.symbol else {
             if has_label {

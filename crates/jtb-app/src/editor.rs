@@ -273,7 +273,16 @@ fn drag(info: &DRAGLISTINFO) -> isize {
             isize::from(DRAGGED.get().is_some())
         }
         DL_DRAGGING => {
-            if crate::bar::preview(Some(cursor())) {
+            let at = cursor();
+            let fits = if DRAGGED.get().is_some_and(|item| item >= WIDGETS.len()) {
+                let under = crate::bar::under(at);
+                let fits = !matches!(under, crate::bar::Under::Nowhere);
+                crate::mark_row(Some(under));
+                fits
+            } else {
+                crate::bar::preview(Some(at))
+            };
+            if fits {
                 DL_COPYCURSOR
             } else {
                 DL_STOPCURSOR
@@ -281,6 +290,7 @@ fn drag(info: &DRAGLISTINFO) -> isize {
         }
         DL_DROPPED => {
             crate::bar::preview(None);
+            crate::mark_row(None);
             if let Some(item) = DRAGGED.take() {
                 dropped(item);
                 fill();
@@ -289,6 +299,7 @@ fn drag(info: &DRAGLISTINFO) -> isize {
         }
         DL_CANCELDRAG => {
             crate::bar::preview(None);
+            crate::mark_row(None);
             DRAGGED.set(None);
             0
         }

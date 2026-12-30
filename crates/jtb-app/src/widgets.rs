@@ -304,6 +304,8 @@ thread_local! {
     static SLOTS: RefCell<Vec<(usize, usize)>> = const { RefCell::new(Vec::new()) };
     static OUTLINED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static EDITING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Where a dragged new row would go: above this slot's row, or after the last row.
+    static ROW_DROP: std::cell::Cell<Option<Option<usize>>> = const { std::cell::Cell::new(None) };
 }
 
 fn draw(font: &str, text: &str, em: u32, tint: [u8; 3], center_on: &str) -> Option<Arc<Icon>> {
@@ -419,6 +421,20 @@ pub fn set_editing(on: bool) {
     EDITING.set(on);
 }
 
+/// Sets the row marker; true when it changed.
+pub fn mark_row(at: Option<Option<usize>>) -> bool {
+    ROW_DROP.replace(at) != at
+}
+
+/// The marker line of the cell in `slot`, if it has one.
+fn row_mark(slots: &[(usize, usize)], slot: usize) -> Option<bool> {
+    let row = slots.get(slot)?.0;
+    match ROW_DROP.get()? {
+        Some(under) => (slots.get(under)?.0 == row).then_some(false),
+        None => (slots.last()?.0 == row).then_some(true),
+    }
+}
+
 /// Turns the cell outlines on or off; true when that changed something to repaint.
 pub fn outline(on: bool) -> bool {
     let contained = SLOTS.with_borrow(|slots| !slots.is_empty());
@@ -522,6 +538,7 @@ pub fn bar_views(hovered: Option<usize>) -> Vec<WidgetView> {
                         detail: shown.state.detail.clone(),
                         row,
                         outlined,
+                        insert: row_mark(&slots, at),
                         sizes: widget::sizes(&shown.state, shown.label_width),
                         icon_size: shown.state.icon_size(),
                         icon_aspect: shown.state.icon_aspect(),
@@ -535,6 +552,7 @@ pub fn bar_views(hovered: Option<usize>) -> Vec<WidgetView> {
                         detail: String::new(),
                         row,
                         outlined,
+                        insert: row_mark(&slots, at),
                         sizes: widget::WidgetSizes {
                             side: 0.0,
                             stacked: 0.0,

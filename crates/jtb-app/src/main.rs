@@ -547,6 +547,18 @@ pub fn place_row(cells: usize, point: POINT) {
     save_containers(&rows);
 }
 
+/// Marks where a new row dragged over `under` would go.
+pub fn mark_row(under: Option<bar::Under>) {
+    let at = match under {
+        Some(bar::Under::Cell(at)) => Some(slot_of(at)),
+        Some(bar::Under::Bar) => Some(None),
+        _ => None,
+    };
+    if widgets::mark_row(at) {
+        bar::invalidate_all();
+    }
+}
+
 /// A widget was dragged off the bar in edit mode.
 pub fn remove_widget(at: usize) {
     let mut rows = widget_rows();

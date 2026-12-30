@@ -50,8 +50,9 @@ Rows of 1 to 6 equal cells for the widgets on the bar. When `jtb.json` has any, 
 ```
 
 `null` leaves a cell empty and a name may appear more than once. A widget takes the richest form its
-cell holds: icon and text side by side, the text under the icon, or the icon alone. A row is as tall
-as its tallest widget. While a widget is dragged the cells are outlined; dropped on another cell the
+cell holds: icon and text side by side, the text under the icon, or the icon alone. All rows on a
+side bar are equally tall, and a widget grows with its cell. While a widget is dragged the cells are
+outlined and the target is marked; dropped on another cell the
 two swap.
 
 "Edit widgets" in the bar's right click menu opens the widgets window, and the bar is in edit mode
