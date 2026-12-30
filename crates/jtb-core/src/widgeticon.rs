@@ -10,6 +10,9 @@ const GRID: f32 = 32.0;
 const BATTERY_WIDTH: f32 = 56.0;
 /// Width of the memory bars in grid units.
 const MEMORY_WIDTH: f32 = 96.0;
+/// Room left of the usage bars for the marks of the two tools.
+const MARKS: f32 = 20.0;
+const USAGE_WIDTH: f32 = MARKS + MEMORY_WIDTH;
 const SAMPLES: u32 = 3;
 
 type Color = [f32; 3];
@@ -50,7 +53,8 @@ impl WidgetIcon {
         match self {
             WidgetIcon::Battery { .. } => BATTERY_WIDTH / GRID,
             WidgetIcon::Volume { .. } => 1.0,
-            WidgetIcon::Memory { .. } | WidgetIcon::Usage { .. } => MEMORY_WIDTH / GRID,
+            WidgetIcon::Memory { .. } => MEMORY_WIDTH / GRID,
+            WidgetIcon::Usage { .. } => USAGE_WIDTH / GRID,
             WidgetIcon::Flag { .. } => 4.0 / 3.0,
         }
     }
@@ -69,7 +73,8 @@ pub fn render(icon: &WidgetIcon) -> Bitmap {
     }
     let width = match icon {
         WidgetIcon::Battery { .. } => BATTERY_WIDTH,
-        WidgetIcon::Memory { .. } | WidgetIcon::Usage { .. } => MEMORY_WIDTH,
+        WidgetIcon::Memory { .. } => MEMORY_WIDTH,
+        WidgetIcon::Usage { .. } => USAGE_WIDTH,
         WidgetIcon::Volume { .. } | WidgetIcon::Flag { .. } => GRID,
     };
     let mut canvas = Canvas::new(width);
@@ -158,26 +163,52 @@ const DIM: f32 = 0.28;
 /// The fill is what is used, the white mark how much of the window is gone; past the mark the
 /// fill is red, as the limit would run out before it resets.
 fn usage(canvas: &mut Canvas, bars: &[Option<UsageBar>; 4]) {
+    claude_mark(canvas, 8.0, 7.0);
+    agy_mark(canvas, 8.0, 25.0);
     // The wider gap parts the two tools.
     for (top, bar) in [1.0, 8.0, 19.0, 26.0].into_iter().zip(bars) {
         let bottom = top + 5.0;
-        canvas.paint(WHITE, DIM, &rrect(0.0, top, MEMORY_WIDTH, bottom, 1.5));
+        canvas.paint(WHITE, DIM, &rrect(MARKS, top, USAGE_WIDTH, bottom, 1.5));
         let Some(bar) = bar else {
             continue;
         };
         let strength = if bar.stale { 0.45 } else { 1.0 };
-        let at = |percent: u8| MEMORY_WIDTH * f32::from(percent.min(100)) / 100.0;
+        let at = |percent: u8| MARKS + MEMORY_WIDTH * f32::from(percent.min(100)) / 100.0;
         let (used, gone) = (at(bar.used), at(bar.elapsed));
-        if used > 0.0 {
+        if used > MARKS {
             let color = if used > gone { RED } else { GREEN };
-            canvas.paint(color, strength, &rrect(0.0, top, used, bottom, 1.5));
-            if used > gone && gone > 0.0 {
-                canvas.paint(GREEN, strength, &rrect(0.0, top, gone, bottom, 1.5));
+            canvas.paint(color, strength, &rrect(MARKS, top, used, bottom, 1.5));
+            if used > gone && gone > MARKS {
+                canvas.paint(GREEN, strength, &rrect(MARKS, top, gone, bottom, 1.5));
             }
         }
-        let mark = gone.clamp(1.25, MEMORY_WIDTH - 1.25);
+        let mark = gone.clamp(MARKS + 1.25, USAGE_WIDTH - 1.25);
         let tick = rrect(mark - 1.25, top - 1.0, mark + 1.25, bottom + 1.0, 0.5);
         canvas.paint(WHITE, strength, &tick);
+    }
+}
+
+/// An eight-pointed star for Claude Code.
+fn claude_mark(canvas: &mut Canvas, x: f32, y: f32) {
+    const CORAL: Color = [0.85, 0.47, 0.34];
+    const ARM: f32 = 6.5;
+    const DIAGONAL: f32 = ARM * std::f32::consts::FRAC_1_SQRT_2;
+    for (dx, dy) in [
+        (ARM, 0.0),
+        (0.0, ARM),
+        (DIAGONAL, DIAGONAL),
+        (DIAGONAL, -DIAGONAL),
+    ] {
+        let arm = segment((x - dx, y - dy), (x + dx, y + dy), 1.2);
+        canvas.paint(CORAL, 1.0, &arm);
+    }
+}
+
+/// An arch for agy.
+fn agy_mark(canvas: &mut Canvas, x: f32, y: f32) {
+    let top = (x, y - 5.0);
+    for foot in [(x - 6.0, y + 5.0), (x + 6.0, y + 5.0)] {
+        canvas.paint(BLUE, 1.0, &segment(top, foot, 1.8));
     }
 }
 
