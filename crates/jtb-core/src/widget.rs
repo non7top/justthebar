@@ -1,5 +1,6 @@
 //! What the built-in bar widgets show, as plain data. Reading the system is up to the app.
 use crate::widgeticon::WidgetIcon;
+use serde_json::Value;
 
 /// One widget's current look: an icon (drawn by the bar, or a glyph of the symbol font) and/or a
 /// short label, plus its tooltip.
@@ -230,11 +231,34 @@ pub fn is_vpn_adapter(if_type: u32, description: &str) -> bool {
     if_type == PPP || DRIVERS.iter().any(|driver| description.contains(driver))
 }
 
-/// The VPN glyph, green while connected and grey otherwise; `adapter` names the connected one.
-pub fn vpn_state(adapter: Option<&str>) -> WidgetState {
-    let (tooltip, tint) = match adapter {
-        Some(name) => (format!("VPN: connected ({name})"), [0x6C, 0xCB, 0x5F]),
-        None => ("VPN: not connected".to_string(), [0x8A, 0x8A, 0x8A]),
+/// Whether the adapter is one OpenVPN uses, so that the profile of its client applies to it.
+pub fn is_openvpn_adapter(description: &str) -> bool {
+    let description = description.to_lowercase();
+    description.contains("openvpn") || description.contains("tap-windows")
+}
+
+/// The name of the connected profile in the text of OpenVPN Connect's `config.json`, which holds
+/// JSON documents as strings inside JSON.
+pub fn openvpn_profile(config: &str) -> Option<String> {
+    let nested = |value: &Value, key: &str| -> Option<Value> {
+        serde_json::from_str(value.get(key)?.as_str()?).ok()
+    };
+    let config: Value = serde_json::from_str(config).ok()?;
+    let status = nested(&nested(&config, "persist:root")?, "status")?;
+    let profile = status.get("connectedProfile")?;
+    ["profileDisplayName", "profileName"]
+        .iter()
+        .find_map(|key| profile.get(key)?.as_str().filter(|name| !name.is_empty()))
+        .map(str::to_string)
+}
+
+/// The VPN glyph, green while connected and grey otherwise; `adapter` names the connected one and
+/// `profile` what it is connected to, when that is known.
+pub fn vpn_state(adapter: Option<&str>, profile: Option<&str>) -> WidgetState {
+    let (tooltip, tint) = match (adapter, profile) {
+        (Some(name), Some(profile)) => (format!("VPN: {profile} ({name})"), [0x6C, 0xCB, 0x5F]),
+        (Some(name), None) => (format!("VPN: connected ({name})"), [0x6C, 0xCB, 0x5F]),
+        (None, _) => ("VPN: not connected".to_string(), [0x8A, 0x8A, 0x8A]),
     };
     WidgetState {
         icon: None,
@@ -340,12 +364,34 @@ mod tests {
 
     #[test]
     fn vpn_state_says_whether_it_is_connected() {
-        let on = vpn_state(Some("Local Area Connection"));
-        let off = vpn_state(None);
+        let on = vpn_state(Some("Local Area Connection"), None);
+        let off = vpn_state(None, Some("stale"));
         assert_eq!(on.tooltip, "VPN: connected (Local Area Connection)");
         assert_eq!(off.tooltip, "VPN: not connected");
         assert_eq!(on.symbol, off.symbol);
         assert_ne!(on.tint, off.tint);
+    }
+
+    #[test]
+    fn the_vpn_tooltip_names_a_known_profile() {
+        let state = vpn_state(Some("Local Area Connection"), Some("office"));
+        assert_eq!(state.tooltip, "VPN: office (Local Area Connection)");
+    }
+
+    #[test]
+    fn the_openvpn_profile_is_read_from_the_nested_config() {
+        let config = |status: Value| {
+            let root = serde_json::json!({ "status": status.to_string() });
+            serde_json::json!({ "persist:root": root.to_string() }).to_string()
+        };
+        let connected =
+            serde_json::json!({ "connectedProfile": { "profileDisplayName": "office" } });
+        assert_eq!(
+            openvpn_profile(&config(connected)),
+            Some("office".to_string())
+        );
+        assert_eq!(openvpn_profile(&config(serde_json::json!({}))), None);
+        assert_eq!(openvpn_profile("not json"), None);
     }
 
     #[test]

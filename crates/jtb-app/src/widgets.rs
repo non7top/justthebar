@@ -2,6 +2,7 @@
 //! or as a small cell in the notification area; `jtb.json` picks which ones and where.
 use std::cell::RefCell;
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use jtb_core::config::{WidgetConfig, WidgetPlace};
 use jtb_core::icon::Icon;
@@ -158,7 +159,24 @@ impl Widget for Network {
     }
 }
 
-struct Vpn;
+#[derive(Default)]
+struct Vpn {
+    /// The profile in OpenVPN Connect's config, with the file time it was read at.
+    profile: Option<(SystemTime, Option<String>)>,
+}
+
+impl Vpn {
+    fn profile(&mut self) -> Option<String> {
+        let path = std::path::Path::new(&std::env::var_os("APPDATA")?)
+            .join(r"OpenVPN Connect\config.json");
+        let modified = std::fs::metadata(&path).ok()?.modified().ok()?;
+        if self.profile.as_ref().is_none_or(|(at, _)| *at != modified) {
+            let text = std::fs::read_to_string(&path).ok()?;
+            self.profile = Some((modified, widget::openvpn_profile(&text)));
+        }
+        self.profile.as_ref()?.1.clone()
+    }
+}
 
 impl Widget for Vpn {
     fn name(&self) -> &'static str {
@@ -166,7 +184,15 @@ impl Widget for Vpn {
     }
 
     fn state(&mut self) -> Option<WidgetState> {
-        Some(widget::vpn_state(system::vpn().as_deref()))
+        let adapter = system::vpn();
+        let profile = match &adapter {
+            Some((_, description)) if widget::is_openvpn_adapter(description) => self.profile(),
+            _ => None,
+        };
+        Some(widget::vpn_state(
+            adapter.as_ref().map(|(name, _)| name.as_str()),
+            profile.as_deref(),
+        ))
     }
 
     fn click(&mut self) -> Option<Action> {
@@ -193,7 +219,7 @@ fn create(name: &str) -> Option<Box<dyn Widget>> {
         "volume" => Some(Box::new(Volume::default())),
         "network" => Some(Box::new(Network::default())),
         "language" => Some(Box::new(Language)),
-        "vpn" => Some(Box::new(Vpn)),
+        "vpn" => Some(Box::new(Vpn::default())),
         _ => None,
     }
 }

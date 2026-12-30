@@ -89,12 +89,13 @@ pub fn network() -> Network {
     Network::Offline
 }
 
-/// The name of the first VPN adapter that is up; none when there is no VPN connection.
-pub fn vpn() -> Option<String> {
+/// The name and driver description of the first VPN adapter that is up; none when there is no VPN
+/// connection.
+pub fn vpn() -> Option<(String, String)> {
     adapters()
         .into_iter()
         .find(|a| a.up && is_vpn_adapter(a.kind, &a.description))
-        .map(|a| a.name)
+        .map(|a| (a.name, a.description))
 }
 
 /// One line per network adapter, for the log when the widget finds no connection.
