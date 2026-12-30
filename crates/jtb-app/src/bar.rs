@@ -1149,6 +1149,17 @@ fn paint(hwnd: HWND, bar: AppBar) {
         let bounds = row_rect(bar.edge(), *row, view.child, scale);
         scene.hot_track(bounds, at, tint.unwrap_or(HOT_PLAIN), scale);
     }
+    if tray_hover.is_some() && !dragging {
+        let at =
+            BARS.with_borrow(|bars| bars.iter().find(|b| b.hwnd == hwnd).and_then(|b| b.pointer));
+        let under = at.and_then(|(x, y)| {
+            let holds = |p: &&Rect| x >= p.left && x < p.right && y >= p.top && y < p.bottom;
+            scene.panels.iter().find(holds).copied()
+        });
+        if let Some(panel) = under {
+            scene.hot_track(panel, at, HOT_PLAIN, scale);
+        }
+    }
     let mut timer_edge = None;
     with_renderer(hwnd, |r| {
         let mut overflows = Vec::new();
@@ -2272,7 +2283,7 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                     } else if moved {
                         follow_preview(hwnd, bar, button);
                     }
-                    follow_pointer(hwnd, button, lparam);
+                    follow_pointer(hwnd, button.or(tray), lparam);
                     set_close_hot(hwnd, close_hit(hwnd, bar, lparam).is_some());
                     crate::tray_hover_events(before, tray);
                     if before != tray {

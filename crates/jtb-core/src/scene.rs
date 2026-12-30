@@ -410,25 +410,16 @@ impl Scene {
                 color: white(PANEL_SHEEN),
                 round: None,
             });
-            glass.push(Fill {
-                rect: Rect {
-                    bottom: panel.top + line,
-                    ..panel
-                },
-                color: white(PANEL_SHINE),
-                round: None,
-            });
         }
         // First, so that buttons and icons are drawn over the glass.
         self.fills.splice(0..0, glass);
     }
 }
 
-/// A widget panel's face and border, and what glass adds on its upper half and top edge.
-const PANEL_FILL: f32 = 0.07;
-const PANEL_BORDER: f32 = 0.22;
-const PANEL_SHEEN: f32 = 0.06;
-const PANEL_SHINE: f32 = 0.25;
+/// A widget panel's face, and the gloss glass adds on its upper half.
+const PANEL_FILL: f32 = 0.10;
+const PANEL_HOVERED: f32 = 0.17;
+const PANEL_SHEEN: f32 = 0.12;
 
 /// The top, bottom, left and right lines inside `rect`.
 fn edges(rect: Rect, line: f32) -> [Rect; 4] {
@@ -652,25 +643,24 @@ pub fn build_scene_with_widgets(
     let first_widget = layout.tray.len().saturating_sub(widgets.len());
     for (at, (cell, view)) in layout.tray[first_widget..].iter().zip(widgets).enumerate() {
         let tier = plan.tiers.get(at).copied().unwrap_or(plan.tier);
+        // A rounded face like a task button's, so that it gets the same edges and hover glow.
         if view.listed && view.row.is_some() {
             panels.push(*cell);
             fills.push(Fill {
                 rect: *cell,
                 color: Color {
-                    a: PANEL_FILL,
+                    a: if view.hovered {
+                        PANEL_HOVERED
+                    } else {
+                        PANEL_FILL
+                    },
                     ..white
                 },
-                round: None,
+                round: Some(Round {
+                    bounds: *cell,
+                    radius: BUTTON_RADIUS * scale,
+                }),
             });
-            let line = scale.round().max(1.0);
-            fills.extend(edges(*cell, line).map(|rect| Fill {
-                rect,
-                color: Color {
-                    a: PANEL_BORDER,
-                    ..white
-                },
-                round: None,
-            }));
         }
         if view.outlined {
             fills.push(Fill {
