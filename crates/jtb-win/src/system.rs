@@ -109,6 +109,16 @@ pub fn vpn() -> Option<VpnAdapter> {
         })
 }
 
+/// Changes when the way to the internet may have: the routed interface and the adapters that are up.
+pub fn route_key() -> String {
+    let up: Vec<String> = adapters()
+        .into_iter()
+        .filter(|a| a.up)
+        .map(|a| format!("{}:{}", a.index, a.gateway))
+        .collect();
+    format!("{:?} {}", default_route_interface(), up.join(" "))
+}
+
 /// The interface traffic to the internet takes, which also sees a VPN that overrides the
 /// default route with two halves of it. A route lookup only, nothing is sent.
 fn default_route_interface() -> Option<u32> {

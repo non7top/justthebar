@@ -209,6 +209,41 @@ impl Widget for Vpn {
     }
 }
 
+/// How long the flag blinks after the exit address changed, and the length of each half.
+const BLINK: std::time::Duration = std::time::Duration::from_secs(3);
+const BLINK_HALF_MS: u128 = 300;
+
+#[derive(Default)]
+struct ExitFlag {
+    /// The last known answer, and when it last became another one.
+    seen: Option<jtb_core::exitip::Exit>,
+    changed: Option<std::time::Instant>,
+}
+
+impl Widget for ExitFlag {
+    fn name(&self) -> &'static str {
+        "exit-flag"
+    }
+
+    fn state(&mut self) -> Option<WidgetState> {
+        let exit = crate::exitip::current();
+        if let Some(now) = &exit {
+            if self.seen.as_ref().is_some_and(|seen| seen != now) {
+                self.changed = Some(std::time::Instant::now());
+            }
+            self.seen = Some(now.clone());
+        }
+        let dim = self.changed.is_some_and(|at| {
+            at.elapsed() < BLINK && (at.elapsed().as_millis() / BLINK_HALF_MS) % 2 == 0
+        });
+        Some(widget::exit_state(exit.as_ref(), dim))
+    }
+
+    fn quick(&self) -> bool {
+        true
+    }
+}
+
 fn open_vpn() {
     let client = std::env::var_os("ProgramFiles")
         .map(|dir| std::path::Path::new(&dir).join(r"OpenVPN Connect\OpenVPNConnect.exe"))
@@ -229,6 +264,7 @@ fn create(name: &str) -> Option<Box<dyn Widget>> {
         "network" => Some(Box::new(Network::default())),
         "language" => Some(Box::new(Language)),
         "vpn" => Some(Box::new(Vpn::default())),
+        "exit-flag" => Some(Box::new(ExitFlag::default())),
         _ => None,
     }
 }
@@ -361,7 +397,12 @@ fn refresh_where(wanted: impl Fn(&dyn Widget) -> bool) -> bool {
                 continue;
             }
             changed = true;
+            let tooltip = cell.shown.as_ref().map(|s| s.state.tooltip.clone());
             cell.shown = state.map(show);
+            // A blink changes only the picture.
+            if tooltip == cell.shown.as_ref().map(|s| s.state.tooltip.clone()) {
+                continue;
+            }
             crate::log(&format!(
                 "widgets: {} now {:?}",
                 cell.widget.name(),

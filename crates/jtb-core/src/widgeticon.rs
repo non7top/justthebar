@@ -24,6 +24,8 @@ pub enum WidgetIcon {
     Battery { percent: u8, power: Power },
     /// Three bars lit by level, left to right; all dim with a slash when muted.
     Volume { level: u8, muted: bool },
+    /// A country's flag; `dim` is the dark half of a blink.
+    Flag { country: [u8; 2], dim: bool },
 }
 
 impl WidgetIcon {
@@ -32,6 +34,7 @@ impl WidgetIcon {
         match self {
             WidgetIcon::Battery { .. } => BATTERY_WIDTH / GRID,
             WidgetIcon::Volume { .. } => 1.0,
+            WidgetIcon::Flag { .. } => 4.0 / 3.0,
         }
     }
 }
@@ -44,16 +47,42 @@ pub struct Bitmap {
 }
 
 pub fn render(icon: &WidgetIcon) -> Bitmap {
+    if let WidgetIcon::Flag { country, dim } = icon {
+        return flag(*country, *dim);
+    }
     let width = match icon {
         WidgetIcon::Battery { .. } => BATTERY_WIDTH,
-        WidgetIcon::Volume { .. } => GRID,
+        WidgetIcon::Volume { .. } | WidgetIcon::Flag { .. } => GRID,
     };
     let mut canvas = Canvas::new(width);
     match icon {
         WidgetIcon::Battery { percent, power } => battery(&mut canvas, *percent, *power),
         WidgetIcon::Volume { level, muted } => volume(&mut canvas, *level, *muted),
+        WidgetIcon::Flag { .. } => unreachable!("a flag is decoded, not drawn"),
     }
     canvas.into_bitmap()
+}
+
+/// The flag's picture, or a grey box for a country without one.
+fn flag(country: [u8; 2], dim: bool) -> Bitmap {
+    let picture = crate::flags::FLAGS
+        .iter()
+        .find(|(code, _)| *code == country)
+        .and_then(|(_, png)| crate::startart::decode_png(png).ok());
+    let (width, height, mut rgba) =
+        picture.unwrap_or_else(|| (32, 24, [128, 128, 128, 255].repeat(32 * 24)));
+    let strength = if dim { 64 } else { 255 };
+    for pixel in rgba.chunks_exact_mut(4) {
+        let alpha = u16::from(pixel[3]) * strength / 255;
+        let scaled = |c: u8| (u16::from(c) * alpha / 255) as u8;
+        let (r, g, b) = (scaled(pixel[0]), scaled(pixel[1]), scaled(pixel[2]));
+        pixel.copy_from_slice(&[b, g, r, alpha as u8]);
+    }
+    Bitmap {
+        width,
+        height,
+        bgra: rgba,
+    }
 }
 
 /// The fill color: blue while the cable is connected, else by level.
@@ -383,6 +412,16 @@ mod tests {
         assert!(alpha(1, MID_BAR) > 0 && alpha(1, MID_BAR) < 100);
         assert!(alpha(2, HIGH_BAR) > 0 && alpha(2, HIGH_BAR) < 100);
         assert!(alpha(0, LOW_BAR) > 0 && alpha(0, LOW_BAR) < 100);
+    }
+
+    #[test]
+    fn a_flag_is_decoded_and_dims_for_the_blink() {
+        let flag = |country, dim| render(&WidgetIcon::Flag { country, dim });
+        let lit = flag(*b"de", false);
+        assert_eq!((lit.width, lit.height), (32, 24));
+        assert_eq!(lit.bgra[3], 255);
+        assert_eq!(flag(*b"de", true).bgra[3], 64);
+        assert_eq!(flag(*b"zz", false).bgra[..4], [128, 128, 128, 255]);
     }
 
     #[test]

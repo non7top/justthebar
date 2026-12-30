@@ -2,6 +2,7 @@
 
 mod about;
 mod bar;
+mod exitip;
 mod preview;
 mod reveal;
 mod settings;
