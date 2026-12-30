@@ -536,7 +536,7 @@ fn animate_groups() {
 pub fn ripple_group(key: &str, folding: bool) -> bool {
     let count = bar_windows()
         .iter()
-        .map(|&hwnd| crate::group_children(task_monitor_of(hwnd), key).len())
+        .map(|&hwnd| crate::group_children(bar_ref(hwnd), key).len())
         .max()
         .unwrap_or(0);
     if count == 0 {
@@ -597,14 +597,14 @@ fn group_tick(hwnd: HWND) {
 }
 
 /// The buttons of the moving groups on one bar, with each group's motion.
-fn moving_groups(monitor: Option<RECT>) -> Vec<(Range<usize>, Motion)> {
+fn moving_groups(at: crate::BarRef) -> Vec<(Range<usize>, Motion)> {
     let moving: Vec<(String, Motion)> = GROUP_MOTIONS.with_borrow(|motions| {
         let each = motions.iter().map(|g| (g.key.clone(), g.motion));
         each.collect()
     });
     moving
         .into_iter()
-        .map(|(key, motion)| (crate::group_children(monitor, &key), motion))
+        .map(|(key, motion)| (crate::group_children(at, &key), motion))
         .filter(|(children, _)| !children.is_empty())
         .collect()
 }
@@ -851,7 +851,7 @@ pub fn press_start_at_cursor() {
     if crate::start_enabled() {
         crate::note_start_press(false);
         note_start_rect(hwnd, bar);
-        crate::click_row(task_monitor_of(hwnd), 0, Button::Left);
+        crate::click_row(bar_ref(hwnd), 0, Button::Left);
     }
 }
 
@@ -859,12 +859,16 @@ fn bar_for(hwnd: HWND) -> Option<AppBar> {
     BARS.with_borrow(|bars| bars.iter().find(|b| b.hwnd == hwnd).map(|b| b.bar))
 }
 
-fn task_monitor_of(hwnd: HWND) -> Option<RECT> {
-    BARS.with_borrow(|bars| {
+fn bar_ref(hwnd: HWND) -> crate::BarRef {
+    let monitor = BARS.with_borrow(|bars| {
         bars.iter()
             .find(|b| b.hwnd == hwnd)
             .and_then(|b| b.task_monitor)
-    })
+    });
+    crate::BarRef {
+        index: bar_index(hwnd),
+        monitor,
+    }
 }
 
 fn background_of(hwnd: HWND) -> Color {
@@ -964,14 +968,14 @@ fn paint(hwnd: HWND, bar: AppBar) {
     let dragged_from = press.filter(|_| dragging).map(|(from, _, _)| from);
     let link_drag = dragging && link_drag;
     let pressed = press.is_some_and(|(index, _, _)| index == 0);
-    let monitor = task_monitor_of(hwnd);
+    let at = bar_ref(hwnd);
     let link_target = dragged_from
         .filter(|_| link_drag)
-        .and_then(|from| hover.filter(|to| crate::can_link(monitor, from, *to)));
+        .and_then(|from| hover.filter(|to| crate::can_link(at, from, *to)));
     let tray_views = crate::tray_views(index, tray_hover);
     let widget_views = crate::widget_views(index, tray_views.len(), tray_hover);
     let row_rects = layout_of(hwnd, bar).rows;
-    let raw_views = crate::bar_views(monitor);
+    let raw_views = crate::bar_views(at);
     let drag_block = dragged_from
         .filter(|_| !link_drag)
         .map(|from| drag_block_range(&raw_views, from))
@@ -1103,7 +1107,7 @@ fn paint(hwnd: HWND, bar: AppBar) {
         jtb_core::intro::ripple(&mut scene, &bounds, elapsed, scale);
     }
     let moving = if intro.is_none() {
-        moving_groups(monitor)
+        moving_groups(at)
     } else {
         Vec::new()
     };
@@ -1312,7 +1316,7 @@ enum Hit {
 }
 
 fn layout_of(hwnd: HWND, bar: AppBar) -> BarLayout {
-    let count = crate::bar_views(task_monitor_of(hwnd)).len();
+    let count = crate::bar_views(bar_ref(hwnd)).len();
     layout_for(hwnd, bar, count)
 }
 
@@ -1320,7 +1324,7 @@ fn layout_of(hwnd: HWND, bar: AppBar) -> BarLayout {
 fn layout_for(hwnd: HWND, bar: AppBar, count: usize) -> BarLayout {
     let (width, height) = client_size(hwnd);
     let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
-    let views = crate::bar_views(task_monitor_of(hwnd));
+    let views = crate::bar_views(bar_ref(hwnd));
     let index = bar_index(hwnd);
     let tray = crate::tray_views(index, None);
     let widgets = crate::widget_views(index, tray.len(), None);
@@ -1407,7 +1411,7 @@ fn note_start_rect(hwnd: HWND, bar: AppBar) {
 
 /// The button under a point, where it is drawn now.
 fn hit_row(hwnd: HWND, bar: AppBar, rows: &[Rect], x: f32, y: f32) -> Option<usize> {
-    let moving = moving_groups(task_monitor_of(hwnd));
+    let moving = moving_groups(bar_ref(hwnd));
     if moving.is_empty() {
         return hit_test(rows, x, y);
     }
@@ -1531,7 +1535,7 @@ fn drag_target_at(
             .map(|(offset, _)| first + offset)
     };
     if let Some((from, press_x, press_y)) = press.filter(|_| !link_drag) {
-        let views = crate::bar_views(task_monitor_of(hwnd));
+        let views = crate::bar_views(bar_ref(hwnd));
         let block = drag_block_range(&views, from);
         if block.len() > 1 {
             if !in_corridor {
@@ -1664,7 +1668,7 @@ fn update_drag_cursor(hwnd: HWND, over: Option<usize>) {
     };
     if !link_drag {
         jtb_win::shell::set_arrow_cursor();
-    } else if over.is_some_and(|to| crate::can_link(task_monitor_of(hwnd), from, to)) {
+    } else if over.is_some_and(|to| crate::can_link(bar_ref(hwnd), from, to)) {
         jtb_win::shell::set_link_cursor();
     } else {
         jtb_win::shell::set_no_cursor();
@@ -1718,8 +1722,8 @@ fn drag_left(hwnd: HWND) {
     }
 }
 
-fn files_dropped(_hwnd: HWND, files: Vec<String>) {
-    crate::pin_files(files);
+fn files_dropped(hwnd: HWND, files: Vec<String>) {
+    crate::pin_files(bar_index(hwnd), files);
 }
 
 /// A drag has rested on a button: brings its window up and starts watching for the drag to end.
@@ -1732,7 +1736,7 @@ fn drag_rested(hwnd: HWND) {
             .find(|b| b.hwnd == hwnd)
             .and_then(|b| b.drop_over)
     });
-    let Some(id) = over.and_then(|index| crate::row_window(task_monitor_of(hwnd), index)) else {
+    let Some(id) = over.and_then(|index| crate::row_window(bar_ref(hwnd), index)) else {
         return;
     };
     if !reveal::begin(id) {
@@ -1750,12 +1754,12 @@ fn drag_rested(hwnd: HWND) {
 
 fn click(hwnd: HWND, bar: AppBar, lparam: LPARAM, button: Button) {
     if let Some(index) = button_at(hwnd, bar, lparam) {
-        crate::click_row(task_monitor_of(hwnd), index, button);
+        crate::click_row(bar_ref(hwnd), index, button);
     }
 }
 
 fn row_is_closable(hwnd: HWND, index: usize) -> bool {
-    crate::bar_views(task_monitor_of(hwnd))
+    crate::bar_views(bar_ref(hwnd))
         .get(index)
         .is_some_and(|view| view.closable)
 }
@@ -1774,7 +1778,7 @@ fn close_hit(hwnd: HWND, bar: AppBar, lparam: LPARAM) -> Option<usize> {
     }
     let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
     let rect = *layout_of(hwnd, bar).rows.get(row)?;
-    let child = crate::bar_views(task_monitor_of(hwnd))
+    let child = crate::bar_views(bar_ref(hwnd))
         .get(row)
         .is_some_and(|view| view.child);
     let close = close_rect(bar.edge(), row_rect(bar.edge(), rect, child, scale), slide);
@@ -1861,7 +1865,7 @@ fn show_preview(hwnd: HWND, bar: AppBar) {
             .and_then(|b| b.hover)
     });
     let Some(at) = at else { return };
-    let windows = crate::row_windows(task_monitor_of(hwnd), at);
+    let windows = crate::row_windows(bar_ref(hwnd), at);
     let Some(row) = layout_of(hwnd, bar).rows.get(at).copied() else {
         return;
     };
@@ -2065,7 +2069,7 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                 if let Some(bar) = bar {
                     if let Some(row) = close_row {
                         if close_hit(hwnd, bar, lparam) == Some(row) {
-                            crate::close_row(task_monitor_of(hwnd), row);
+                            crate::close_row(bar_ref(hwnd), row);
                             restart_close_slide(hwnd);
                         }
                         return LRESULT(0);
@@ -2113,7 +2117,7 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                     } else {
                         button_at(hwnd, bar, lparam)
                     };
-                    let monitor = task_monitor_of(hwnd);
+                    let at = bar_ref(hwnd);
                     match press {
                         Some((from, _, _)) if dragging => {
                             let (bx, by) = point_of(lparam);
@@ -2122,7 +2126,7 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                             ));
                             if let Some(to) = target {
                                 if linking {
-                                    crate::link(monitor, from, to);
+                                    crate::link(at, from, to);
                                 } else {
                                     BARS.with_borrow_mut(|bars| {
                                         if let Some(entry) =
@@ -2131,7 +2135,7 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                                             entry.drag_springs.reset();
                                         }
                                     });
-                                    crate::reorder(monitor, from, to);
+                                    crate::reorder(at, from, to);
                                 }
                             }
                         }
@@ -2139,7 +2143,7 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                             if from == 0 && crate::start_enabled() {
                                 note_start_rect(hwnd, bar);
                             }
-                            crate::click_row(monitor, from, Button::Left);
+                            crate::click_row(at, from, Button::Left);
                         }
                         _ => {}
                     }
@@ -2162,7 +2166,7 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                         Hit::Tray(at) if crate::is_widget_cell(at) => crate::widget_menu(hwnd, at),
                         Hit::Tray(at) => crate::tray_mouse(at, Mouse::Up(Side::Right)),
                         Hit::Button(index) => {
-                            crate::context_menu(task_monitor_of(hwnd), index, hwnd);
+                            crate::context_menu(bar_ref(hwnd), index, hwnd);
                         }
                         Hit::Nothing | Hit::Clock => crate::bar_menu(hwnd),
                     }

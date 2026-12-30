@@ -194,6 +194,16 @@ pub struct PinConfig {
     pub name: String,
     pub path: String,
     pub args: Vec<String>,
+    /// The bar (0-based, as in `bars`) the pin is on; none is every bar.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bar: Option<usize>,
+}
+
+impl PinConfig {
+    /// Whether bar `bar` of `bars` shows the pin; one left on a bar that is gone shows everywhere.
+    pub fn shows_on(&self, bar: usize, bars: usize) -> bool {
+        self.bar.is_none_or(|own| own == bar || own >= bars)
+    }
 }
 
 /// A user-defined group of executables whose windows share one header.

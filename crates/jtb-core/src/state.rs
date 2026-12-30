@@ -79,41 +79,61 @@ impl State {
         self.order.extend(rest);
     }
 
-    /// Adds a pin unless one with the same path exists. Returns whether it was added.
-    pub fn add_pin(&mut self, pin: PinConfig) -> bool {
-        if self
-            .pins
+    /// Adds a pin unless its bar already has one with the same path; a pin that was on every bar
+    /// moves to the new one's. Returns whether anything changed.
+    pub fn add_pin(&mut self, pin: PinConfig, config_pins: &[PinConfig]) -> bool {
+        let same = |p: &PinConfig| p.path.eq_ignore_ascii_case(&pin.path);
+        let hidden = self
+            .unpinned
             .iter()
-            .any(|p| p.path.eq_ignore_ascii_case(&pin.path))
-        {
+            .any(|u| u.eq_ignore_ascii_case(&pin.path));
+        let narrowed_config =
+            pin.bar.is_some() && !hidden && config_pins.iter().any(|p| same(p) && p.bar.is_none());
+        let narrowed = narrowed_config
+            || (pin.bar.is_some() && self.pins.iter().any(|p| same(p) && p.bar.is_none()));
+        if !narrowed && self.pins.iter().any(|p| same(p) && p.bar == pin.bar) {
             return false;
         }
-        self.unpinned.retain(|p| !p.eq_ignore_ascii_case(&pin.path));
+        if narrowed_config {
+            self.unpinned.push(pin.path.clone());
+        } else if pin.bar.is_none() {
+            self.unpinned.retain(|p| !p.eq_ignore_ascii_case(&pin.path));
+        }
+        self.pins
+            .retain(|p| !(same(p) && (p.bar.is_none() || p.bar == pin.bar)));
         self.pins.push(pin);
         true
     }
 
-    /// Removes a pin from the bar, whether it came from the config or from the bar.
-    pub fn remove_pin(&mut self, path: &str) {
-        self.pins.retain(|p| !p.path.eq_ignore_ascii_case(path));
+    /// Removes a pin from bar `bar` of `bars`, whether it came from the config or from the bar.
+    pub fn remove_pin(&mut self, path: &str, bar: usize, bars: usize) {
+        self.pins
+            .retain(|p| !(p.path.eq_ignore_ascii_case(path) && p.shows_on(bar, bars)));
         if !self.unpinned.iter().any(|p| p.eq_ignore_ascii_case(path)) {
             self.unpinned.push(path.to_string());
         }
     }
 
-    /// The config pins that were not removed, then the pins added from the bar, one per path.
-    pub fn effective_pins(&self, config_pins: &[PinConfig]) -> Vec<PinConfig> {
+    /// The pins of bar `bar` of `bars`: config pins that were not removed, then those added from
+    /// the bar, one per path.
+    pub fn effective_pins(
+        &self,
+        config_pins: &[PinConfig],
+        bar: usize,
+        bars: usize,
+    ) -> Vec<PinConfig> {
         let mut pins: Vec<PinConfig> = config_pins
             .iter()
             .filter(|p| {
-                !self
-                    .unpinned
-                    .iter()
-                    .any(|u| u.eq_ignore_ascii_case(&p.path))
+                p.shows_on(bar, bars)
+                    && !self
+                        .unpinned
+                        .iter()
+                        .any(|u| u.eq_ignore_ascii_case(&p.path))
             })
             .cloned()
             .collect();
-        for pin in &self.pins {
+        for pin in self.pins.iter().filter(|p| p.shows_on(bar, bars)) {
             if !pins.iter().any(|p| p.path.eq_ignore_ascii_case(&pin.path)) {
                 pins.push(pin.clone());
             }
@@ -490,14 +510,43 @@ mod tests {
             name: "n".into(),
             path: r"C:\a.exe".into(),
             args: vec![],
+            ..PinConfig::default()
         };
-        assert!(state.add_pin(pin.clone()));
-        assert!(!state.add_pin(PinConfig {
-            path: r"c:\A.EXE".into(),
-            ..pin
-        }));
-        state.remove_pin(r"C:\A.exe");
+        assert!(state.add_pin(pin.clone(), &[]));
+        assert!(!state.add_pin(
+            PinConfig {
+                path: r"c:\A.EXE".into(),
+                ..pin
+            },
+            &[]
+        ));
+        state.remove_pin(r"C:\A.exe", 0, 1);
         assert!(state.pins.is_empty());
+    }
+
+    #[test]
+    fn a_pin_stays_on_the_bar_it_was_dropped_on() {
+        let on = |path: &str, bar| PinConfig {
+            path: path.to_string(),
+            bar,
+            ..PinConfig::default()
+        };
+        let config_pins = [on("a", None)];
+        let mut state = State::default();
+        assert!(state.add_pin(on("b", None), &config_pins));
+
+        assert!(state.add_pin(on("b", Some(1)), &config_pins));
+        assert!(state.add_pin(on("a", Some(1)), &config_pins));
+        assert!(state.effective_pins(&config_pins, 0, 2).is_empty());
+        assert_eq!(state.effective_pins(&config_pins, 1, 2).len(), 2);
+        assert!(!state.add_pin(on("a", Some(1)), &config_pins));
+
+        assert!(state.add_pin(on("a", Some(0)), &config_pins));
+        state.remove_pin("a", 1, 2);
+        assert_eq!(state.effective_pins(&config_pins, 0, 2), [on("a", Some(0))]);
+        assert_eq!(state.effective_pins(&config_pins, 1, 2), [on("b", Some(1))]);
+        // With the second bar gone its pin is not lost.
+        assert_eq!(state.effective_pins(&config_pins, 0, 1).len(), 2);
     }
 
     #[test]
@@ -506,15 +555,19 @@ mod tests {
             name: "n".into(),
             path: r"C:\a.exe".into(),
             args: vec![],
+            ..PinConfig::default()
         };
         let config_pins = [config_pin.clone()];
         let mut state = State::default();
-        assert_eq!(state.effective_pins(&config_pins), vec![config_pin.clone()]);
-        state.remove_pin(r"c:\A.EXE");
-        assert!(state.effective_pins(&config_pins).is_empty());
-        assert!(state.add_pin(config_pin.clone()));
+        assert_eq!(
+            state.effective_pins(&config_pins, 0, 1),
+            vec![config_pin.clone()]
+        );
+        state.remove_pin(r"c:\A.EXE", 0, 1);
+        assert!(state.effective_pins(&config_pins, 0, 1).is_empty());
+        assert!(state.add_pin(config_pin.clone(), &config_pins));
         assert!(state.unpinned.is_empty());
-        assert_eq!(state.effective_pins(&config_pins), vec![config_pin]);
+        assert_eq!(state.effective_pins(&config_pins, 0, 1), vec![config_pin]);
     }
 
     #[test]
