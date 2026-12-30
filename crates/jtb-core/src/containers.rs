@@ -7,6 +7,9 @@ pub const MAX_CELLS: usize = 6;
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Container {
+    /// The bar (0-based, as in `bars`) the row is on; none is the bar with the notification area.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bar: Option<usize>,
     pub cells: usize,
     /// Widget names by cell; null or missing is an empty cell.
     #[serde(default)]
@@ -17,6 +20,7 @@ impl Container {
     pub fn new(cells: usize) -> Container {
         let cells = cells.clamp(1, MAX_CELLS);
         Container {
+            bar: None,
             cells,
             items: vec![None; cells],
         }
@@ -34,6 +38,7 @@ pub fn from_names<'a>(names: impl IntoIterator<Item = &'a str>) -> Vec<Container
     names
         .chunks(MAX_CELLS)
         .map(|chunk| Container {
+            bar: None,
             cells: chunk.len(),
             items: chunk.iter().map(|n| Some(n.to_string())).collect(),
         })
@@ -86,7 +91,14 @@ pub fn put(rows: &mut [Container], slot: usize, name: &str) -> bool {
         return false;
     };
     if taken {
-        let free = (slot + 1..cells.len()).chain(0..slot).find(|&i| !cells[i]);
+        // The occupant stays on its bar.
+        let bars: Vec<Option<usize>> = rows
+            .iter()
+            .flat_map(|r| std::iter::repeat_n(r.bar, r.cells))
+            .collect();
+        let free = (slot + 1..cells.len())
+            .chain(0..slot)
+            .find(|&i| !cells[i] && bars[i] == bars[slot]);
         let Some(free) = free else {
             return false;
         };
@@ -105,9 +117,19 @@ pub fn remove(rows: &mut [Container], slot: usize) -> bool {
 /// What letting go of a drag would do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Placing<'a> {
-    Move { from: usize, to: usize },
-    Widget { name: &'a str, slot: usize },
-    Row { cells: usize, at: usize },
+    Move {
+        from: usize,
+        to: usize,
+    },
+    Widget {
+        name: &'a str,
+        slot: usize,
+    },
+    Row {
+        cells: usize,
+        at: usize,
+        bar: Option<usize>,
+    },
 }
 
 /// The rows as they would be after `placing`, and the slots that show what was placed.
@@ -121,9 +143,9 @@ pub fn preview(rows: &[Container], placing: Placing) -> Option<(Vec<Container>, 
             vec![to]
         }
         Placing::Widget { name, slot } => put(&mut rows, slot, name).then(|| vec![slot])?,
-        Placing::Row { cells, at } => {
+        Placing::Row { cells, at, bar } => {
             let at = at.min(rows.len());
-            add_row(&mut rows, at, cells);
+            add_row(&mut rows, at, cells, bar);
             let first = rows[..at].iter().map(|r| r.cells).sum::<usize>();
             (first..first + rows[at].cells).collect()
         }
@@ -146,8 +168,20 @@ pub fn row_boundary(rows: &[Container], spans: &[(f32, f32)], at: f32) -> usize 
         .count()
 }
 
-pub fn add_row(rows: &mut Vec<Container>, at: usize, cells: usize) {
-    rows.insert(at.min(rows.len()), Container::new(cells));
+pub fn add_row(rows: &mut Vec<Container>, at: usize, cells: usize, bar: Option<usize>) {
+    let row = Container {
+        bar,
+        ..Container::new(cells)
+    };
+    rows.insert(at.min(rows.len()), row);
+}
+
+/// Where among all rows a new one goes that is to be the `nth` of those on `bar`.
+pub fn insert_index(rows: &[Container], bar: Option<usize>, nth: usize) -> usize {
+    let on: Vec<usize> = (0..rows.len()).filter(|&i| rows[i].bar == bar).collect();
+    on.get(nth)
+        .copied()
+        .unwrap_or_else(|| on.last().map_or(rows.len(), |last| last + 1))
 }
 
 /// The row of `slot`.
@@ -174,10 +208,11 @@ pub fn remove_row(rows: &mut Vec<Container>, at: usize) -> bool {
     if at >= rows.len() {
         return false;
     }
+    let bar = rows[at].bar;
     let free = rows
         .iter()
         .enumerate()
-        .filter(|(i, _)| *i != at)
+        .filter(|(i, row)| *i != at && row.bar == bar)
         .flat_map(|(_, r)| &r.items)
         .filter(|c| c.is_none())
         .count();
@@ -185,7 +220,8 @@ pub fn remove_row(rows: &mut Vec<Container>, at: usize) -> bool {
         return false;
     }
     let mut homeless = rows.remove(at).items.into_iter().flatten();
-    for c in rows.iter_mut().flat_map(|r| r.items.iter_mut()) {
+    let same = rows.iter_mut().filter(|r| r.bar == bar);
+    for c in same.flat_map(|r| r.items.iter_mut()) {
         if c.is_none() {
             *c = homeless.next();
         }
@@ -231,6 +267,7 @@ mod tests {
         layout
             .iter()
             .map(|cells| Container {
+                bar: None,
                 cells: cells.len(),
                 items: cells
                     .iter()
@@ -274,7 +311,15 @@ mod tests {
     #[test]
     fn a_preview_shows_the_drop_without_changing_the_rows() {
         let r = rows(&[&["a", ""], &["b"]]);
-        let (p, marked) = preview(&r, Placing::Row { cells: 2, at: 1 }).unwrap();
+        let (p, marked) = preview(
+            &r,
+            Placing::Row {
+                cells: 2,
+                at: 1,
+                bar: None,
+            },
+        )
+        .unwrap();
         assert_eq!(
             (p, marked),
             (rows(&[&["a", ""], &["", ""], &["b"]]), vec![2, 3])
@@ -285,6 +330,20 @@ mod tests {
         assert_eq!(p, rows(&[&["b", ""], &["a"]]));
         assert_eq!(preview(&r, Placing::Move { from: 1, to: 0 }), None);
         assert_eq!(r, rows(&[&["a", ""], &["b"]]));
+    }
+
+    #[test]
+    fn rows_of_other_bars_are_left_alone() {
+        let mut r = rows(&[&["a"], &[""], &["b"], &[""]]);
+        for row in &mut r[1..3] {
+            row.bar = Some(1);
+        }
+        assert_eq!(insert_index(&r, Some(1), 0), 1);
+        assert_eq!(insert_index(&r, Some(1), 2), 3);
+        assert_eq!(insert_index(&r, Some(2), 0), 4);
+        assert!(put(&mut r, 0, "c"));
+        assert_eq!(r[3].items, [Some("a".to_string())]);
+        assert_eq!(r[1].items, [None]);
     }
 
     #[test]
@@ -315,7 +374,7 @@ mod tests {
         assert!(set_cells(&mut r, 0, 2));
         assert_eq!(r, rows(&[&["a", "b"]]));
         assert!(!set_cells(&mut r, 0, MAX_CELLS + 1));
-        add_row(&mut r, 0, 1);
+        add_row(&mut r, 0, 1, None);
         assert!(move_row(&mut r, 0, 1));
         assert_eq!(r, rows(&[&["a", "b"], &[""]]));
     }

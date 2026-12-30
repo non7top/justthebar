@@ -454,11 +454,35 @@ pub fn widget_views(
     tray_cells: usize,
     hovered: Option<usize>,
 ) -> Vec<WidgetView> {
-    let config = current_config();
-    if config.tray.bar != bar_index {
-        return Vec::new();
+    let cells = bar_cells(bar_index);
+    let first = first_slot_cell();
+    let shown: Vec<usize> = cells
+        .iter()
+        .filter_map(|&at| at.checked_sub(first))
+        .collect();
+    let hovered = hovered
+        .and_then(|at| cells.iter().position(|&c| c == at))
+        .and_then(|local| local.checked_sub(tray_cells));
+    widgets::bar_views(&shown, hovered)
+}
+
+/// The cells bar `index` shows in its notification area, in layout order. A cell is numbered
+/// across all bars: tray icons, then the widgets in the tray, then the widgets on the bars.
+pub fn bar_cells(index: usize) -> Vec<usize> {
+    let tray = current_config().tray.bar;
+    let first = first_slot_cell();
+    let mut cells: Vec<usize> = if index == tray {
+        (0..first).collect()
+    } else {
+        Vec::new()
+    };
+    if widgets::has_slots() {
+        let slots = widgets::bar_slots(index, tray);
+        cells.extend(slots.into_iter().map(|slot| first + slot));
+    } else if index == tray {
+        cells.extend(first..first + widgets::on_bars());
     }
-    widgets::bar_views(hovered.and_then(|at| at.checked_sub(tray_cells)))
+    cells
 }
 
 /// How many cells of the notification area belong to tray icons; the widgets follow them.
@@ -527,10 +551,12 @@ pub enum Dragged {
 }
 
 struct CellDrag {
+    /// The bar the drag is over, and its cells by slot.
+    bar: usize,
     /// The rows and where their cells were when the drag reached them: aiming at the previewed
     /// ones would move the target from under the pointer.
     base: Vec<jtb_core::containers::Container>,
-    cells: Vec<jtb_core::scene::Rect>,
+    cells: Vec<(usize, jtb_core::scene::Rect)>,
     across: bool,
     preview: Option<(Vec<jtb_core::containers::Container>, Vec<usize>)>,
 }
@@ -550,10 +576,12 @@ fn placing(drag: &CellDrag, dragged: Dragged, point: POINT) -> Option<Option<Pla
         return Some(None);
     }
     if let Dragged::Row(cells) = dragged {
+        let tray = current_config().tray.bar;
+        let bar = (drag.bar != tray).then_some(drag.bar);
         let spans: Vec<(f32, f32)> = drag
             .cells
             .iter()
-            .map(|c| {
+            .map(|(_, c)| {
                 if drag.across {
                     (c.left, c.right)
                 } else {
@@ -562,19 +590,23 @@ fn placing(drag: &CellDrag, dragged: Dragged, point: POINT) -> Option<Option<Pla
             })
             .collect();
         let along = if drag.across { x } else { y };
-        let at = jtb_core::containers::row_boundary(&drag.base, &spans, along);
-        return Some(Some(Placing::Row { cells, at }));
+        let on_bar: Vec<_> = drag.base.iter().filter(|r| r.bar == bar).cloned().collect();
+        let nth = jtb_core::containers::row_boundary(&on_bar, &spans, along);
+        let at = jtb_core::containers::insert_index(&drag.base, bar, nth);
+        return Some(Some(Placing::Row { cells, at, bar }));
     }
     let slot = drag
         .cells
         .iter()
-        .position(|c| x >= c.left && x < c.right && y >= c.top && y < c.bottom);
+        .find(|(_, c)| x >= c.left && x < c.right && y >= c.top && y < c.bottom)
+        .map(|&(slot, _)| slot);
     let Some(to) = slot else {
         // In a gap between cells the last target stands.
         let inside = |low: fn(&jtb_core::scene::Rect) -> f32,
                       high: fn(&jtb_core::scene::Rect) -> f32,
                       at: f32| {
-            drag.cells.iter().any(|c| low(c) <= at) && drag.cells.iter().any(|c| high(c) > at)
+            drag.cells.iter().any(|(_, c)| low(c) <= at)
+                && drag.cells.iter().any(|(_, c)| high(c) > at)
         };
         let gap = inside(|c| c.left, |c| c.right, x) && inside(|c| c.top, |c| c.bottom, y);
         return (!gap).then_some(None);
@@ -588,17 +620,26 @@ fn placing(drag: &CellDrag, dragged: Dragged, point: POINT) -> Option<Option<Pla
 
 /// Shows the rows as they would be if `dragged` were let go at `point`; true when it can be.
 pub fn drag_over(dragged: Dragged, point: POINT) -> bool {
-    if DRAG.with_borrow(Option::is_none) {
+    let over = bar::bar_at(point);
+    let stale = DRAG.with_borrow(|drag| {
+        drag.as_ref()
+            .is_none_or(|d| over.is_some_and(|b| b != d.bar))
+    });
+    if stale {
+        // The cells are read with the rows as saved.
+        drag_cancel();
         let base = widget_rows();
-        let Some((cells, across)) = bar::slot_rects(point, first_slot_cell()) else {
+        let Some((index, cells, across)) = bar::slot_rects(point) else {
             return false;
         };
         if base.is_empty() {
             return false;
         }
+        let slots = widgets::bar_slots(index, current_config().tray.bar);
         DRAG.set(Some(CellDrag {
+            bar: index,
             base,
-            cells,
+            cells: slots.into_iter().zip(cells).collect(),
             across,
             preview: None,
         }));

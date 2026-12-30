@@ -383,8 +383,8 @@ struct Cell {
 
 thread_local! {
     static CELLS: RefCell<Vec<Cell>> = const { RefCell::new(Vec::new()) };
-    /// The row and cell count of each container slot; empty without containers.
-    static SLOTS: RefCell<Vec<(usize, usize)>> = const { RefCell::new(Vec::new()) };
+    /// The row, cell count and bar of each container slot; empty without containers.
+    static SLOTS: RefCell<Vec<(usize, usize, Option<usize>)>> = const { RefCell::new(Vec::new()) };
     static OUTLINED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static EDITING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The slots that preview what a drag would place.
@@ -478,7 +478,7 @@ pub fn rebuild(config: &[WidgetConfig], containers: &[Container]) {
         for name in container.slots() {
             let widget = name.and_then(known).unwrap_or_else(|| Box::new(Empty));
             cells.push(cell(widget, WidgetPlace::Bar));
-            slots.push((row, container.cells));
+            slots.push((row, container.cells, container.bar));
         }
     }
     SLOTS.set(slots);
@@ -492,6 +492,30 @@ pub fn in_tray() -> usize {
         cells
             .iter()
             .filter(|c| c.place == WidgetPlace::Tray && c.shown.is_some())
+            .count()
+    })
+}
+
+/// The slots of the rows on bar `index`; `tray` is the bar rows without one are on.
+pub fn bar_slots(index: usize, tray: usize) -> Vec<usize> {
+    SLOTS.with_borrow(|slots| {
+        (0..slots.len())
+            .filter(|&i| slots[i].2.unwrap_or(tray) == index)
+            .collect()
+    })
+}
+
+pub fn has_slots() -> bool {
+    SLOTS.with_borrow(|slots| !slots.is_empty())
+}
+
+/// How many widgets are on the bars themselves.
+pub fn on_bars() -> usize {
+    CELLS.with_borrow(|cells| {
+        cells
+            .iter()
+            .filter(|c| c.place == WidgetPlace::Bar)
+            .filter(|c| has_slots() || c.shown.is_some())
             .count()
     })
 }
@@ -592,8 +616,9 @@ pub fn tray_icons() -> Vec<Arc<Icon>> {
     })
 }
 
-/// The widgets shown on the bar; `hovered` is the index among them.
-pub fn bar_views(hovered: Option<usize>) -> Vec<WidgetView> {
+/// The widgets of the cells `shown` (slots, or places in the flat list); `hovered` is the index
+/// among them.
+pub fn bar_views(shown: &[usize], hovered: Option<usize>) -> Vec<WidgetView> {
     let slots = SLOTS.with_borrow(Vec::clone);
     let outlined = OUTLINED.get() || EDITING.get();
     CELLS.with_borrow(|cells| {
@@ -602,8 +627,10 @@ pub fn bar_views(hovered: Option<usize>) -> Vec<WidgetView> {
             .filter(|c| c.place == WidgetPlace::Bar)
             .filter(|c| !slots.is_empty() || c.shown.is_some())
             .enumerate()
-            .map(|(at, cell)| {
-                let row = slots.get(at).copied();
+            .filter(|(slot, _)| shown.contains(slot))
+            .enumerate()
+            .map(|(at, (slot, cell))| {
+                let row = slots.get(slot).map(|&(row, cells, _)| (row, cells));
                 let hovered = hovered == Some(at);
                 match &cell.shown {
                     Some(shown) => WidgetView {
@@ -612,7 +639,7 @@ pub fn bar_views(hovered: Option<usize>) -> Vec<WidgetView> {
                         detail: shown.state.detail.clone(),
                         row,
                         outlined,
-                        target: TARGETS.with_borrow(|t| t.contains(&at)),
+                        target: TARGETS.with_borrow(|t| t.contains(&slot)),
                         sizes: widget::sizes(&shown.state, shown.label_width),
                         icon_size: shown.state.icon_size(),
                         icon_aspect: shown.state.icon_aspect(),
@@ -626,7 +653,7 @@ pub fn bar_views(hovered: Option<usize>) -> Vec<WidgetView> {
                         detail: String::new(),
                         row,
                         outlined,
-                        target: TARGETS.with_borrow(|t| t.contains(&at)),
+                        target: TARGETS.with_borrow(|t| t.contains(&slot)),
                         sizes: widget::WidgetSizes {
                             side: 0.0,
                             stacked: 0.0,

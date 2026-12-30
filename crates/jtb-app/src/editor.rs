@@ -184,12 +184,19 @@ pub fn fill() {
     }
     let keep = selected(list);
     unsafe { SendMessageW(list, LB_RESETCONTENT, None, None) };
-    for (i, row) in crate::widget_rows().iter().enumerate() {
+    let rows = crate::widget_rows();
+    let several = rows.iter().any(|row| row.bar.is_some());
+    for (i, row) in rows.iter().enumerate() {
         let names: Vec<&str> = row
             .slots()
             .map(|name| name.map_or("(empty)", title))
             .collect();
-        add(list, &format!("{}.   {}", i + 1, names.join("  |  ")));
+        let bar = match row.bar {
+            _ if !several => String::new(),
+            Some(bar) => format!("Bar {}:  ", bar + 1),
+            None => "Main bar:  ".to_string(),
+        };
+        add(list, &format!("{}.   {bar}{}", i + 1, names.join("  |  ")));
     }
     if let Some(at) = keep {
         unsafe { SendMessageW(list, LB_SETCURSEL, Some(WPARAM(at)), None) };
@@ -209,11 +216,20 @@ fn press(id: usize) {
     let (changed, now) = match id {
         ID_FEWER => (containers::set_cells(&mut rows, at, cells - 1), at),
         ID_MORE => (containers::set_cells(&mut rows, at, cells + 1), at),
-        ID_UP => (
-            at > 0 && containers::move_row(&mut rows, at, at - 1),
-            at.saturating_sub(1),
-        ),
-        ID_DOWN => (containers::move_row(&mut rows, at, at + 1), at + 1),
+        // A row moves among those of its own bar.
+        ID_UP | ID_DOWN => {
+            let bar = rows[at].bar;
+            let same = |i: &usize| rows[*i].bar == bar;
+            let to = if id == ID_UP {
+                (0..at).rev().find(same)
+            } else {
+                (at + 1..rows.len()).find(same)
+            };
+            match to {
+                Some(to) => (containers::move_row(&mut rows, at, to), to),
+                None => (false, at),
+            }
+        }
         // Without any row the flat widget list would come back.
         ID_REMOVE => (rows.len() > 1 && containers::remove_row(&mut rows, at), at),
         _ => return,
