@@ -8,6 +8,7 @@ use jtb_core::config::{WidgetConfig, WidgetPlace};
 use jtb_core::containers::Container;
 use jtb_core::icon::Icon;
 use jtb_core::scene::WidgetView;
+use jtb_core::settings::{Kind, OptionSpec};
 use jtb_core::widget::{self, WidgetState};
 use jtb_core::widgeticon;
 use jtb_win::{glyph, system};
@@ -33,6 +34,20 @@ pub enum Action {
 pub trait Widget {
     /// The name used in `jtb.json`.
     fn name(&self) -> &'static str;
+    /// The name shown to people.
+    fn title(&self) -> &'static str;
+    /// The widget's settings in `jtb.json`; its settings window is built from them.
+    fn options(&self) -> &'static [OptionSpec] {
+        &[]
+    }
+    /// Says in the settings window how the current settings work.
+    fn status(&self) -> Option<String> {
+        None
+    }
+    /// Rejects a value that the option's type alone would accept.
+    fn check(&self, _path: &str, _value: &str) -> Result<(), String> {
+        Ok(())
+    }
     /// What the widget shows now; none hides it (a battery widget on a desktop).
     fn state(&mut self) -> Option<WidgetState>;
     /// Whether the widget is cheap and changes fast enough to be read every 100 ms.
@@ -50,11 +65,30 @@ pub trait Widget {
     }
 }
 
+static THRONE_OPTIONS: [OptionSpec; 2] = [
+    OptionSpec {
+        path: "throne.key",
+        kind: Kind::Secret,
+        description: "Throne API key (empty turns Throne off)",
+        default: "",
+    },
+    OptionSpec {
+        path: "throne.port",
+        kind: Kind::Int { min: 1, max: 65535 },
+        description: "Throne API port",
+        default: "9095",
+    },
+];
+
 struct Battery;
 
 impl Widget for Battery {
     fn name(&self) -> &'static str {
         "battery"
+    }
+
+    fn title(&self) -> &'static str {
+        "Battery"
     }
 
     fn state(&mut self) -> Option<WidgetState> {
@@ -71,6 +105,10 @@ struct Language;
 impl Widget for Language {
     fn name(&self) -> &'static str {
         "language"
+    }
+
+    fn title(&self) -> &'static str {
+        "Input language"
     }
 
     fn state(&mut self) -> Option<WidgetState> {
@@ -94,6 +132,10 @@ struct Volume {
 impl Widget for Volume {
     fn name(&self) -> &'static str {
         "volume"
+    }
+
+    fn title(&self) -> &'static str {
+        "Volume"
     }
 
     fn state(&mut self) -> Option<WidgetState> {
@@ -127,6 +169,10 @@ struct Network {
 impl Widget for Network {
     fn name(&self) -> &'static str {
         "network"
+    }
+
+    fn title(&self) -> &'static str {
+        "Network"
     }
 
     fn state(&mut self) -> Option<WidgetState> {
@@ -186,6 +232,35 @@ impl Widget for Vpn {
         "vpn"
     }
 
+    fn title(&self) -> &'static str {
+        "VPN"
+    }
+
+    fn options(&self) -> &'static [OptionSpec] {
+        &THRONE_OPTIONS
+    }
+
+    fn status(&self) -> Option<String> {
+        let text = if crate::current_config().throne.key.is_empty() {
+            "Throne is not set up. Its key: Settings, Integration Settings, Throne API."
+        } else if crate::throne::status().is_some() {
+            "Throne answers with these settings."
+        } else {
+            "Throne does not answer with these settings."
+        };
+        Some(text.to_string())
+    }
+
+    fn check(&self, path: &str, value: &str) -> Result<(), String> {
+        let wrong = path == "throne.key"
+            && !value.is_empty()
+            && jtb_core::throne::decode_key(value).is_none();
+        if wrong {
+            return Err("copy it with the button next to the key in Throne".to_string());
+        }
+        Ok(())
+    }
+
     fn state(&mut self) -> Option<WidgetState> {
         let throne = crate::throne::status().and_then(|s| widget::throne_state(&s));
         self.throne = throne.is_some();
@@ -224,6 +299,10 @@ struct ExitFlag {
 impl Widget for ExitFlag {
     fn name(&self) -> &'static str {
         "exit-flag"
+    }
+
+    fn title(&self) -> &'static str {
+        "Exit country flag"
     }
 
     fn state(&mut self) -> Option<WidgetState> {
@@ -266,12 +345,16 @@ impl Widget for Empty {
         ""
     }
 
+    fn title(&self) -> &'static str {
+        ""
+    }
+
     fn state(&mut self) -> Option<WidgetState> {
         None
     }
 }
 
-fn create(name: &str) -> Option<Box<dyn Widget>> {
+pub fn create(name: &str) -> Option<Box<dyn Widget>> {
     match name {
         "battery" => Some(Box::new(Battery)),
         "volume" => Some(Box::new(Volume::default())),

@@ -3,16 +3,15 @@
 use std::cell::{Cell, RefCell};
 
 use jtb_core::containers::{self, Container};
-use windows::core::{w, HSTRING, PCWSTR};
+use windows::core::{w, HSTRING};
+
+use crate::dialog::control;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{COLOR_WINDOW, HBRUSH};
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{MakeDragList, DRAGLISTINFO};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, GetCursorPos, GetWindowRect, LoadCursorW, RegisterClassW,
-    RegisterWindowMessageW, SendMessageW, SetForegroundWindow, ShowWindow, CW_USEDEFAULT, HMENU,
-    IDC_ARROW, SW_SHOW, WINDOW_STYLE, WM_COMMAND, WM_CREATE, WM_DESTROY, WNDCLASSW, WS_BORDER,
-    WS_CAPTION, WS_CHILD, WS_EX_TOPMOST, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+    DefWindowProcW, GetCursorPos, GetWindowRect, RegisterWindowMessageW, SendMessageW,
+    SetForegroundWindow, ShowWindow, SW_SHOW, WM_COMMAND, WM_CREATE, WM_DESTROY, WS_BORDER,
+    WS_TABSTOP, WS_VSCROLL,
 };
 
 /// What can be dragged onto the bar: a widget's name, or a new row.
@@ -25,11 +24,15 @@ const WIDGETS: [&str; 6] = [
     "vpn",
 ];
 const ROWS: [(&str, usize); 3] = [
-    ("new row, 1 cell", 1),
-    ("new row, 3 cells", 3),
-    ("new row, 5 cells", 5),
+    ("New row: 1 cell", 1),
+    ("New row: 3 cells", 3),
+    ("New row: 5 cells", 5),
 ];
 
+const WIDTH: i32 = 456;
+const ITEM_HEIGHT: i32 = 22;
+const LB_SETITEMHEIGHT: u32 = 0x01A0;
+const LBS_NOINTEGRALHEIGHT: u32 = 0x0100;
 const ID_PALETTE: usize = 100;
 const ID_ROWS: usize = 101;
 const ID_FEWER: usize = 111;
@@ -67,33 +70,9 @@ pub fn open() {
     }
     crate::start_editing();
     unsafe {
-        let Ok(instance) = GetModuleHandleW(None) else {
-            return;
-        };
         DRAG_MESSAGE.set(RegisterWindowMessageW(w!("commctrl_DragListMsg")));
-        let class = WNDCLASSW {
-            hInstance: instance.into(),
-            lpszClassName: w!("JtbWidgets"),
-            lpfnWndProc: Some(wnd_proc),
-            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
-            hbrBackground: HBRUSH((COLOR_WINDOW.0 + 1) as isize as _),
-            ..Default::default()
-        };
-        RegisterClassW(&class);
-        let created = CreateWindowExW(
-            WS_EX_TOPMOST,
-            w!("JtbWidgets"),
-            w!("PryBar - widgets"),
-            WS_CAPTION | WS_SYSMENU,
-            CW_USEDEFAULT,
-            CW_USEDEFAULT,
-            440,
-            520,
-            None,
-            None,
-            Some(instance.into()),
-            None,
-        );
+        let created =
+            crate::dialog::window(w!("JtbWidgets"), "PryBar - widgets", WIDTH, 540, wnd_proc);
         match created {
             Ok(window) => {
                 WINDOW.set(window);
@@ -105,27 +84,6 @@ pub fn open() {
                 crate::stop_editing();
             }
         }
-    }
-}
-
-fn control(parent: HWND, class: PCWSTR, text: &str, style: u32, at: [i32; 4], id: usize) -> HWND {
-    unsafe {
-        let instance = GetModuleHandleW(None).ok().map(Into::into);
-        CreateWindowExW(
-            Default::default(),
-            class,
-            &HSTRING::from(text),
-            WS_CHILD | WS_VISIBLE | WINDOW_STYLE(style),
-            at[0],
-            at[1],
-            at[2],
-            at[3],
-            Some(parent),
-            Some(HMENU(id as _)),
-            instance,
-            None,
-        )
-        .unwrap_or_default()
     }
 }
 
@@ -146,66 +104,73 @@ fn selected(list: HWND) -> Option<usize> {
     usize::try_from(at).ok()
 }
 
+/// What a widget is called in the lists.
+fn title(name: &str) -> &'static str {
+    crate::widgets::create(name).map_or("?", |widget| widget.title())
+}
+
 fn create(window: HWND) {
-    let list = WINDOW_STYLE(LBS_NOTIFY).0 | WS_BORDER.0 | WS_VSCROLL.0 | WS_TABSTOP.0;
-    control(
-        window,
-        w!("STATIC"),
-        "Drag onto the bar:",
-        0,
-        [10, 8, 400, 20],
-        0,
-    );
+    let list = LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_BORDER.0 | WS_VSCROLL.0 | WS_TABSTOP.0;
+    let inner = WIDTH - 32;
+    let heading = "Drag onto the bar";
+    control(window, w!("STATIC"), heading, 0, [16, 12, inner, 20], 0);
     let palette = control(
         window,
         w!("LISTBOX"),
         "",
         list,
-        [10, 30, 404, 180],
+        [16, 34, inner, 206],
         ID_PALETTE,
     );
     for name in WIDGETS {
-        add(palette, name);
+        add(palette, title(name));
     }
     for (name, _) in ROWS {
         add(palette, name);
     }
-    let _ = unsafe { MakeDragList(palette) };
-    control(window, w!("STATIC"), "Rows:", 0, [10, 220, 400, 20], 0);
+    control(
+        window,
+        w!("STATIC"),
+        "Rows on the bar",
+        0,
+        [16, 254, inner, 20],
+        0,
+    );
     let rows = control(
         window,
         w!("LISTBOX"),
         "",
         list,
-        [10, 242, 404, 160],
+        [16, 276, inner, 134],
         ID_ROWS,
     );
+    for list in [palette, rows] {
+        let height = crate::dialog::scale(ITEM_HEIGHT) as isize;
+        unsafe { SendMessageW(list, LB_SETITEMHEIGHT, None, Some(LPARAM(height))) };
+    }
     let buttons = [
-        (ID_FEWER, "- cell"),
-        (ID_MORE, "+ cell"),
-        (ID_UP, "Up"),
-        (ID_DOWN, "Down"),
-        (ID_REMOVE, "Remove"),
+        (ID_FEWER, "Fewer cells"),
+        (ID_MORE, "More cells"),
+        (ID_UP, "Move up"),
+        (ID_DOWN, "Move down"),
+        (ID_REMOVE, "Remove row"),
     ];
     for (i, (id, label)) in buttons.into_iter().enumerate() {
-        let x = 10 + i as i32 * 82;
+        let x = 16 + i as i32 * 86;
         control(
             window,
             w!("BUTTON"),
             label,
             WS_TABSTOP.0,
-            [x, 408, 76, 28],
+            [x, 420, 80, 30],
             id,
         );
     }
-    control(
-        window,
-        w!("STATIC"),
-        "Drag a widget, or a row by an empty cell or from the list, off to remove it.",
-        0,
-        [10, 444, 404, 36],
-        0,
-    );
+    let hint =
+        "Drag a widget off the bar to remove it, and a row by an empty cell or out of the list \
+                above. Right click a widget for its settings once this window is closed.";
+    control(window, w!("STATIC"), hint, 0, [16, 468, inner, 56], 0);
+    let _ = unsafe { MakeDragList(palette) };
     let _ = unsafe { MakeDragList(rows) };
     LISTS.set((palette, rows));
     fill();
@@ -220,8 +185,11 @@ pub fn fill() {
     let keep = selected(list);
     unsafe { SendMessageW(list, LB_RESETCONTENT, None, None) };
     for (i, row) in crate::widget_rows().iter().enumerate() {
-        let names: Vec<&str> = row.slots().map(|name| name.unwrap_or("-")).collect();
-        add(list, &format!("Row {}: {}", i + 1, names.join(", ")));
+        let names: Vec<&str> = row
+            .slots()
+            .map(|name| name.map_or("(empty)", title))
+            .collect();
+        add(list, &format!("{}.   {}", i + 1, names.join("  |  ")));
     }
     if let Some(at) = keep {
         unsafe { SendMessageW(list, LB_SETCURSEL, Some(WPARAM(at)), None) };

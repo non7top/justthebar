@@ -2,12 +2,14 @@
 
 mod about;
 mod bar;
+mod dialog;
 mod editor;
 mod exitip;
 mod preview;
 mod reveal;
 mod settings;
 mod throne;
+mod widgetconfig;
 mod widgets;
 
 use std::cell::{Cell, RefCell};
@@ -608,6 +610,30 @@ pub fn drop_widget(from: usize, to: usize) {
     }
 }
 
+/// A right click on widget cell `at`: the widget's settings.
+pub fn widget_menu(hwnd: HWND, at: usize) {
+    if editing() {
+        return;
+    }
+    let Some(path) = config_file() else {
+        return;
+    };
+    let Some(widget) = widget_at(at).and_then(widgets::create) else {
+        // An empty cell has no settings, only its place.
+        if shell::popup_menu(hwnd, &[("Edit widgets", true)]) == Some(0) {
+            editor::open();
+        }
+        return;
+    };
+    let root = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
+    if widgetconfig::open(widget, &root) {
+        editor::open();
+    }
+}
+
 /// Writes the containers to the config file.
 pub fn save_containers(rows: &[jtb_core::containers::Container]) {
     edit_config(|root| {
@@ -618,7 +644,7 @@ pub fn save_containers(rows: &[jtb_core::containers::Container]) {
 }
 
 /// Changes the config file as JSON, keeping what the change does not touch, and applies it.
-fn edit_config(change: impl FnOnce(&mut serde_json::Value)) {
+pub fn edit_config(change: impl FnOnce(&mut serde_json::Value)) {
     let Some(path) = STATE.with_borrow(|s| s.as_ref().and_then(|s| s.config_path.clone())) else {
         log("widgets: no config file to save to");
         return;
@@ -771,6 +797,7 @@ fn poll_config() {
                 let mut rest = state.config.clone();
                 rest.widgets.clone_from(&config.widgets);
                 rest.containers.clone_from(&config.containers);
+                rest.throne.clone_from(&config.throne);
                 let widgets_only = rest == config;
                 state.config = config;
                 Some(widgets_only)
@@ -789,6 +816,7 @@ fn poll_config() {
     if widgets_only {
         // `apply` would destroy and recreate every bar.
         let config = current_config();
+        throne::configure(&config.throne);
         widgets::rebuild(&config.widgets, &config.containers);
         bar::invalidate_all();
     } else if let Some((config, force)) = current_settings() {

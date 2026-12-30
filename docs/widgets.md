@@ -23,7 +23,7 @@ left of the clock). A change applies while the bar runs. An unknown name is skip
 | `volume` | three bars drawn by the bar, lit from the left by the level in red, green and orange, or all dim with a red slash when muted or at 0% (the percentage is in the tooltip) | opens the Windows quick settings |
 
 `vpn` can also follow [Throne](https://github.com/throneproj/Throne): turn on its remote API (it is
-off by default) and put the key it shows in `jtb.json`:
+off by default), right click the `vpn` widget and paste the key there. In `jtb.json` it is:
 
 ```json
 "throne": { "key": "...", "port": 9095 }
@@ -36,6 +36,9 @@ Planned: a calendar on the clock, memory and CPU, weather.
 
 Drag a widget onto another to move it there; dropped on one in the other place (bar or tray), it
 moves to that place. The new order is written to `jtb.json`.
+
+A right click on a widget opens its settings; the window is built from the options the widget
+declares (only `vpn` has any so far).
 
 ## Containers
 

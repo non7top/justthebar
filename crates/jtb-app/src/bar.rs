@@ -2183,6 +2183,7 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
             WM_RBUTTONUP => {
                 if let Some(bar) = bar {
                     match hit_at(hwnd, bar, lparam) {
+                        Hit::Tray(at) if crate::is_widget_cell(at) => crate::widget_menu(hwnd, at),
                         Hit::Tray(at) => crate::tray_mouse(at, Mouse::Up(Side::Right)),
                         Hit::Button(index) => {
                             crate::context_menu(task_monitor_of(hwnd), index, hwnd);
