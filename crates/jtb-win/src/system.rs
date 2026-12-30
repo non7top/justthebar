@@ -98,6 +98,25 @@ pub fn vpn() -> Option<(String, String)> {
         .map(|a| (a.name, a.description))
 }
 
+/// The next hop traffic to the internet takes (the VPN's while it routes everything); none
+/// without such a route or when the link has no router. A route lookup only, nothing is sent.
+pub fn default_gateway() -> Option<String> {
+    use windows::Win32::NetworkManagement::IpHelper::{GetBestRoute2, MIB_IPFORWARD_ROW2};
+    use windows::Win32::Networking::WinSock::{AF_INET, SOCKADDR_INET};
+    let mut to = SOCKADDR_INET::default();
+    let mut route = MIB_IPFORWARD_ROW2::default();
+    let mut source = SOCKADDR_INET::default();
+    to.Ipv4.sin_family = AF_INET;
+    to.Ipv4.sin_addr.S_un.S_addr = u32::from_ne_bytes([1, 1, 1, 1]);
+    let status = unsafe { GetBestRoute2(None, 0, None, &to, 0, &mut route, &mut source) };
+    if status.0 != 0 {
+        return None;
+    }
+    let bytes = unsafe { route.NextHop.Ipv4.sin_addr.S_un.S_addr }.to_ne_bytes();
+    let hop = std::net::Ipv4Addr::from(bytes);
+    (!hop.is_unspecified()).then(|| hop.to_string())
+}
+
 /// One line per network adapter, for the log when the widget finds no connection.
 pub fn network_report() -> String {
     adapters()

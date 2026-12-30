@@ -2,7 +2,8 @@ use std::cell::{Cell, RefCell};
 use std::ops::Range;
 
 use jtb_core::buttons::{
-    bar_layout_with_plan, close_rect, hit_test, plan_widgets, row_rect, tray_icon_rect, BarLayout,
+    bar_layout_with_plan, close_rect, hit_test, plan_widgets_with_lines, row_rect, tray_icon_rect,
+    BarLayout,
 };
 use jtb_core::config::{
     BarConfig, Button, ButtonStyle, Config, GlassKind, RendererKind, TitleScroll,
@@ -1254,11 +1255,10 @@ fn layout_for(hwnd: HWND, bar: AppBar, count: usize) -> BarLayout {
     let views = crate::bar_views(task_monitor_of(hwnd));
     let index = bar_index(hwnd);
     let tray = crate::tray_views(index, None);
-    let sizes: Vec<[f32; 3]> = crate::widget_views(index, tray.len(), None)
-        .iter()
-        .map(|w| w.sizes.array())
-        .collect();
-    let plan = plan_widgets(bar.edge(), width as f32, scale, &sizes);
+    let widgets = crate::widget_views(index, tray.len(), None);
+    let sizes: Vec<[f32; 3]> = widgets.iter().map(|w| w.sizes.array()).collect();
+    let lines: Vec<bool> = widgets.iter().map(|w| !w.detail.is_empty()).collect();
+    let plan = plan_widgets_with_lines(bar.edge(), width as f32, scale, &sizes, &lines);
     let clock_fmt = crate::clock_format();
     let clock_extent = jtb_core::clock::extent(&clock_fmt, bar.edge().is_horizontal());
     bar_layout_with_plan(

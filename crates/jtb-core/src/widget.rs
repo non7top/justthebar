@@ -13,6 +13,8 @@ pub struct WidgetState {
     pub symbol: String,
     /// Short text next to the icon, such as `87%` or `EN`; may be empty.
     pub label: String,
+    /// A second line under the label; when set, the widget takes a row of its own.
+    pub detail: String,
     pub tooltip: String,
     /// Color of the glyph (red, green, blue); none draws it in the bar's text color.
     pub tint: Option<[u8; 3]>,
@@ -59,6 +61,8 @@ const SLACK: f32 = 2.0;
 /// Thickness of a widget cell on a side bar: icon and label side by side, or stacked.
 pub const SIDE_THICK: f32 = 28.0;
 pub const STACKED_THICK: f32 = PAD + ICON + 1.0 + LABEL_LINE + PAD;
+/// Thickness of the row of a widget with two lines of text.
+pub const LINE_THICK: f32 = 2.0 * LABEL_LINE + 2.0 * PAD;
 
 /// How long a widget is along the bar in each layout: icon and label side by side, the label under
 /// the icon, and the icon alone (a text-only widget keeps its text).
@@ -77,6 +81,15 @@ impl WidgetSizes {
 
 /// The lengths (pixels at 100% scale) of a widget whose label measures `label_width` pixels.
 pub fn sizes(state: &WidgetState, label_width: f32) -> WidgetSizes {
+    if !state.detail.is_empty() {
+        // `label_width` is that of the longer line.
+        let own = ICON + GAP + label_width + SLACK + 2.0 * PAD;
+        return WidgetSizes {
+            side: own,
+            stacked: own,
+            compact: own,
+        };
+    }
     let text = if state.label.is_empty() || state.label_on_icon() {
         0.0
     } else {
@@ -167,6 +180,7 @@ pub fn battery_state(percent: u8, power: Power) -> WidgetState {
         icon: Some(WidgetIcon::Battery { percent, power }),
         symbol: String::new(),
         label: percent.to_string(),
+        detail: String::new(),
         tooltip: format!("Battery: {percent}%{note}"),
         tint: None,
     }
@@ -196,6 +210,7 @@ pub fn volume_state(percent: u8, muted: bool) -> WidgetState {
         }),
         symbol: String::new(),
         label: String::new(),
+        detail: String::new(),
         tooltip,
         tint: None,
     }
@@ -250,6 +265,7 @@ pub fn network_state(network: &Network) -> WidgetState {
         icon: None,
         symbol: glyph(code),
         label: String::new(),
+        detail: String::new(),
         tooltip,
         tint,
     }
@@ -296,7 +312,15 @@ pub fn openvpn_profile(config: &str) -> Option<String> {
 
 /// The VPN glyph, green while connected and grey otherwise; `adapter` names the connected one and
 /// `profile` what it is connected to, when that is known.
-pub fn vpn_state(adapter: Option<&str>, profile: Option<&str>) -> WidgetState {
+pub fn vpn_state(
+    adapter: Option<&str>,
+    profile: Option<&str>,
+    gateway: Option<&str>,
+) -> WidgetState {
+    let label = adapter
+        .map_or("VPN off", |name| profile.unwrap_or(name))
+        .to_string();
+    let detail = gateway.map_or_else(|| "no gateway".to_string(), |ip| format!("gw {ip}"));
     let (tooltip, tint) = match (adapter, profile) {
         (Some(name), Some(profile)) => (format!("VPN: {profile} ({name})"), [0x6C, 0xCB, 0x5F]),
         (Some(name), None) => (format!("VPN: connected ({name})"), [0x6C, 0xCB, 0x5F]),
@@ -305,8 +329,9 @@ pub fn vpn_state(adapter: Option<&str>, profile: Option<&str>) -> WidgetState {
     WidgetState {
         icon: None,
         symbol: glyph(0xE705),
-        label: String::new(),
-        tooltip,
+        label,
+        tooltip: format!("{tooltip}, {detail}"),
+        detail,
         tint: Some(tint),
     }
 }
@@ -324,6 +349,7 @@ pub fn language_state(iso_code: &str) -> WidgetState {
         symbol: String::new(),
         tooltip: format!("Input language: {code}"),
         label: code,
+        detail: String::new(),
         tint: None,
     }
 }
@@ -406,18 +432,33 @@ mod tests {
 
     #[test]
     fn vpn_state_says_whether_it_is_connected() {
-        let on = vpn_state(Some("Local Area Connection"), None);
-        let off = vpn_state(None, Some("stale"));
-        assert_eq!(on.tooltip, "VPN: connected (Local Area Connection)");
-        assert_eq!(off.tooltip, "VPN: not connected");
+        let on = vpn_state(Some("Local Area Connection"), None, None);
+        let off = vpn_state(None, Some("stale"), Some("192.168.1.1"));
+        assert_eq!(
+            on.tooltip,
+            "VPN: connected (Local Area Connection), no gateway"
+        );
+        assert_eq!(on.label, "Local Area Connection");
+        assert_eq!(off.tooltip, "VPN: not connected, gw 192.168.1.1");
+        assert_eq!(
+            (off.label.as_str(), off.detail.as_str()),
+            ("VPN off", "gw 192.168.1.1")
+        );
         assert_eq!(on.symbol, off.symbol);
         assert_ne!(on.tint, off.tint);
     }
 
     #[test]
     fn the_vpn_tooltip_names_a_known_profile() {
-        let state = vpn_state(Some("Local Area Connection"), Some("office"));
-        assert_eq!(state.tooltip, "VPN: office (Local Area Connection)");
+        let state = vpn_state(
+            Some("Local Area Connection"),
+            Some("office"),
+            Some("10.8.0.1"),
+        );
+        assert_eq!(
+            state.tooltip,
+            "VPN: office (Local Area Connection), gw 10.8.0.1"
+        );
     }
 
     #[test]

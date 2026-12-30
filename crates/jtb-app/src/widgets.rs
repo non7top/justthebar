@@ -192,6 +192,7 @@ impl Widget for Vpn {
         Some(widget::vpn_state(
             adapter.as_ref().map(|(name, _)| name.as_str()),
             profile.as_deref(),
+            system::default_gateway().as_deref(),
         ))
     }
 
@@ -286,11 +287,11 @@ fn show(state: WidgetState) -> Shown {
             centering_glyph(&state.symbol),
         ),
     };
-    let label_width = if state.label.is_empty() {
-        0.0
-    } else {
-        glyph::text_width(BAR_FONT, &state.label, BAR_FONT_PX) as f32
-    };
+    let label_width = [&state.label, &state.detail]
+        .into_iter()
+        .filter(|text| !text.is_empty())
+        .map(|text| glyph::text_width(BAR_FONT, text, BAR_FONT_PX) as f32)
+        .fold(0.0, f32::max);
     Shown {
         symbol,
         label: draw(
@@ -407,6 +408,7 @@ pub fn bar_views(hovered: Option<usize>) -> Vec<WidgetView> {
             .map(|(at, shown)| WidgetView {
                 symbol: shown.symbol.clone(),
                 label: shown.state.label.clone(),
+                detail: shown.state.detail.clone(),
                 sizes: widget::sizes(&shown.state, shown.label_width),
                 icon_size: shown.state.icon_size(),
                 icon_aspect: shown.state.icon_aspect(),
