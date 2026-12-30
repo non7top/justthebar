@@ -8,7 +8,7 @@ use std::time::{Duration, Instant, SystemTime};
 use jtb_core::config::{WidgetConfig, WidgetPlace};
 use jtb_core::containers::{self, Container};
 use jtb_core::icon::Icon;
-use jtb_core::scene::{PanelView, StartView, WidgetView};
+use jtb_core::scene::{BigCover, PanelView, StartView, WidgetView};
 use jtb_core::settings::{Kind, OptionSpec};
 use jtb_core::usage;
 use jtb_core::weather;
@@ -70,6 +70,10 @@ pub trait Widget {
     fn picture(&mut self) -> Option<Arc<Icon>> {
         None
     }
+    /// Set while the widget is to be a square of its picture on a side bar.
+    fn expanded(&mut self) -> Option<Expanded> {
+        None
+    }
     /// Set on the Start widget, which is drawn as the Start button.
     fn start(&mut self) -> Option<StartView> {
         None
@@ -86,6 +90,12 @@ pub trait Widget {
     fn wheel(&self) -> Option<VolumeOf> {
         None
     }
+}
+
+/// The pictures of an expanded widget: as it is, and while the pointer is on it.
+pub struct Expanded {
+    picture: Option<Arc<Icon>>,
+    hover: Arc<Icon>,
 }
 
 #[derive(PartialEq)]
@@ -386,8 +396,17 @@ fn open_vpn() {
 
 #[derive(Default)]
 struct Media {
-    /// The cover last seen, with the icon made of it.
-    cover: Option<(Arc<Vec<u8>>, Arc<Icon>)>,
+    /// The cover last seen, with the small and large icons made of it.
+    cover: Option<(Arc<media::Art>, Arc<Icon>, Arc<Icon>)>,
+}
+
+fn square(side: u32, bgra: Vec<u8>) -> Arc<Icon> {
+    Arc::new(Icon {
+        id: crate::next_icon_id(),
+        width: side,
+        height: side,
+        bgra,
+    })
 }
 
 impl Widget for Media {
@@ -403,22 +422,18 @@ impl Widget for Media {
         let playing = media::playing();
         let art = playing.as_ref().and_then(|p| p.art.clone());
         self.cover = art.map(|art| match self.cover.take() {
-            Some((old, icon)) if Arc::ptr_eq(&old, &art) => (old, icon),
+            Some(old) if Arc::ptr_eq(&old.0, &art) => old,
             _ => {
-                let icon = Arc::new(Icon {
-                    id: crate::next_icon_id(),
-                    width: media::ART,
-                    height: media::ART,
-                    bgra: art.to_vec(),
-                });
-                (art, icon)
+                let small = square(media::ART, art.small.clone());
+                let large = square(art.size, art.large.clone());
+                (art, small, large)
             }
         });
         playing.map(|p| widget::media_state(&p.title, &p.artist, p.paused))
     }
 
     fn picture(&mut self) -> Option<Arc<Icon>> {
-        self.cover.as_ref().map(|(_, icon)| Arc::clone(icon))
+        self.cover.as_ref().map(|(_, small, _)| Arc::clone(small))
     }
 
     fn click(&mut self) -> Option<Action> {
@@ -428,13 +443,24 @@ impl Widget for Media {
 
     fn hover_picture(&mut self) -> Option<Arc<Icon>> {
         let playing = media::playing()?;
-        let cover = playing.art.as_ref().map(|art| art.as_slice());
-        Some(Arc::new(Icon {
-            id: crate::next_icon_id(),
-            width: media::ART,
-            height: media::ART,
-            bgra: jtb_core::media::marked_cover(cover, media::ART, playing.paused),
-        }))
+        let cover = playing.art.as_ref().map(|art| art.small.as_slice());
+        let marked = jtb_core::media::marked_cover(cover, media::ART, playing.paused);
+        Some(square(media::ART, marked))
+    }
+
+    fn expanded(&mut self) -> Option<Expanded> {
+        if !crate::current_config().media.big_cover {
+            return None;
+        }
+        let playing = media::playing()?;
+        let art = playing.art.as_ref();
+        let size = art.map_or(media::LARGE, |art| art.size);
+        let cover = art.map(|art| art.large.as_slice());
+        let marked = jtb_core::media::marked_cover(cover, size, playing.paused);
+        Some(Expanded {
+            picture: self.cover.as_ref().map(|(_, _, large)| Arc::clone(large)),
+            hover: square(size, marked),
+        })
     }
 
     fn wheel(&self) -> Option<VolumeOf> {
@@ -665,6 +691,7 @@ struct Shown {
     hover: Option<Arc<Icon>>,
     start: Option<StartView>,
     panel: Option<PanelView>,
+    expanded: Option<Expanded>,
 }
 
 fn bitmap(icon: &widgeticon::WidgetIcon) -> Arc<Icon> {
@@ -761,6 +788,7 @@ fn show(
             icons: face.hours.iter().map(|hour| bitmap(&hour.icon)).collect(),
             face,
         }),
+        expanded: None,
         state,
     }
 }
@@ -923,8 +951,12 @@ fn refresh_where(wanted: impl Fn(&dyn Widget) -> bool) -> bool {
             let tooltip = cell.shown.as_ref().map(|s| s.state.tooltip.clone());
             let hover = cell.widget.hover_picture();
             let start = cell.widget.start();
-            cell.shown = state.map(|state| show(state, picture, hover, start));
-            // What plays and where one is stay out of the log; and memory use changes all the time.
+            let expanded = cell.widget.expanded();
+            cell.shown = state.map(|state| Shown {
+                expanded,
+                ..show(state, picture, hover, start)
+            });
+            // What plays is nobody's business in the log, and memory use changes all the time.
             if matches!(
                 cell.widget.name(),
                 "media" | "memory" | "ai-usage" | "weather"
@@ -996,43 +1028,55 @@ pub fn bar_views(shown: &[usize], hovered: Option<usize>) -> Vec<WidgetView> {
                 let row = slots.get(slot).map(|&(row, cells, _)| (row, cells));
                 let hovered = hovered == Some(at);
                 match &cell.shown {
-                    Some(shown) => WidgetView {
-                        symbol: match &shown.hover {
-                            Some(hover) if hovered && !outlined => Some(Arc::clone(hover)),
-                            _ => shown.symbol.clone(),
-                        },
-                        label: shown.state.label.clone(),
-                        detail: shown.state.detail.clone(),
-                        row,
-                        outlined,
-                        target: TARGETS.with_borrow(|t| t.contains(&slot)),
-                        sizes: {
-                            let mut sizes = widget::sizes(&shown.state, shown.label_width);
-                            if let Some(start) = &shown.start {
-                                let size = start.size;
-                                sizes = widget::WidgetSizes {
-                                    side: size,
-                                    stacked: size,
-                                    compact: size,
-                                };
-                            }
-                            if shown.picture.is_some() {
-                                sizes.side += widget::COVER - widget::ICON;
-                            }
-                            sizes
-                        },
-                        icon_size: match shown.picture {
-                            Some(_) => widget::COVER,
-                            None => shown.state.icon_size(),
-                        },
-                        icon_aspect: shown.state.icon_aspect(),
-                        label_on_icon: shown.state.label_on_icon(),
-                        listed: shown.state.listed(),
-                        hovered,
-                        clock: shown.state.clock.clone(),
-                        start: shown.start.clone(),
-                        panel: shown.panel.clone(),
-                    },
+                    Some(shown) => {
+                        WidgetView {
+                            symbol: match &shown.hover {
+                                Some(hover) if hovered && !outlined => Some(Arc::clone(hover)),
+                                _ => shown.symbol.clone(),
+                            },
+                            label: shown.state.label.clone(),
+                            detail: shown.state.detail.clone(),
+                            row,
+                            outlined,
+                            target: TARGETS.with_borrow(|t| t.contains(&slot)),
+                            sizes: {
+                                let mut sizes = widget::sizes(&shown.state, shown.label_width);
+                                if let Some(start) = &shown.start {
+                                    let size = start.size;
+                                    sizes = widget::WidgetSizes {
+                                        side: size,
+                                        stacked: size,
+                                        compact: size,
+                                    };
+                                }
+                                if shown.picture.is_some() {
+                                    sizes.side += widget::COVER - widget::ICON;
+                                }
+                                sizes
+                            },
+                            icon_size: match shown.picture {
+                                Some(_) => widget::COVER,
+                                None => shown.state.icon_size(),
+                            },
+                            icon_aspect: shown.state.icon_aspect(),
+                            label_on_icon: shown.state.label_on_icon(),
+                            listed: shown.state.listed(),
+                            hovered,
+                            clock: shown.state.clock.clone(),
+                            start: shown.start.clone(),
+                            panel: shown.panel.clone(),
+                            // Arranged as a row, so that the cells stay in their places.
+                            cover: shown.expanded.as_ref().filter(|_| !outlined).map(|big| {
+                                BigCover {
+                                    art: if hovered {
+                                        Some(Arc::clone(&big.hover))
+                                    } else {
+                                        big.picture.clone()
+                                    },
+                                }
+                            }),
+                        }
+                    }
                     // An empty cell lights up only as the target of a drag.
                     None => WidgetView {
                         symbol: None,
@@ -1054,6 +1098,7 @@ pub fn bar_views(shown: &[usize], hovered: Option<usize>) -> Vec<WidgetView> {
                         clock: None,
                         start: None,
                         panel: None,
+                        cover: None,
                     },
                 }
             })

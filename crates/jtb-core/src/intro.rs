@@ -388,6 +388,7 @@ mod tests {
             // The glass, then the two buttons.
             fills: vec![fill(rect(0.0, 200.0)), fill(buttons[0]), fill(buttons[1])],
             icons: Vec::new(),
+            shades: Vec::new(),
             labels: Vec::new(),
             hot: None,
             edge_line: None,

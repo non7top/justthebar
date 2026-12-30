@@ -180,6 +180,8 @@ pub struct WidgetView {
     pub start: Option<StartView>,
     /// Set on the weather widget once it has a reading.
     pub panel: Option<PanelView>,
+    /// Set on a widget expanded to a square of its picture, which only side bars do.
+    pub cover: Option<BigCover>,
 }
 
 /// The weather panel and the bitmaps of its hours, in order.
@@ -187,6 +189,12 @@ pub struct WidgetView {
 pub struct PanelView {
     pub face: weather::Panel,
     pub icons: Vec<Arc<Icon>>,
+}
+
+/// The picture of an expanded widget; without one its icon stands in the middle of the square.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BigCover {
+    pub art: Option<Arc<Icon>>,
 }
 
 /// What one task button shows.
@@ -241,6 +249,8 @@ pub struct Scene {
     pub font_px: f32,
     pub fills: Vec<Fill>,
     pub icons: Vec<IconDraw>,
+    /// Fills over the icons and under the labels.
+    pub shades: Vec<Fill>,
     pub labels: Vec<Label>,
     pub hot: Option<HotTrack>,
     /// Set on glass, where text is shadowed and buttons are outlined to stand out from what
@@ -528,6 +538,13 @@ pub fn build_scene(
     )
 }
 
+/// Behind the titles over an expanded cover, to keep them readable on any picture.
+const COVER_SHADE: Color = Color {
+    r: 0.0,
+    g: 0.0,
+    b: 0.0,
+    a: 0.6,
+};
 const DROP_MARK: Color = Color {
     r: 0.25,
     g: 0.65,
@@ -555,6 +572,9 @@ fn cell_factor(cell: Rect, scale: f32, tier: WidgetTier, view: &WidgetView) -> f
 /// How the widgets are laid out: by their rows when they are in containers, else flowing.
 pub fn widget_plan(edge: Edge, width: f32, scale: f32, widgets: &[WidgetView]) -> WidgetPlan {
     let sizes: Vec<[f32; 3]> = widgets.iter().map(|w| w.sizes.array()).collect();
+    let squares: Vec<usize> = (0..widgets.len())
+        .filter(|&at| widgets[at].cover.is_some() && !edge.is_horizontal())
+        .collect();
     if widgets.iter().all(|w| w.row.is_none()) {
         // Parts of the bar do not fit the thickness of the others.
         let room = width - 2.0 * widget::PAD * scale;
@@ -570,7 +590,9 @@ pub fn widget_plan(edge: Edge, width: f32, scale: f32, widgets: &[WidgetView]) -
                 }
             })
             .collect();
-        return plan_widgets_with_lines(edge, width, scale, &sizes, &lines);
+        let mut plan = plan_widgets_with_lines(edge, width, scale, &sizes, &lines);
+        plan.squares = squares;
+        return plan;
     }
     let views: Vec<(usize, [f32; 3], bool)> = widgets
         .iter()
@@ -585,6 +607,7 @@ pub fn widget_plan(edge: Edge, width: f32, scale: f32, widgets: &[WidgetView]) -
         .map(|w| w.row.map_or(0, |(row, _)| row))
         .collect();
     let mut plan = plan_containers(edge, width, scale, &rows, &views);
+    plan.squares = squares;
     let mut at = 0;
     for (i, view) in widgets.iter().enumerate() {
         at += usize::from(i > 0 && rows[i] != rows[i - 1]);
@@ -794,6 +817,7 @@ pub fn build_scene_with_widgets(
     let white = Color::rgb(1.0, 1.0, 1.0);
     let mut fills = Vec::new();
     let mut icons = Vec::new();
+    let mut shades = Vec::new();
     let clock_box = clock_rect_sized(edge, width, height, scale, clock_extent);
     let mut labels: Vec<Label> = clock_labels(clock_box, clock, 1.0).collect();
     let plan = widget_plan(edge, width, scale, widgets);
@@ -912,6 +936,75 @@ pub fn build_scene_with_widgets(
             let text = (view.sizes.compact * scale).max(1.0);
             let shrink = ((cell.right - cell.left) / text).min(1.0);
             labels.extend(clock_labels(rect, &clock.lines, shrink));
+            continue;
+        }
+        if let Some(big) = view.cover.as_ref().filter(|_| !edge.is_horizontal()) {
+            // The margin is where the hover glow of the panel shows.
+            let inset = widget::GAP * scale;
+            let square = Rect {
+                left: cell.left + inset,
+                top: cell.top + inset,
+                right: cell.right - inset,
+                bottom: cell.bottom - inset,
+            };
+            let art = big.art.as_ref().map(|art| IconDraw {
+                rect: fit(square, art.width, art.height),
+                icon: Arc::clone(art),
+                opacity: 1.0,
+            });
+            let note = view.symbol.as_ref().map(|symbol| {
+                let half = widget::COVER * scale / 2.0;
+                let x = (square.left + square.right) / 2.0;
+                let y = (square.top + square.bottom) / 2.0;
+                IconDraw {
+                    rect: Rect {
+                        left: x - half,
+                        top: y - half,
+                        right: x + half,
+                        bottom: y + half,
+                    },
+                    icon: Arc::clone(symbol),
+                    opacity: 1.0,
+                }
+            });
+            icons.extend(art.or(note));
+            let texts: Vec<&String> = [&view.label, &view.detail]
+                .into_iter()
+                .filter(|t| !t.is_empty())
+                .collect();
+            if texts.is_empty() {
+                continue;
+            }
+            let line = widget::LABEL_LINE * scale;
+            let pad = widget::PAD * scale;
+            let strip = Rect {
+                top: square.bottom - texts.len() as f32 * line - 2.0 * pad,
+                ..square
+            };
+            shades.push(Fill {
+                rect: strip,
+                color: COVER_SHADE,
+                round: None,
+            });
+            for (i, text) in texts.into_iter().enumerate() {
+                let top = strip.top + pad + i as f32 * line;
+                labels.push(Label {
+                    rect: Rect {
+                        left: strip.left + 2.0 * pad,
+                        right: strip.right - 2.0 * pad,
+                        top,
+                        bottom: top + line,
+                    },
+                    text: text.clone(),
+                    color: white,
+                    align: Align::Left,
+                    font_scale: 1.0,
+                    scroll_x: 0.0,
+                    marquee: Some(0.0),
+                    opacity: 1.0,
+                    button: None,
+                });
+            }
             continue;
         }
         let has_label = !view.label.is_empty();
@@ -1368,6 +1461,7 @@ pub fn build_scene_with_widgets(
         font_px: 14.0 * scale,
         fills,
         icons,
+        shades,
         labels,
         hot: None,
         edge_line: None,
@@ -1398,6 +1492,7 @@ mod tests {
             clock: state.clock,
             start: None,
             panel: None,
+            cover: None,
         }
     }
 
@@ -1418,6 +1513,121 @@ mod tests {
             clock: None,
             ..clock_view(None, "")
         }
+    }
+
+    fn media_view(row: Option<(usize, usize)>, art: Option<Arc<Icon>>) -> WidgetView {
+        let state = widget::media_state("Song", "Band", false);
+        WidgetView {
+            symbol: Some(icon(2, 32, 32)),
+            label: state.label.clone(),
+            detail: state.detail.clone(),
+            sizes: widget::sizes(&state, 40.0),
+            listed: true,
+            clock: None,
+            cover: Some(BigCover { art }),
+            ..clock_view(row, "")
+        }
+    }
+
+    fn icon(id: u64, width: u32, height: u32) -> Arc<Icon> {
+        Arc::new(Icon {
+            id,
+            width,
+            height,
+            bgra: Vec::new(),
+        })
+    }
+
+    fn side_bar(edge: Edge, widgets: &[WidgetView]) -> Scene {
+        let (width, height) = if edge.is_horizontal() {
+            (1600.0, 40.0)
+        } else {
+            (200.0, 900.0)
+        };
+        build_scene_with_widgets(
+            edge,
+            width,
+            height,
+            1.0,
+            Color::rgb(0.0, 0.0, 0.0),
+            &[],
+            0.0,
+            &[],
+            &[],
+            widgets,
+            ButtonStyle::default(),
+        )
+    }
+
+    #[test]
+    fn an_expanded_cover_is_a_square_with_the_titles_over_its_bottom() {
+        for row in [None, Some((0, 1))] {
+            let view = media_view(row, Some(icon(1, 300, 300)));
+            let scene = side_bar(Edge::Left, &[view]);
+            let art = &scene.icons[0];
+            assert_eq!(art.icon.id, 1);
+            let (width, height) = (
+                art.rect.right - art.rect.left,
+                art.rect.bottom - art.rect.top,
+            );
+            assert_eq!((width, height), (186.0, 186.0));
+            let strip = scene.shades[0].rect;
+            assert_eq!(strip.bottom, art.rect.bottom);
+            assert_eq!(strip.right - strip.left, width);
+            let texts: Vec<&str> = scene.labels.iter().map(|l| l.text.as_str()).collect();
+            assert_eq!(texts, ["Song", "Band"]);
+            for label in &scene.labels {
+                assert_eq!(label.marquee, Some(0.0));
+                assert!(label.rect.top >= strip.top && label.rect.bottom <= strip.bottom);
+                assert!(label.rect.left > strip.left && label.rect.right < strip.right);
+            }
+            assert_eq!(scene.panels.len(), usize::from(row.is_some()));
+        }
+    }
+
+    #[test]
+    fn without_a_cover_the_note_stands_in_the_middle_of_the_square() {
+        let scene = side_bar(Edge::Right, &[media_view(None, None)]);
+        let note = &scene.icons[0];
+        assert_eq!(note.icon.id, 2);
+        assert_eq!(note.rect.right - note.rect.left, widget::COVER);
+        assert_eq!(note.rect.left, 100.0 - widget::COVER / 2.0);
+    }
+
+    #[test]
+    fn an_expanded_cover_takes_a_row_of_its_own_and_the_rows_make_room() {
+        let other = |row| media_view(Some((row, 2)), None);
+        let plain = WidgetView {
+            cover: None,
+            ..other(1)
+        };
+        let views = [media_view(Some((0, 1)), None), plain, other(1)];
+        let plan = widget_plan(Edge::Left, 200.0, 1.0, &views);
+        assert_eq!(plan.squares, [0, 2]);
+        let layout = |plan: &WidgetPlan| {
+            bar_layout_with_plan(Edge::Left, 200.0, 900.0, 1.0, 1, None, 0, plan, 0.0, 1.0)
+        };
+        let cells = layout(&plan).tray;
+        let size = |r: Rect| (r.right - r.left, r.bottom - r.top);
+        let room = 200.0 - 2.0 * widget::PANEL_PAD;
+        assert_eq!(size(cells[0]), (room, room));
+        assert_eq!(size(cells[2]), (room, room));
+        // The other cell of the second row stretches over it, below the square.
+        assert_eq!(cells[1].right - cells[1].left, room);
+        assert!(cells[0].bottom <= cells[2].top && cells[2].bottom <= cells[1].top);
+    }
+
+    #[test]
+    fn a_top_or_bottom_bar_does_not_expand_the_cover() {
+        let view = media_view(None, Some(icon(1, 300, 300)));
+        let normal = WidgetView {
+            cover: None,
+            ..view.clone()
+        };
+        assert_eq!(
+            side_bar(Edge::Bottom, &[view]),
+            side_bar(Edge::Bottom, &[normal])
+        );
     }
 
     #[test]

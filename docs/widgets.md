@@ -21,7 +21,7 @@ left of the clock). A change applies while the bar runs. An unknown name is skip
 | `exit-flag` | the flag and country code of the address the internet sees (the address is in the tooltip), looked up at `https://www.cloudflare.com/cdn-cgi/trace` when the widget starts, when the network or VPN changes and every 15 minutes; blinks for 3 seconds when it changed; `?` while unknown | nothing |
 | `language` | the two letter code of the input language of the foreground window, such as `EN` (three letters for a language that has no two letter code) | opens a menu of the installed keyboard layouts; the choice is applied to the window that had the focus |
 | `network` | Wi-Fi signal bars, a plug for a cable, a globe when offline | opens the Windows quick settings |
-| `media` | what Windows shows on the lock screen as now playing: the cover (else a note) and the title, with the artist under it; the row is gone while nothing plays | plays or pauses, and the cover shows which while the pointer is on it; the mouse wheel turns the player's volume in the Windows mixer; right click: previous, next |
+| `media` | what Windows shows on the lock screen as now playing: the cover (else a note) and the title, with the artist under it; the row is gone while nothing plays | plays or pauses, and the cover shows which while the pointer is on it; the mouse wheel turns the player's volume in the Windows mixer; right click: previous, next; middle click on a side bar: the large cover (see below) |
 | `ai-usage` | four thin bars: the 5 hour and 7 day limits of Claude Code, then those of agy. The fill is the share of the limit used and the white mark the share of the window gone; past the mark it is red, as the limit would run out before it resets. A reading over 10 minutes old is faded. The figures are in the tooltip | right click to choose the file (see below) |
 | `memory` | two thin bars filled with the share of memory (above) and of video memory (below) in use: green, yellow from 70%, red from 90%; the figures are in the tooltip. The video memory is that of the adapter with the most of its own | nothing |
 | `vpn` | on the bar a row of its own: a VPN glyph and the name of what has the default route, green when that is a VPN (the profile, else the adapter), grey when it is not (the Wi-Fi name, or `Ethernet`); under it, after `↳`, the VPNs that are up without the default route (OpenVPN, WireGuard, Wintun, Tailscale, AnyConnect, Fortinet or a Windows VPN); the tooltip also names the adapter. The profile name is known only for OpenVPN Connect | opens OpenVPN Connect if it is installed, else the VPN page of Windows settings |
@@ -128,6 +128,18 @@ default place and leaves its buttons dead for a while, so the placement happens 
   from outside after it appears (`flyout.rs`). That works but flashes.
 
 Closing `jtb-app.exe` clears the target. A physical Win+A is never moved.
+
+## The large cover
+
+On a side bar a middle click on `media` turns its row into a square as wide as the bar's rows, with
+the cover filling it and the title and artist on a dark strip over its bottom; lines that do not fit
+go round as they do in the row. Another middle click brings the row back. Clicks, the wheel, the
+tooltip and the pause mark under the pointer work as before. The rows above and the task list make
+room, and a widget sharing the row moves under the square. Without a cover the note stands in the
+middle. While widgets are being arranged in containers the normal row is shown.
+
+The choice is saved in `jtb.json` as `"media": { "big_cover": true }`. Top and bottom bars ignore it,
+and a middle click does nothing there.
 
 ## AI usage file
 
