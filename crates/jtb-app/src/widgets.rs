@@ -46,6 +46,8 @@ pub trait Widget {
     fn name(&self) -> &'static str;
     /// The name shown to people.
     fn title(&self) -> &'static str;
+    /// What the widgets window says about it.
+    fn description(&self) -> &'static str;
     /// The widget's settings in `jtb.json`; its settings window is built from them.
     fn options(&self) -> &'static [OptionSpec] {
         &[]
@@ -134,6 +136,10 @@ impl Widget for Battery {
         "Battery"
     }
 
+    fn description(&self) -> &'static str {
+        "The charge of the battery, with a bolt while on power. Click it for quick settings."
+    }
+
     fn state(&mut self) -> Option<WidgetState> {
         system::battery().map(|(percent, power)| widget::battery_state(percent, power))
     }
@@ -152,6 +158,10 @@ impl Widget for Language {
 
     fn title(&self) -> &'static str {
         "Input language"
+    }
+
+    fn description(&self) -> &'static str {
+        "The input language you type in. Click it to pick another."
     }
 
     fn state(&mut self) -> Option<WidgetState> {
@@ -179,6 +189,10 @@ impl Widget for Volume {
 
     fn title(&self) -> &'static str {
         "Volume"
+    }
+
+    fn description(&self) -> &'static str {
+        "How loud the speakers are. The wheel turns them up and down."
     }
 
     fn quick(&self) -> bool {
@@ -224,6 +238,10 @@ impl Widget for Network {
 
     fn title(&self) -> &'static str {
         "Network"
+    }
+
+    fn description(&self) -> &'static str {
+        "Wi-Fi signal, wired or offline at a glance. Click it for quick settings."
     }
 
     fn state(&mut self) -> Option<WidgetState> {
@@ -285,6 +303,10 @@ impl Widget for Vpn {
 
     fn title(&self) -> &'static str {
         "VPN"
+    }
+
+    fn description(&self) -> &'static str {
+        "Where your traffic goes: the VPN that is connected, or the local network."
     }
 
     fn options(&self) -> &'static [OptionSpec] {
@@ -395,6 +417,10 @@ impl Widget for ExitFlag {
         "Exit country flag"
     }
 
+    fn description(&self) -> &'static str {
+        "The flag of the country your address is seen from. It blinks on a change."
+    }
+
     fn state(&mut self) -> Option<WidgetState> {
         let exit = crate::exitip::current();
         if let Some(now) = &exit {
@@ -449,6 +475,10 @@ impl Widget for Media {
 
     fn title(&self) -> &'static str {
         "Now playing"
+    }
+
+    fn description(&self) -> &'static str {
+        "Cover, title and artist of what plays. Click to pause, scroll for its volume."
     }
 
     fn state(&mut self) -> Option<WidgetState> {
@@ -516,6 +546,10 @@ impl Widget for Memory {
         "Memory"
     }
 
+    fn description(&self) -> &'static str {
+        "Bars for the memory and video memory in use."
+    }
+
     fn state(&mut self) -> Option<WidgetState> {
         let ram = memory::ram()?;
         let video = self.video.get_or_insert_with(|| {
@@ -548,6 +582,10 @@ impl Widget for AiUsage {
 
     fn title(&self) -> &'static str {
         "AI usage"
+    }
+
+    fn description(&self) -> &'static str {
+        "How much of the Claude Code and agy limits is used and when they reset."
     }
 
     fn options(&self) -> &'static [OptionSpec] {
@@ -591,6 +629,10 @@ impl Widget for Clock {
         "Clock"
     }
 
+    fn description(&self) -> &'static str {
+        "The time and date, in the format you chose. Click it for the calendar."
+    }
+
     fn state(&mut self) -> Option<WidgetState> {
         let format = crate::clock_format();
         Some(widget::clock_state(&format, &crate::bar::local_time()))
@@ -610,6 +652,10 @@ impl Widget for Start {
 
     fn title(&self) -> &'static str {
         "Start button"
+    }
+
+    fn description(&self) -> &'static str {
+        "The Start button, placed in a cell of its own."
     }
 
     fn state(&mut self) -> Option<WidgetState> {
@@ -651,6 +697,10 @@ impl Widget for Weather {
         "Weather"
     }
 
+    fn description(&self) -> &'static str {
+        "The weather now and, where there is room, the next hours."
+    }
+
     fn options(&self) -> &'static [OptionSpec] {
         &WEATHER_OPTIONS
     }
@@ -689,6 +739,10 @@ impl Widget for Hardware {
         "Hardware"
     }
 
+    fn description(&self) -> &'static str {
+        "Temperatures and fan speeds of an ASUS laptop. Click to pick a performance mode."
+    }
+
     fn state(&mut self) -> Option<WidgetState> {
         hardware::hardware_state(&crate::hardware::current())
     }
@@ -709,6 +763,10 @@ impl Widget for Empty {
     }
 
     fn title(&self) -> &'static str {
+        ""
+    }
+
+    fn description(&self) -> &'static str {
         ""
     }
 
@@ -1084,83 +1142,208 @@ pub fn bar_views(shown: &[usize], hovered: Option<usize>) -> Vec<WidgetView> {
             .map(|(at, (slot, cell))| {
                 let row = slots.get(slot).map(|&(row, cells, _)| (row, cells));
                 let hovered = hovered == Some(at);
+                let target = TARGETS.with_borrow(|t| t.contains(&slot));
                 match &cell.shown {
-                    Some(shown) => {
-                        WidgetView {
-                            symbol: match &shown.hover {
-                                Some(hover) if hovered && !outlined => Some(Arc::clone(hover)),
-                                _ => shown.symbol.clone(),
-                            },
-                            label: shown.state.label.clone(),
-                            detail: shown.state.detail.clone(),
-                            row,
-                            outlined,
-                            target: TARGETS.with_borrow(|t| t.contains(&slot)),
-                            sizes: {
-                                let mut sizes = widget::sizes(&shown.state, shown.label_width);
-                                if let Some(start) = &shown.start {
-                                    let size = start.size;
-                                    sizes = widget::WidgetSizes {
-                                        side: size,
-                                        stacked: size,
-                                        compact: size,
-                                    };
-                                }
-                                if shown.picture.is_some() {
-                                    sizes.side += widget::COVER - widget::ICON;
-                                }
-                                sizes
-                            },
-                            icon_size: match shown.picture {
-                                Some(_) => widget::COVER,
-                                None => shown.state.icon_size(),
-                            },
-                            icon_aspect: shown.state.icon_aspect(),
-                            label_on_icon: shown.state.label_on_icon(),
-                            listed: shown.state.listed(),
-                            hovered,
-                            clock: shown.state.clock.clone(),
-                            start: shown.start.clone(),
-                            panel: shown.panel.clone(),
-                            // Arranged as a row, so that the cells stay in their places.
-                            cover: shown.expanded.as_ref().filter(|_| !outlined).map(|big| {
-                                BigCover {
-                                    art: if hovered {
-                                        Some(Arc::clone(&big.hover))
-                                    } else {
-                                        big.picture.clone()
-                                    },
-                                }
-                            }),
-                        }
-                    }
-                    // An empty cell lights up only as the target of a drag.
-                    None => WidgetView {
-                        symbol: None,
-                        label: String::new(),
-                        detail: String::new(),
-                        row,
-                        outlined,
-                        target: TARGETS.with_borrow(|t| t.contains(&slot)),
-                        sizes: widget::WidgetSizes {
-                            side: 0.0,
-                            stacked: 0.0,
-                            compact: 0.0,
-                        },
-                        icon_size: widget::ICON,
-                        icon_aspect: 1.0,
-                        label_on_icon: false,
-                        listed: false,
-                        hovered: hovered && outlined,
-                        clock: None,
-                        start: None,
-                        panel: None,
-                        cover: None,
-                    },
+                    Some(shown) => view(shown, row, outlined, target, hovered),
+                    None => empty_view(row, outlined, target, hovered),
                 }
             })
             .collect()
     })
+}
+
+/// What the bar draws for a widget showing `shown`.
+fn view(
+    shown: &Shown,
+    row: Option<(usize, usize)>,
+    outlined: bool,
+    target: bool,
+    hovered: bool,
+) -> WidgetView {
+    WidgetView {
+        symbol: match &shown.hover {
+            Some(hover) if hovered && !outlined => Some(Arc::clone(hover)),
+            _ => shown.symbol.clone(),
+        },
+        label: shown.state.label.clone(),
+        detail: shown.state.detail.clone(),
+        row,
+        outlined,
+        target,
+        sizes: {
+            let mut sizes = widget::sizes(&shown.state, shown.label_width);
+            if let Some(start) = &shown.start {
+                let size = start.size;
+                sizes = widget::WidgetSizes {
+                    side: size,
+                    stacked: size,
+                    compact: size,
+                };
+            }
+            if shown.picture.is_some() {
+                sizes.side += widget::COVER - widget::ICON;
+            }
+            sizes
+        },
+        icon_size: match shown.picture {
+            Some(_) => widget::COVER,
+            None => shown.state.icon_size(),
+        },
+        icon_aspect: shown.state.icon_aspect(),
+        label_on_icon: shown.state.label_on_icon(),
+        listed: shown.state.listed(),
+        hovered,
+        clock: shown.state.clock.clone(),
+        start: shown.start.clone(),
+        panel: shown.panel.clone(),
+        // Arranged as a row, so that the cells stay in their places.
+        cover: shown
+            .expanded
+            .as_ref()
+            .filter(|_| !outlined)
+            .map(|big| BigCover {
+                art: if hovered {
+                    Some(Arc::clone(&big.hover))
+                } else {
+                    big.picture.clone()
+                },
+            }),
+    }
+}
+
+/// An empty cell, which lights up only as the target of a drag.
+pub fn empty_view(
+    row: Option<(usize, usize)>,
+    outlined: bool,
+    target: bool,
+    hovered: bool,
+) -> WidgetView {
+    WidgetView {
+        symbol: None,
+        label: String::new(),
+        detail: String::new(),
+        row,
+        outlined,
+        target,
+        sizes: widget::WidgetSizes {
+            side: 0.0,
+            stacked: 0.0,
+            compact: 0.0,
+        },
+        icon_size: widget::ICON,
+        icon_aspect: 1.0,
+        label_on_icon: false,
+        listed: false,
+        hovered: hovered && outlined,
+        clock: None,
+        start: None,
+        panel: None,
+        cover: None,
+    }
+}
+
+/// A cover for the preview of the player.
+fn sample_cover() -> Arc<Icon> {
+    let side = media::ART;
+    let bgra = (0..side * side)
+        .flat_map(|i| {
+            let (x, y) = (i % side * 255 / side, i / side * 255 / side);
+            [200, y as u8 / 2 + 40, x as u8, 255]
+        })
+        .collect();
+    square(side, bgra)
+}
+
+/// Made-up weather with five hours ahead.
+fn sample_weather() -> WidgetState {
+    const NOW: u64 = 1_900_000_000;
+    let hours = (1..=5)
+        .map(|i| weather::Hour {
+            at: NOW + i * 3600,
+            temperature: 18.0 + i as f64,
+            code: if i < 3 { 1 } else { 61 },
+            day: true,
+        })
+        .collect();
+    let reading = weather::Reading {
+        temperature: 18.0,
+        feels_like: 17.0,
+        wind: 9.0,
+        high: 22.0,
+        low: 11.0,
+        code: 2,
+        day: true,
+        utc_offset: 0,
+        hours,
+    };
+    let view = weather::View {
+        place: Some("Sampleton".into()),
+        reading: Some((reading, weather::Units::Celsius, NOW)),
+        problem: None,
+    };
+    weather::weather_state(&view, NOW)
+}
+
+/// The widget `name` as a bar shows it, with made-up readings.
+pub fn sample(name: &str) -> Option<WidgetView> {
+    let state = match name {
+        "ai-usage" => usage::usage_state(
+            "claude 5h 42 1009000 1000000\nclaude 7d 63 1300000 1000000\n\
+             agy 5h 15 1012000 1000000\nagy 7d 30 1200000 1000000\n",
+            1_000_000,
+            None,
+        ),
+        "battery" => widget::battery_state(72, widget::Power::Charging),
+        containers::CLOCK => widget::clock_state(
+            &crate::clock_format(),
+            &jtb_core::clock::Time {
+                year: 2030,
+                month: 5,
+                day: 17,
+                weekday: 5,
+                hour: 10,
+                minute: 24,
+                ..Default::default()
+            },
+        ),
+        "exit-flag" => widget::exit_state(
+            Some(&jtb_core::exitip::Exit {
+                ip: "203.0.113.7".into(),
+                country: *b"se",
+            }),
+            false,
+        ),
+        "hardware" => hardware::hardware_state(&hardware::Reading {
+            cpu_temp: Some(58),
+            gpu_temp: Some(47),
+            cpu_rpm: Some(2400),
+            gpu_rpm: Some(2100),
+            mode_device: Some(hardware::ModeDevice::Rog),
+            chosen: Some(hardware::Chosen {
+                mode: Mode::Balanced,
+                ghelper: None,
+                on_battery: false,
+            }),
+            ghelper: None,
+        })?,
+        "language" => widget::language_state("en"),
+        "media" => widget::media_state("Sample Song", "Example Band", false),
+        "memory" => widget::memory_state((9 << 30, 16 << 30), Some((3 << 30, 8 << 30))),
+        "network" => widget::network_state(&widget::Network::Wifi {
+            name: "Home".into(),
+            quality: 100,
+        }),
+        containers::START => widget::start_state(),
+        "volume" => widget::volume_state(60, false),
+        "vpn" => widget::vpn_state(Some(("tap", true)), Some("Office VPN"), "Home"),
+        "weather" => sample_weather(),
+        _ => return None,
+    };
+    let picture = (name == "media").then(sample_cover);
+    let start =
+        (name == containers::START).then(|| crate::start_view(&crate::current_config().start));
+    let shown = show(state, picture, None, start);
+    Some(view(&shown, Some((0, 1)), false, false, false))
 }
 
 /// The name of the `at`th shown widget (tray ones first, then bar ones).

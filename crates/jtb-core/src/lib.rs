@@ -28,6 +28,7 @@ pub mod usage;
 pub mod weather;
 pub mod widget;
 pub mod widgeticon;
+pub mod widgetsmenu;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]

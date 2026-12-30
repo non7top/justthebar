@@ -75,6 +75,12 @@ window onto the bar, a widget dragged off the bar is removed, a row dragged off 
 row list is removed with its widgets, and clicks do nothing. The window also
 changes a row's cell count, moves and removes rows.
 
+The window has one card for each widget and for new rows of 1, 3 and 5 cells: a preview drawn as a
+side bar draws the widget, with made-up readings, then its name and what it does. Drag a card onto a
+bar. The wheel or the scrollbars scroll the cards and the row list, the title bar moves the window,
+and the close button or Alt+F4 closes it; Esc or a right click cancels a drag. With
+`appearance.aero` the window is glass like the bar, else dark.
+
 ## The clock as a widget
 
 Every bar shows a clock at its end. Once `clock` is in a row (or, without rows, in `widgets`), none
