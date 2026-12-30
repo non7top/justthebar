@@ -124,6 +124,51 @@ pub struct Status {
     pub profile: Option<String>,
     pub tun: bool,
     pub system_proxy: bool,
+    pub profile_type: Option<String>,
+    /// The id of the routing profile in use.
+    pub route: Option<i64>,
+    /// What that routing profile says, when it could be read.
+    pub routing: Option<Routing>,
+}
+
+/// The outbound number of the running profile.
+pub const PROXY: i64 = -1;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Routing {
+    /// `rules`, `raw` or `remote`.
+    pub kind: String,
+    /// Where traffic no rule matches goes; none for a raw configuration, which says it itself.
+    pub default_outbound: Option<i64>,
+    /// The ids of the VPN profiles that run alongside, and their names once asked.
+    pub endpoints: Vec<i64>,
+    pub endpoint_names: Vec<String>,
+}
+
+pub fn route_request(id: i64) -> String {
+    format!(r#"{{"method":"GET","path":"/v1/routes/{id}"}}"#)
+}
+
+pub fn parse_route(response: &[u8]) -> Option<Routing> {
+    let response: Value = serde_json::from_slice(response).ok()?;
+    if response.get("status")?.as_u64()? != 200 {
+        return None;
+    }
+    let body = response.get("body")?;
+    let kind = body.get("kind").and_then(Value::as_str).unwrap_or("rules");
+    Some(Routing {
+        kind: kind.to_string(),
+        default_outbound: body
+            .get("default_outbound")
+            .and_then(Value::as_i64)
+            .filter(|_| kind != "raw"),
+        endpoints: body
+            .get("endpoints")
+            .and_then(Value::as_array)
+            .map(|ids| ids.iter().filter_map(Value::as_i64).collect())
+            .unwrap_or_default(),
+        endpoint_names: Vec::new(),
+    })
 }
 
 pub fn parse_status(response: &[u8]) -> Option<Status> {
@@ -142,7 +187,30 @@ pub fn parse_status(response: &[u8]) -> Option<Status> {
             .map(str::to_string),
         tun: flag("tun"),
         system_proxy: flag("system_proxy"),
+        profile_type: body
+            .get("profile")
+            .and_then(|p| p.get("type"))
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        route: body
+            .get("route")
+            .and_then(|r| r.get("id"))
+            .and_then(Value::as_i64),
+        routing: None,
     })
+}
+
+pub fn profile_request(id: i64) -> String {
+    format!(r#"{{"method":"GET","path":"/v1/profiles/{id}"}}"#)
+}
+
+pub fn parse_profile_name(response: &[u8]) -> Option<String> {
+    let response: Value = serde_json::from_slice(response).ok()?;
+    if response.get("status")?.as_u64()? != 200 {
+        return None;
+    }
+    let name = response.get("body")?.get("name")?.as_str()?;
+    Some(name.to_string())
 }
 
 #[cfg(test)]
@@ -184,6 +252,21 @@ mod tests {
         let (mut session, _) = Session::new(&key, &[1; RANDOM_LEN], &[2; RANDOM_LEN]);
         assert_eq!(session.open([0, 0, 0, 16], &[0; 16]), None);
         assert_eq!(Session::body_len([0, 0, 0, 15]), None);
+    }
+
+    #[test]
+    fn the_default_outbound_is_read_from_the_routing_profile() {
+        let routing = parse_route(
+            br#"{"status":200,"body":{"kind":"rules","default_outbound":-2,"endpoints":[1]}}"#,
+        )
+        .unwrap();
+        assert_eq!(routing.default_outbound, Some(-2));
+        assert_eq!(routing.endpoints, [1]);
+        let name = parse_profile_name(br#"{"status":200,"body":{"name":"lab"}}"#);
+        assert_eq!(name.as_deref(), Some("lab"));
+        let raw = parse_route(br#"{"status":200,"body":{"kind":"raw","default_outbound":-1}}"#);
+        assert_eq!(raw.unwrap().default_outbound, None);
+        assert_eq!(parse_route(br#"{"status":404}"#), None);
     }
 
     #[test]
