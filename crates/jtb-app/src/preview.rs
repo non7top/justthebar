@@ -5,17 +5,20 @@ use jtb_core::config::GlassKind;
 use jtb_core::preview::preview_scene;
 use jtb_core::scene::Color;
 use jtb_core::Edge;
-use jtb_ui::{D2dRenderer, Renderer};
+use jtb_ui::{D2dRenderer, D3dRenderer, Renderer};
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
 
 use crate::log;
 
+/// The renderer of a popup window, and the glass it was made for.
+type Kept = ((isize, Option<GlassKind>), Box<dyn Renderer>);
+
 thread_local! {
     /// Color and glass of the panel the popup was opened from.
     static STYLE: Cell<Option<(Color, Option<GlassKind>)>> = const { Cell::new(None) };
-    static RENDERER: RefCell<Option<(Option<GlassKind>, D2dRenderer)>> = const { RefCell::new(None) };
+    static RENDERER: RefCell<Option<Kept>> = const { RefCell::new(None) };
 }
 
 pub fn show(
@@ -31,7 +34,7 @@ pub fn show(
         picked: crate::pick_window,
         paint,
     };
-    jtb_win::preview::show(windows, anchor, edge, scale, events);
+    jtb_win::preview::show(windows, anchor, edge, scale, glass.is_some(), events);
 }
 
 fn paint(window: HWND) {
@@ -54,7 +57,8 @@ fn paint(window: HWND) {
         scale,
     );
     // Taken out while drawing: a paint may arrive from inside another one.
-    let kept = RENDERER.take().filter(|(made, _)| *made == glass);
+    let key = (window.0 as isize, glass);
+    let kept = RENDERER.take().filter(|(made, _)| *made == key);
     let renderer = match kept {
         Some((_, renderer)) => Ok(renderer),
         None => {
@@ -63,13 +67,19 @@ fn paint(window: HWND) {
                     log(&format!("preview: aero: {e}"));
                 }
             }
-            D2dRenderer::new(window, width, height, glass.is_some())
+            // Glass shows through a composed window only, as on the bars.
+            if glass.is_some() {
+                D3dRenderer::new(window, width, height).map(|r| Box::new(r) as Box<dyn Renderer>)
+            } else {
+                D2dRenderer::new(window, width, height, false)
+                    .map(|r| Box::new(r) as Box<dyn Renderer>)
+            }
         }
     };
     let drawn = renderer.and_then(|mut renderer| {
         renderer.resize(width, height)?;
         renderer.draw(&scene)?;
-        RENDERER.set(Some((glass, renderer)));
+        RENDERER.set(Some((key, renderer)));
         Ok(())
     });
     if let Err(e) = drawn {
