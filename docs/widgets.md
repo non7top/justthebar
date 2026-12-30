@@ -19,7 +19,7 @@ left of the clock). A change applies while the bar runs. An unknown name is skip
 | `start` | the Start button, with the art and size of `start`; once placed, the bars no longer show their own at the start (see below) | opens the Start menu; right click: the Start menu's folders |
 | `battery` | a fat battery lying on its side, drawn by the bar as tall as the ink of the Wi-Fi glyph and filled from the left to the level, with the number on it (the percent sign is in the tooltip): green from 50%, yellow from 25%, orange above 15%, red at 15% or less; blue with a bolt while the power cable is connected (charging, or plugged in and full); hidden on a machine without a battery | opens the Windows quick settings |
 | `exit-flag` | the flag and country code of the address the internet sees (the address is in the tooltip), looked up at `https://www.cloudflare.com/cdn-cgi/trace` when the widget starts, when the network or VPN changes and every 15 minutes; blinks for 3 seconds when it changed; `?` while unknown | nothing |
-| `hardware` | on an ASUS laptop: CPU temperature and fan speed with those of the GPU under them, beside a dial for the performance mode (needle left and green for Silent, up and blue for Balanced, right and red for Turbo, no needle while not known); a value the driver does not give is left out, and without the driver the widget is hidden (see below) | opens a menu of Silent, Balanced and Turbo |
+| `hardware` | on an ASUS laptop: CPU temperature and fan speed with those of the GPU under them, each beside its chip; the performance mode is named in the tooltip, and while there is no reading a dial stands for it (needle left and green for Silent, up and blue for Balanced, right and red for Turbo, no needle while not known); a value the driver does not give is left out, and without the driver the widget is hidden (see below) | opens a menu of Silent, Balanced and Turbo |
 | `language` | the two letter code of the input language of the foreground window, such as `EN` (three letters for a language that has no two letter code) | opens a menu of the installed keyboard layouts; the choice is applied to the window that had the focus |
 | `network` | Wi-Fi signal bars, a plug for a cable, a globe when offline | opens the Windows quick settings |
 | `media` | what Windows shows on the lock screen as now playing: the cover (else a note) and the title, with the artist under it; the row is gone while nothing plays | plays or pauses, and the cover shows which while the pointer is on it; the mouse wheel turns the player's volume in the Windows mixer; right click: previous, next; middle click on a side bar: the large cover (see below) |
@@ -74,6 +74,12 @@ while it is open: a flat list is first turned into rows, widgets and new rows ar
 window onto the bar, a widget dragged off the bar is removed, a row dragged off by an empty cell or out of the window's
 row list is removed with its widgets, and clicks do nothing. The window also
 changes a row's cell count, moves and removes rows.
+
+The window has one card for each widget and for new rows of 1, 3 and 5 cells: a preview drawn as a
+side bar draws the widget, with made-up readings, then its name and what it does. Drag a card onto a
+bar. The wheel or the scrollbars scroll the cards and the row list, the title bar moves the window,
+and the close button or Alt+F4 closes it; Esc or a right click cancels a drag. With
+`appearance.aero` the window is glass like the bar, else dark.
 
 ## The clock as a widget
 

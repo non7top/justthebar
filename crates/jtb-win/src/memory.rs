@@ -1,5 +1,6 @@
 //! How much of the memory and of the video memory is in use.
 use windows::core::{w, PCWSTR};
+use windows::Win32::Foundation::LUID;
 use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory1, IDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE,
 };
@@ -32,7 +33,8 @@ pub struct Video {
 
 impl Video {
     pub fn new() -> Result<Video, String> {
-        let (total, instance) = largest_adapter()?;
+        let (total, luid) = largest_adapter()?;
+        let instance = format!("luid_0x{:08x}_0x{:08x}_", luid.HighPart, luid.LowPart);
         let mut query = PDH_HQUERY::default();
         let mut used = PDH_HCOUNTER::default();
         unsafe {
@@ -108,10 +110,10 @@ fn check(what: &str, status: u32) -> Result<(), String> {
     }
 }
 
-fn largest_adapter() -> Result<(u64, String), String> {
+pub(crate) fn largest_adapter() -> Result<(u64, LUID), String> {
     let step = |e: windows::core::Error| format!("adapters: {e}");
     let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1() }.map_err(step)?;
-    let mut best: Option<(u64, String)> = None;
+    let mut best: Option<(u64, LUID)> = None;
     let mut index = 0;
     while let Ok(adapter) = unsafe { factory.EnumAdapters1(index) } {
         index += 1;
@@ -123,9 +125,7 @@ fn largest_adapter() -> Result<(u64, String), String> {
         }
         let total = described.DedicatedVideoMemory as u64;
         if total > best.as_ref().map_or(0, |b| b.0) {
-            let luid = described.AdapterLuid;
-            let instance = format!("luid_0x{:08x}_0x{:08x}_", luid.HighPart, luid.LowPart);
-            best = Some((total, instance));
+            best = Some((total, described.AdapterLuid));
         }
     }
     best.ok_or_else(|| "no adapter has video memory of its own".into())

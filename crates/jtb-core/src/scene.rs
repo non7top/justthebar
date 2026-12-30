@@ -270,6 +270,8 @@ pub struct Scene {
     pub bevel: Option<f32>,
     /// The bordered panels behind listed widgets, which glass shines on.
     pub panels: Vec<Rect>,
+    /// Scenes drawn last, each cut to its rectangle: the lists that scroll.
+    pub panes: Vec<(Rect, Scene)>,
 }
 
 /// The Win7 light on the button under the pointer: a glow that follows it, a gloss and a rim.
@@ -1066,13 +1068,13 @@ pub fn build_scene_with_widgets(
                 rect: Rect {
                     left,
                     top: icon_top,
-                    right: left + size,
+                    right: left + size * view.icon_aspect,
                     bottom: icon_top + size,
                 },
                 icon: Arc::clone(symbol),
                 opacity: 1.0,
             });
-            let text_left = left + size + widget::GAP * scale;
+            let text_left = left + size * view.icon_aspect + widget::GAP * scale;
             let texts = [&view.label, &view.detail];
             for (i, text) in texts.into_iter().filter(|t| !t.is_empty()).enumerate() {
                 let top = top + i as f32 * line;
@@ -1478,6 +1480,7 @@ pub fn build_scene_with_widgets(
         edge_line: None,
         bevel: (style == ButtonStyle::Raised).then(|| scale.round().max(1.0)),
         panels,
+        panes: Vec::new(),
     }
 }
 

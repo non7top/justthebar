@@ -220,7 +220,7 @@ fn register_class() {
 }
 
 /// Rounds the corners, by the window manager where it can (Windows 11), else by a region.
-fn round_corners(window: HWND, width: i32, height: i32, radius: i32) {
+pub fn round_corners(window: HWND, width: i32, height: i32, radius: i32) {
     unsafe {
         let preference = DWMWCP_ROUND;
         let rounded = DwmSetWindowAttribute(
@@ -235,7 +235,7 @@ fn round_corners(window: HWND, width: i32, height: i32, radius: i32) {
             SetWindowRgn(window, Some(region), false);
             return;
         }
-        // The flyout draws its own border.
+        // The window draws its own border.
         let none = DWMWA_COLOR_NONE;
         let _ = DwmSetWindowAttribute(
             window,

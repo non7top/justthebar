@@ -80,6 +80,8 @@ impl WidgetState {
             Some(WidgetIcon::Flag { .. }) => FLAG_ICON,
             Some(WidgetIcon::Weather { .. }) => VOLUME_ICON,
             Some(WidgetIcon::Gauge { .. }) => VOLUME_ICON,
+            // One line of text for each of the two.
+            Some(WidgetIcon::Chips { .. }) => 2.0 * LABEL_LINE,
             None => ICON,
         }
     }

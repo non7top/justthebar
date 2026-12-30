@@ -819,6 +819,15 @@ pub fn popup_style(hwnd: HWND) -> (Color, Option<GlassKind>) {
     style.unwrap_or_else(|| (background_of(hwnd), None))
 }
 
+/// The color and glass of a glass bar, else of any bar, for a window that belongs to none.
+pub fn window_style() -> (Color, Option<GlassKind>) {
+    let hwnd = BARS.with_borrow(|bars| {
+        let glass = bars.iter().find(|b| b.aero);
+        glass.or(bars.first()).map(|b| b.hwnd)
+    });
+    popup_style(hwnd.unwrap_or_default())
+}
+
 /// Where the flyout of a widget clicked just now belongs: the bar under the cursor.
 pub fn flyout_anchor() -> Option<jtb_win::flyout::Anchor> {
     use windows::Win32::Graphics::Gdi::{

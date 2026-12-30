@@ -118,6 +118,13 @@ pub fn temperature(reply: &[u8]) -> Option<u8> {
     u8::try_from(value).ok().filter(|t| (1..125).contains(t))
 }
 
+/// The display driver's tenths of a degree, for a GPU the ASUS sensor does not cover.
+pub fn driver_temperature(deci: u32) -> Option<u8> {
+    u8::try_from(deci.div_ceil(10))
+        .ok()
+        .filter(|t| (1..125).contains(t))
+}
+
 /// Revolutions per minute; 0 is a stopped fan.
 pub fn fan_rpm(reply: &[u8]) -> Option<u32> {
     status(reply)
@@ -208,11 +215,19 @@ fn line(name: &str, temp: Option<u8>, rpm: Option<u32>) -> String {
     }
 }
 
+/// The narrow row's form of `line`: a side bar has no room for names and units.
+fn short(temp: Option<u8>, rpm: Option<u32>) -> Option<String> {
+    let temp = temp.map(|t| format!("{t}\u{b0}"));
+    let rpm = rpm.map(|r| r.to_string());
+    let parts: Vec<String> = temp.into_iter().chain(rpm).collect();
+    (!parts.is_empty()).then(|| parts.join(" "))
+}
+
 /// A gauge for the mode with the CPU and GPU under each other; none when there is nothing to show.
 pub fn hardware_state(reading: &Reading) -> Option<WidgetState> {
     let cpu = line("CPU", reading.cpu_temp, reading.cpu_rpm);
     let gpu = line("GPU", reading.gpu_temp, reading.gpu_rpm);
-    let mut lines: Vec<String> = [cpu, gpu].into_iter().filter(|l| !l.is_empty()).collect();
+    let lines: Vec<String> = [cpu, gpu].into_iter().filter(|l| !l.is_empty()).collect();
     if lines.is_empty() && reading.mode_device.is_none() {
         return None;
     }
@@ -229,12 +244,26 @@ pub fn hardware_state(reading: &Reading) -> Option<WidgetState> {
     });
     let tooltip: Vec<&str> = title.iter().chain(&lines).map(String::as_str).collect();
     let tooltip = tooltip.join("\n");
-    let mut lines = lines.drain(..);
+    let shorts = [
+        short(reading.cpu_temp, reading.cpu_rpm),
+        short(reading.gpu_temp, reading.gpu_rpm),
+    ];
+    // The dial stands for the mode only while there is no reading to show.
+    let [has_cpu, has_gpu] = [shorts[0].is_some(), shorts[1].is_some()];
+    let icon = if has_cpu || has_gpu {
+        WidgetIcon::Chips {
+            cpu: has_cpu,
+            gpu: has_gpu,
+        }
+    } else {
+        WidgetIcon::Gauge { mode }
+    };
+    let mut shorts = shorts.into_iter().flatten();
     Some(WidgetState {
-        icon: Some(WidgetIcon::Gauge { mode }),
+        icon: Some(icon),
         symbol: String::new(),
-        label: lines.next().unwrap_or_default(),
-        detail: lines.next().unwrap_or_default(),
+        label: shorts.next().unwrap_or_default(),
+        detail: shorts.next().unwrap_or_default(),
         tooltip,
         tint: None,
         clock: None,
@@ -299,6 +328,13 @@ mod tests {
     }
 
     #[test]
+    fn a_driver_temperature_is_in_tenths_and_zero_is_none() {
+        assert_eq!(driver_temperature(470), Some(47));
+        assert_eq!(driver_temperature(0), None);
+        assert_eq!(driver_temperature(1250), None);
+    }
+
+    #[test]
     fn only_one_means_the_mode_was_taken() {
         assert!(accepted(&reply(1)));
         assert!(!accepted(&reply(0)));
@@ -349,13 +385,14 @@ mod tests {
             ..Reading::default()
         };
         let state = hardware_state(&reading).unwrap();
-        assert_eq!(state.label, "CPU 54 C  2400 rpm");
-        assert_eq!(state.detail, "GPU 0 rpm");
+        assert_eq!(state.label, "54\u{b0} 2400");
+        assert_eq!(state.detail, "0");
         assert_eq!(state.tooltip, "Mode: Silent\nCPU 54 C  2400 rpm\nGPU 0 rpm");
         assert_eq!(
             state.icon,
-            Some(WidgetIcon::Gauge {
-                mode: Some(Mode::Silent)
+            Some(WidgetIcon::Chips {
+                cpu: true,
+                gpu: true
             })
         );
     }
@@ -371,9 +408,15 @@ mod tests {
         let state = hardware_state(&no_modes).unwrap();
         assert_eq!(
             (state.label.as_str(), state.detail.as_str()),
-            ("GPU 40 C", "")
+            ("40\u{b0}", "")
         );
         assert_eq!(state.tooltip, "GPU 40 C");
-        assert_eq!(state.icon, Some(WidgetIcon::Gauge { mode: None }));
+        assert_eq!(
+            state.icon,
+            Some(WidgetIcon::Chips {
+                cpu: false,
+                gpu: true
+            })
+        );
     }
 }

@@ -407,9 +407,13 @@ impl ScenePainter {
     /// Uploads the scene's icons that are not cached yet and drops cached ones no longer shown.
     fn sync_bitmaps(&mut self, target: &ID2D1RenderTarget, scene: &Scene) -> Result<()> {
         let ss = self.supersample;
+        let icons = || {
+            let panes = scene.panes.iter().flat_map(|(_, pane)| &pane.icons);
+            scene.icons.iter().chain(panes)
+        };
         self.bitmaps
-            .retain(|key, _| scene.icons.iter().any(|draw| bitmap_key(draw, ss) == *key));
-        for draw in &scene.icons {
+            .retain(|key, _| icons().any(|draw| bitmap_key(draw, ss) == *key));
+        for draw in icons() {
             let icon = &draw.icon;
             let key = bitmap_key(draw, ss);
             if self.bitmaps.contains_key(&key) {
@@ -445,7 +449,6 @@ impl ScenePainter {
 
     pub(crate) fn draw_onto(&mut self, target: &ID2D1RenderTarget, scene: &Scene) -> Result<()> {
         self.sync_bitmaps(target, scene)?;
-        let ss = self.supersample;
         unsafe {
             target.BeginDraw();
             // ClearType needs an opaque surface under the text.
@@ -455,6 +458,21 @@ impl ScenePainter {
                 D2D1_TEXT_ANTIALIAS_MODE_DEFAULT
             });
             target.Clear(Some(&color(scene.background)));
+            self.paint(target, scene)?;
+            for (clip, pane) in &scene.panes {
+                target.PushAxisAlignedClip(&rect(*clip), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                let painted = self.paint(target, pane);
+                target.PopAxisAlignedClip();
+                painted?;
+            }
+            target.EndDraw(None, None)
+        }
+    }
+
+    /// Everything of `scene` but its background and panes.
+    fn paint(&mut self, target: &ID2D1RenderTarget, scene: &Scene) -> Result<()> {
+        let ss = self.supersample;
+        unsafe {
             for (index, fill) in scene.fills.iter().enumerate() {
                 let brush = target.CreateSolidColorBrush(&color(fill.color), None)?;
                 match fill.round {
@@ -605,8 +623,8 @@ impl ScenePainter {
                     target.PopLayer();
                 }
             }
-            target.EndDraw(None, None)
         }
+        Ok(())
     }
 }
 

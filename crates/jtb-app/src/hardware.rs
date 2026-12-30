@@ -7,7 +7,7 @@ use std::time::{Duration, Instant, SystemTime};
 use jtb_core::hardware::{self, Chosen, Mode, ModeDevice, Reading};
 use jtb_core::widget::Power;
 use jtb_win::atkacpi::Driver;
-use jtb_win::system;
+use jtb_win::{gputemp, system};
 
 const POLL: Duration = Duration::from_secs(2);
 const CHECK: Duration = Duration::from_millis(500);
@@ -77,6 +77,8 @@ pub fn select(mode: Mode) {
 struct Reader {
     driver: Option<Driver>,
     missing_logged: bool,
+    /// The first answer of the display driver is logged, to tell why a GPU shows no temperature.
+    gpu_logged: bool,
     chosen: Option<Chosen>,
     /// Wall clock, which unlike a monotonic one surely counts the time asleep.
     last: Option<SystemTime>,
@@ -96,6 +98,16 @@ impl Reader {
         }
     }
 
+    fn driver_gpu_temp(&mut self) -> Option<u8> {
+        let answer = gputemp::deci_celsius();
+        if !std::mem::replace(&mut self.gpu_logged, true) {
+            crate::log(&format!(
+                "widgets: no ASUS GPU temperature, the display driver says {answer:?} tenths C"
+            ));
+        }
+        hardware::driver_temperature(answer.ok()?)
+    }
+
     fn poll(&mut self) {
         let now = SystemTime::now();
         let gap = self
@@ -106,13 +118,21 @@ impl Reader {
             self.chosen = None;
         }
         self.open();
-        let Some(driver) = &self.driver else {
+        if self.driver.is_none() {
             shared(|s| s.reading = Reading::default());
+            return;
+        }
+        let asus_gpu = self
+            .driver
+            .as_ref()
+            .and_then(|d| hardware::temperature(&d.read(hardware::GPU_TEMP)));
+        let gpu_temp = asus_gpu.or_else(|| self.driver_gpu_temp());
+        let Some(driver) = &self.driver else {
             return;
         };
         let mut reading = Reading {
             cpu_temp: hardware::temperature(&driver.read(hardware::CPU_TEMP)),
-            gpu_temp: hardware::temperature(&driver.read(hardware::GPU_TEMP)),
+            gpu_temp,
             cpu_rpm: hardware::fan_rpm(&driver.read(hardware::CPU_FAN)),
             gpu_rpm: hardware::fan_rpm(&driver.read(hardware::GPU_FAN)),
             mode_device: mode_device(driver),
