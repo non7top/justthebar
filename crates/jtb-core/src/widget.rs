@@ -25,7 +25,9 @@ pub struct WidgetState {
 impl WidgetState {
     /// Whether it is laid out as an icon before its name, with anything else listed under it.
     pub fn listed(&self) -> bool {
-        !self.detail.is_empty() || self.symbol == glyph(VPN_GLYPH)
+        !self.detail.is_empty()
+            || self.symbol == glyph(VPN_GLYPH)
+            || self.symbol == glyph(MEDIA_GLYPH)
     }
 
     /// Whether there is an icon or glyph, as opposed to text alone.
@@ -56,6 +58,10 @@ impl WidgetState {
 }
 
 const VPN_GLYPH: u32 = 0xE705;
+/// A music note, shown while the player gives no cover.
+const MEDIA_GLYPH: u32 = 0xE8D6;
+/// A long title does not make its cell longer than this.
+const LISTED_LABEL: f32 = 180.0;
 
 /// Size of an icon on the bar, in pixels at 100% scale.
 pub const ICON: f32 = 20.0;
@@ -95,6 +101,7 @@ impl WidgetSizes {
 /// The lengths (pixels at 100% scale) of a widget whose label measures `label_width` pixels.
 pub fn sizes(state: &WidgetState, label_width: f32) -> WidgetSizes {
     if state.listed() {
+        let label_width = label_width.min(LISTED_LABEL);
         // `label_width` is that of the longer line.
         let own = ICON + GAP + label_width + SLACK + 2.0 * PAD;
         return WidgetSizes {
@@ -428,6 +435,25 @@ pub fn throne_state(status: &throne::Status, local: &str) -> Option<WidgetState>
     Some(route_state(default, local, &beside, tooltip))
 }
 
+/// What plays: the title, with the artist under it.
+pub fn media_state(title: &str, artist: &str, paused: bool) -> WidgetState {
+    let mut tooltip = match artist {
+        "" => title.to_string(),
+        _ => format!("{title} - {artist}"),
+    };
+    if paused {
+        tooltip.push_str(" (paused)");
+    }
+    WidgetState {
+        icon: None,
+        symbol: glyph(MEDIA_GLYPH),
+        label: title.to_string(),
+        detail: artist.to_string(),
+        tooltip,
+        tint: None,
+    }
+}
+
 /// The input language indicator: the language code in capitals, two letters such as `EN` (three
 /// for a language that has no two letter code).
 pub fn language_state(iso_code: &str) -> WidgetState {
@@ -569,6 +595,15 @@ mod tests {
         assert_eq!(rows(&placeholder), row("home", ""));
         let connecting = status("connecting", true, throne::PROXY, &[]);
         assert_eq!(rows(&connecting), row("home", "\u{21B3} connecting..."));
+    }
+
+    #[test]
+    fn media_is_listed_and_a_long_title_stays_in_bounds() {
+        let state = media_state("Song", "", true);
+        assert_eq!(state.tooltip, "Song (paused)");
+        assert!(state.listed());
+        assert!(sizes(&state, 900.0).side < 220.0);
+        assert_eq!(media_state("Song", "Band", false).tooltip, "Song - Band");
     }
 
     #[test]
