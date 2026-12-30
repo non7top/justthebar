@@ -670,10 +670,11 @@ impl Widget for Weather {
             units: config.units,
         });
         // Whole minutes, so that the widget is drawn again only once a minute.
-        Some(weather::weather_state(
-            &view,
-            crate::weather::now() / 60 * 60,
-        ))
+        let mut state = weather::weather_state(&view, crate::weather::now() / 60 * 60);
+        if config.collapsed {
+            state.panel = None;
+        }
+        Some(state)
     }
 }
 

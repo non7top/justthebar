@@ -853,6 +853,21 @@ pub fn toggle_big_cover() {
     });
 }
 
+/// Collapses or expands the weather widget's panel, in the config file.
+pub fn toggle_weather_panel() {
+    let collapsed = !current_config().weather.collapsed;
+    edit_config(|root| {
+        if let Some(root) = root.as_object_mut() {
+            let weather = root
+                .entry("weather")
+                .or_insert_with(|| serde_json::json!({}));
+            if let Some(weather) = weather.as_object_mut() {
+                weather.insert("collapsed".to_string(), collapsed.into());
+            }
+        }
+    });
+}
+
 /// Changes the config file as JSON, keeping what the change does not touch, and applies it.
 pub fn edit_config(change: impl FnOnce(&mut serde_json::Value)) {
     let Some(path) = STATE.with_borrow(|s| s.as_ref().and_then(|s| s.config_path.clone())) else {
