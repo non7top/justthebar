@@ -310,27 +310,34 @@ pub fn openvpn_profile(config: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-/// The VPN glyph, green while connected and grey otherwise; `adapter` names the connected one and
-/// `profile` what it is connected to, when that is known.
-pub fn vpn_state(
-    adapter: Option<&str>,
-    profile: Option<&str>,
-    gateway: Option<&str>,
-) -> WidgetState {
+/// The VPN glyph, green while connected and grey otherwise. `adapter` is the connected one's
+/// name and whether it has the default route; `profile` what it is connected to, when known.
+pub fn vpn_state(adapter: Option<(&str, bool)>, profile: Option<&str>) -> WidgetState {
     let label = adapter
-        .map_or("VPN off", |name| profile.unwrap_or(name))
+        .map_or("VPN off", |(name, _)| profile.unwrap_or(name))
         .to_string();
-    let detail = gateway.map_or_else(|| "no gateway".to_string(), |ip| format!("gw {ip}"));
+    let detail = match adapter {
+        Some((_, true)) => "default gateway: yes",
+        Some((_, false)) => "default gateway: no",
+        None => "not connected",
+    }
+    .to_string();
     let (tooltip, tint) = match (adapter, profile) {
-        (Some(name), Some(profile)) => (format!("VPN: {profile} ({name})"), [0x6C, 0xCB, 0x5F]),
-        (Some(name), None) => (format!("VPN: connected ({name})"), [0x6C, 0xCB, 0x5F]),
+        (Some((name, _)), Some(profile)) => (
+            format!("VPN: {profile} ({name}), {detail}"),
+            [0x6C, 0xCB, 0x5F],
+        ),
+        (Some((name, _)), None) => (
+            format!("VPN: connected ({name}), {detail}"),
+            [0x6C, 0xCB, 0x5F],
+        ),
         (None, _) => ("VPN: not connected".to_string(), [0x8A, 0x8A, 0x8A]),
     };
     WidgetState {
         icon: None,
         symbol: glyph(0xE705),
         label,
-        tooltip: format!("{tooltip}, {detail}"),
+        tooltip,
         detail,
         tint: Some(tint),
     }
@@ -432,33 +439,24 @@ mod tests {
 
     #[test]
     fn vpn_state_says_whether_it_is_connected() {
-        let on = vpn_state(Some("Local Area Connection"), None, None);
-        let off = vpn_state(None, Some("stale"), Some("192.168.1.1"));
-        assert_eq!(
-            on.tooltip,
-            "VPN: connected (Local Area Connection), no gateway"
-        );
-        assert_eq!(on.label, "Local Area Connection");
-        assert_eq!(off.tooltip, "VPN: not connected, gw 192.168.1.1");
+        let on = vpn_state(Some(("tap", false)), None);
+        let off = vpn_state(None, Some("stale"));
+        assert_eq!(on.tooltip, "VPN: connected (tap), default gateway: no");
+        assert_eq!(on.label, "tap");
+        assert_eq!(off.tooltip, "VPN: not connected");
         assert_eq!(
             (off.label.as_str(), off.detail.as_str()),
-            ("VPN off", "gw 192.168.1.1")
+            ("VPN off", "not connected")
         );
         assert_eq!(on.symbol, off.symbol);
         assert_ne!(on.tint, off.tint);
     }
 
     #[test]
-    fn the_vpn_tooltip_names_a_known_profile() {
-        let state = vpn_state(
-            Some("Local Area Connection"),
-            Some("office"),
-            Some("10.8.0.1"),
-        );
-        assert_eq!(
-            state.tooltip,
-            "VPN: office (Local Area Connection), gw 10.8.0.1"
-        );
+    fn the_vpn_row_names_the_profile_and_the_default_route() {
+        let state = vpn_state(Some(("tap", true)), Some("office"));
+        assert_eq!(state.label, "office");
+        assert_eq!(state.detail, "default gateway: yes");
     }
 
     #[test]

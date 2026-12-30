@@ -186,13 +186,14 @@ impl Widget for Vpn {
     fn state(&mut self) -> Option<WidgetState> {
         let adapter = system::vpn();
         let profile = match &adapter {
-            Some((_, description)) if widget::is_openvpn_adapter(description) => self.profile(),
+            Some(vpn) if widget::is_openvpn_adapter(&vpn.description) => self.profile(),
             _ => None,
         };
         Some(widget::vpn_state(
-            adapter.as_ref().map(|(name, _)| name.as_str()),
+            adapter
+                .as_ref()
+                .map(|vpn| (vpn.name.as_str(), vpn.default_route)),
             profile.as_deref(),
-            system::default_gateway().as_deref(),
         ))
     }
 

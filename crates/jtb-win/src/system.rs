@@ -89,18 +89,29 @@ pub fn network() -> Network {
     Network::Offline
 }
 
-/// The name and driver description of the first VPN adapter that is up; none when there is no VPN
-/// connection.
-pub fn vpn() -> Option<(String, String)> {
+/// The first VPN adapter that is up.
+pub struct VpnAdapter {
+    pub name: String,
+    pub description: String,
+    /// Whether internet traffic is routed into it.
+    pub default_route: bool,
+}
+
+/// None when there is no VPN connection.
+pub fn vpn() -> Option<VpnAdapter> {
     adapters()
         .into_iter()
         .find(|a| a.up && is_vpn_adapter(a.kind, &a.description))
-        .map(|a| (a.name, a.description))
+        .map(|a| VpnAdapter {
+            default_route: default_route_interface() == Some(a.index),
+            name: a.name,
+            description: a.description,
+        })
 }
 
-/// The next hop traffic to the internet takes (the VPN's while it routes everything); none
-/// without such a route or when the link has no router. A route lookup only, nothing is sent.
-pub fn default_gateway() -> Option<String> {
+/// The interface traffic to the internet takes, which also sees a VPN that overrides the
+/// default route with two halves of it. A route lookup only, nothing is sent.
+fn default_route_interface() -> Option<u32> {
     use windows::Win32::NetworkManagement::IpHelper::{GetBestRoute2, MIB_IPFORWARD_ROW2};
     use windows::Win32::Networking::WinSock::{AF_INET, SOCKADDR_INET};
     let mut to = SOCKADDR_INET::default();
@@ -109,12 +120,7 @@ pub fn default_gateway() -> Option<String> {
     to.Ipv4.sin_family = AF_INET;
     to.Ipv4.sin_addr.S_un.S_addr = u32::from_ne_bytes([1, 1, 1, 1]);
     let status = unsafe { GetBestRoute2(None, 0, None, &to, 0, &mut route, &mut source) };
-    if status.0 != 0 {
-        return None;
-    }
-    let bytes = unsafe { route.NextHop.Ipv4.sin_addr.S_un.S_addr }.to_ne_bytes();
-    let hop = std::net::Ipv4Addr::from(bytes);
-    (!hop.is_unspecified()).then(|| hop.to_string())
+    (status.0 == 0).then_some(route.InterfaceIndex)
 }
 
 /// One line per network adapter, for the log when the widget finds no connection.
@@ -135,6 +141,7 @@ const ETHERNET: u32 = 6;
 const WIFI: u32 = 71;
 
 struct Adapter {
+    index: u32,
     kind: u32,
     up: bool,
     gateway: bool,
@@ -301,6 +308,7 @@ fn adapters() -> Vec<Adapter> {
                 }
             };
             found.push(Adapter {
+                index: unsafe { a.Anonymous1.Anonymous.IfIndex },
                 kind: a.IfType,
                 up: a.OperStatus == IfOperStatusUp,
                 gateway: !a.FirstGatewayAddress.is_null(),
