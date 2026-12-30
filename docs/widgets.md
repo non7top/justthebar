@@ -23,6 +23,9 @@ left of the clock). A change applies while the bar runs. An unknown name is skip
 
 Planned: a calendar on the clock, memory and CPU, weather.
 
+Drag a widget onto another to move it there; dropped on one in the other place (bar or tray), it
+moves to that place. The new order is written to `jtb.json`.
+
 ## Layout on a side bar
 
 The widgets sit in one row. Each cell is as long as its content: the measured width of the label plus

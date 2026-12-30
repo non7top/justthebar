@@ -100,6 +100,9 @@ struct BarWindow {
     drag_pos: Option<(i32, i32)>,
     dragging: bool,
     link_drag: bool,
+    /// Widget cell and position where the left button went down, and whether it became a drag.
+    widget_press: Option<(usize, i32, i32)>,
+    widget_dragging: bool,
     /// Button under a drag coming from another program.
     drop_over: Option<usize>,
     /// How much of the Start button's hot frame is mixed in, 0 to 1.
@@ -238,6 +241,8 @@ pub fn build(planned: Vec<Planned>, flush: bool, config: &Config) {
                 drag_pos: None,
                 dragging: false,
                 link_drag: false,
+                widget_press: None,
+                widget_dragging: false,
                 drop_over: None,
                 start_blend: 0.0,
                 close_row: None,
@@ -1504,6 +1509,36 @@ fn ctrl_down() -> bool {
     unsafe { GetKeyState(i32::from(VK_CONTROL.0)) < 0 }
 }
 
+/// Records or clears the press on a widget; returns what was recorded before.
+fn set_widget_press(
+    hwnd: HWND,
+    press: Option<(usize, i32, i32)>,
+) -> (Option<(usize, i32, i32)>, bool) {
+    BARS.with_borrow_mut(|bars| {
+        let Some(bar) = bars.iter_mut().find(|b| b.hwnd == hwnd) else {
+            return (None, false);
+        };
+        let before = (bar.widget_press, bar.widget_dragging);
+        bar.widget_press = press;
+        bar.widget_dragging = false;
+        before
+    })
+}
+
+/// Whether a widget is being dragged: a press on one that has moved a few pixels.
+fn note_widget_drag(hwnd: HWND, lparam: LPARAM) -> bool {
+    let (x, y) = point_of(lparam);
+    BARS.with_borrow_mut(|bars| {
+        let Some(bar) = bars.iter_mut().find(|b| b.hwnd == hwnd) else {
+            return false;
+        };
+        if let Some((_, px, py)) = bar.widget_press {
+            bar.widget_dragging |= (x - px).abs() > 6 || (y - py).abs() > 6;
+        }
+        bar.widget_dragging
+    })
+}
+
 /// Records or clears the left-button press; returns what was recorded before.
 fn set_press(hwnd: HWND, press: Option<(usize, i32, i32)>) -> (Option<(usize, i32, i32)>, bool) {
     BARS.with_borrow_mut(|bars| {
@@ -1922,7 +1957,14 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                 if let Some(bar) = bar {
                     if let Hit::Tray(at) = hit_at(hwnd, bar, lparam) {
                         jtb_win::tooltip::hide();
-                        crate::tray_press(at, Side::Left);
+                        if crate::is_widget_cell(at) {
+                            // The click waits for the release, as the press may start a drag.
+                            let (x, y) = point_of(lparam);
+                            set_widget_press(hwnd, Some((at, x, y)));
+                            SetCapture(hwnd);
+                        } else {
+                            crate::tray_press(at, Side::Left);
+                        }
                         return LRESULT(0);
                     }
                     if let Some(row) = close_hit(hwnd, bar, lparam) {
@@ -1945,12 +1987,24 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
             WM_LBUTTONUP => {
                 let close_row = set_close_press(hwnd, None);
                 let (press, dragging) = set_press(hwnd, None);
+                let (widget_press, widget_dragging) = set_widget_press(hwnd, None);
                 let _ = ReleaseCapture();
                 if let Some(bar) = bar {
                     if let Some(row) = close_row {
                         if close_hit(hwnd, bar, lparam) == Some(row) {
                             crate::close_row(task_monitor_of(hwnd), row);
                             restart_close_slide(hwnd);
+                        }
+                        return LRESULT(0);
+                    }
+                    if let Some((from, _, _)) = widget_press {
+                        jtb_win::shell::set_arrow_cursor();
+                        if let Hit::Tray(to) = hit_at(hwnd, bar, lparam) {
+                            if widget_dragging {
+                                crate::drop_widget(from, to);
+                            } else if to == from {
+                                crate::tray_press(from, Side::Left);
+                            }
                         }
                         return LRESULT(0);
                     }
@@ -2077,6 +2131,12 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                         bars.iter().any(|b| b.hwnd == hwnd && b.hover != button)
                     });
                     let before = hover_to(hwnd, button, tray);
+                    if note_widget_drag(hwnd, lparam) {
+                        // The highlight follows the pointer and marks where the widget lands.
+                        jtb_win::shell::set_move_cursor();
+                        jtb_win::tooltip::hide();
+                        return LRESULT(0);
+                    }
                     if is_dragging {
                         drop_preview(hwnd);
                     } else if moved {
@@ -2097,7 +2157,8 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
             WM_CAPTURECHANGED => {
                 let _ = set_close_press(hwnd, None);
                 let (_, dragging) = set_press(hwnd, None);
-                if dragging {
+                let (_, widget_dragging) = set_widget_press(hwnd, None);
+                if dragging || widget_dragging {
                     jtb_win::shell::set_arrow_cursor();
                     let _ = InvalidateRect(Some(hwnd), None, false);
                 }

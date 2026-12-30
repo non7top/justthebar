@@ -1,4 +1,5 @@
 //! What the built-in bar widgets show, as plain data. Reading the system is up to the app.
+use crate::config::{WidgetConfig, WidgetPlace};
 use crate::widgeticon::WidgetIcon;
 use serde_json::Value;
 
@@ -101,6 +102,47 @@ pub fn sizes(state: &WidgetState, label_width: f32) -> WidgetSizes {
 
 fn glyph(code: u32) -> String {
     char::from_u32(code).map(String::from).unwrap_or_default()
+}
+
+/// Moves widget `from` to the place of widget `to` in the config document `root`, taking over
+/// that one's `place` (bar or tray). `shown` is the list in effect when the document has none.
+/// False when nothing moved.
+pub fn move_widget(root: &mut Value, shown: &[WidgetConfig], from: &str, to: &str) -> bool {
+    let Some(root) = root.as_object_mut() else {
+        return false;
+    };
+    let list = root
+        .entry("widgets")
+        .or_insert_with(|| Value::Array(shown.iter().map(|w| entry(&w.name, w.place)).collect()));
+    let Some(list) = list.as_array_mut() else {
+        return false;
+    };
+    let name = |item: &Value| {
+        item.as_str()
+            .or_else(|| item.get("name")?.as_str())
+            .map(str::to_string)
+    };
+    let at = |wanted: &str| list.iter().position(|i| name(i).as_deref() == Some(wanted));
+    let (Some(source), Some(target)) = (at(from), at(to)) else {
+        return false;
+    };
+    if source == target {
+        return false;
+    }
+    let place = match list[target].get("place").and_then(Value::as_str) {
+        Some("tray") => WidgetPlace::Tray,
+        _ => WidgetPlace::Bar,
+    };
+    list.remove(source);
+    list.insert(target, entry(from, place));
+    true
+}
+
+fn entry(name: &str, place: WidgetPlace) -> Value {
+    match place {
+        WidgetPlace::Bar => Value::from(name),
+        WidgetPlace::Tray => serde_json::json!({ "name": name, "place": "tray" }),
+    }
 }
 
 /// Where the machine gets its power from.
@@ -392,6 +434,41 @@ mod tests {
         );
         assert_eq!(openvpn_profile(&config(serde_json::json!({}))), None);
         assert_eq!(openvpn_profile("not json"), None);
+    }
+
+    #[test]
+    fn a_dragged_widget_takes_the_target_position_and_place() {
+        let moved = |from, to| {
+            let mut root = serde_json::json!({
+                "widgets": ["language", "network", {"name": "battery", "place": "tray"}]
+            });
+            move_widget(&mut root, &[], from, to).then(|| root["widgets"].clone())
+        };
+        assert_eq!(
+            moved("network", "language"),
+            Some(serde_json::json!(["network", "language", {"name": "battery", "place": "tray"}]))
+        );
+        assert_eq!(
+            moved("language", "battery"),
+            Some(serde_json::json!([
+                "network",
+                {"name": "battery", "place": "tray"},
+                {"name": "language", "place": "tray"}
+            ]))
+        );
+        assert_eq!(moved("language", "language"), None);
+        assert_eq!(moved("language", "volume"), None);
+    }
+
+    #[test]
+    fn a_config_without_widgets_gets_the_shown_list() {
+        let shown = ["language", "network"].map(|name| WidgetConfig {
+            name: name.to_string(),
+            place: WidgetPlace::Bar,
+        });
+        let mut root = serde_json::json!({ "version": 1 });
+        assert!(move_widget(&mut root, &shown, "network", "language"));
+        assert_eq!(root["widgets"], serde_json::json!(["network", "language"]));
     }
 
     #[test]

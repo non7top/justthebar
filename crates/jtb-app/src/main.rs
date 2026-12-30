@@ -459,6 +459,44 @@ fn tray_cell_count() -> usize {
     TRAY_ICONS.with_borrow(|icons| icons.visible().filter(|i| i.icon.is_some()).count())
 }
 
+/// Whether cell `at` of the notification area or the bar is a widget.
+pub fn is_widget_cell(at: usize) -> bool {
+    at >= tray_cell_count()
+}
+
+/// A widget was dragged from cell `from` onto cell `to`: saves the new order in the config file.
+pub fn drop_widget(from: usize, to: usize) {
+    let tray_cells = tray_cell_count();
+    let name = |at: usize| at.checked_sub(tray_cells).and_then(widgets::name);
+    let (Some(from), Some(to)) = (name(from), name(to)) else {
+        return;
+    };
+    let Some(path) = STATE.with_borrow(|s| s.as_ref().and_then(|s| s.config_path.clone())) else {
+        log("widgets: no config file to keep the new order in");
+        return;
+    };
+    let shown = current_config().widgets;
+    let saved = std::fs::read_to_string(&path)
+        .map_err(|e| e.to_string())
+        .and_then(|text| {
+            serde_json::from_str::<serde_json::Value>(&text).map_err(|e| e.to_string())
+        })
+        .and_then(|mut root| {
+            if !jtb_core::widget::move_widget(&mut root, &shown, from, to) {
+                return Ok(());
+            }
+            let text = serde_json::to_string_pretty(&root).map_err(|e| e.to_string())?;
+            let temp = path.with_extension("json.tmp");
+            std::fs::write(&temp, text + "\n")
+                .and_then(|()| std::fs::rename(&temp, &path))
+                .map_err(|e| e.to_string())
+        });
+    match saved {
+        Ok(()) => poll_config(),
+        Err(e) => log(&format!("widgets: the new order is not saved: {e}")),
+    }
+}
+
 /// The icon drawn in cell `at` of the notification area (the cells follow `tray_views`).
 fn tray_icon_at(at: usize) -> Option<TrayIcon> {
     TRAY_ICONS.with_borrow(|icons| {

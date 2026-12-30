@@ -417,6 +417,11 @@ pub fn bar_views(hovered: Option<usize>) -> Vec<WidgetView> {
     })
 }
 
+/// The name of the `at`th shown widget (tray ones first, then bar ones).
+pub fn name(at: usize) -> Option<&'static str> {
+    CELLS.with_borrow_mut(|cells| nth_shown(cells, at).map(|cell| cell.widget.name()))
+}
+
 /// The tooltip of the `at`th shown widget (tray ones first, then bar ones).
 pub fn tooltip(at: usize) -> Option<String> {
     CELLS.with_borrow_mut(|cells| {
