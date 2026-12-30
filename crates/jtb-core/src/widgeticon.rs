@@ -8,6 +8,8 @@ pub const SCALE: f32 = 2.0;
 const GRID: f32 = 32.0;
 /// Width of the battery in grid units: a fat battery lying on its side.
 const BATTERY_WIDTH: f32 = 56.0;
+/// Width of the memory bars in grid units.
+const MEMORY_WIDTH: f32 = 96.0;
 const SAMPLES: u32 = 3;
 
 type Color = [f32; 3];
@@ -24,6 +26,9 @@ pub enum WidgetIcon {
     Battery { percent: u8, power: Power },
     /// Three bars lit by level, left to right; all dim with a slash when muted.
     Volume { level: u8, muted: bool },
+    /// Two thin bars filled to the percent of memory and of video memory in use; none leaves the
+    /// lower one empty.
+    Memory { ram: u8, vram: Option<u8> },
     /// A country's flag; `dim` is the dark half of a blink.
     Flag { country: [u8; 2], dim: bool },
 }
@@ -34,6 +39,7 @@ impl WidgetIcon {
         match self {
             WidgetIcon::Battery { .. } => BATTERY_WIDTH / GRID,
             WidgetIcon::Volume { .. } => 1.0,
+            WidgetIcon::Memory { .. } => MEMORY_WIDTH / GRID,
             WidgetIcon::Flag { .. } => 4.0 / 3.0,
         }
     }
@@ -52,12 +58,14 @@ pub fn render(icon: &WidgetIcon) -> Bitmap {
     }
     let width = match icon {
         WidgetIcon::Battery { .. } => BATTERY_WIDTH,
+        WidgetIcon::Memory { .. } => MEMORY_WIDTH,
         WidgetIcon::Volume { .. } | WidgetIcon::Flag { .. } => GRID,
     };
     let mut canvas = Canvas::new(width);
     match icon {
         WidgetIcon::Battery { percent, power } => battery(&mut canvas, *percent, *power),
         WidgetIcon::Volume { level, muted } => volume(&mut canvas, *level, *muted),
+        WidgetIcon::Memory { ram, vram } => memory(&mut canvas, *ram, *vram),
         WidgetIcon::Flag { .. } => unreachable!("a flag is decoded, not drawn"),
     }
     canvas.into_bitmap()
@@ -134,6 +142,26 @@ fn battery(canvas: &mut Canvas, percent: u8, power: Power) {
 }
 
 const DIM: f32 = 0.28;
+
+/// Memory above and video memory below: green, yellow from 70 percent, red from 90.
+fn memory(canvas: &mut Canvas, ram: u8, vram: Option<u8>) {
+    for (top, used) in [(5.0, Some(ram)), (19.0, vram)] {
+        let bottom = top + 8.0;
+        canvas.paint(WHITE, DIM, &rrect(0.0, top, MEMORY_WIDTH, bottom, 2.0));
+        let Some(used) = used else {
+            continue;
+        };
+        let color = match used {
+            0..70 => GREEN,
+            70..90 => YELLOW,
+            _ => RED,
+        };
+        let end = MEMORY_WIDTH * f32::from(used.min(100)) / 100.0;
+        if end > 0.0 {
+            canvas.paint(color, 1.0, &rrect(0.0, top, end, bottom, 2.0));
+        }
+    }
+}
 
 // The three bars of "Volume Level Indicator" from SVG Repo (CC0), a 47 x 47 drawing.
 const BAR_LOW: [(f32, f32); 7] = [
@@ -323,6 +351,19 @@ mod tests {
 
     fn battery_bitmap(percent: u8, power: Power) -> Bitmap {
         render(&WidgetIcon::Battery { percent, power })
+    }
+
+    #[test]
+    fn memory_bars_fill_to_what_is_in_use() {
+        let bitmap = render(&WidgetIcon::Memory {
+            ram: 50,
+            vram: Some(95),
+        });
+        assert_eq!((bitmap.width, bitmap.height), (192, 64));
+        assert_eq!(rgb_at(&bitmap, 20.0, 9.0), [59, 224, 84]);
+        assert_eq!(rgb_at(&bitmap, 80.0, 23.0), [247, 33, 51]);
+        assert!(alpha_at(&bitmap, 60.0, 9.0) < 100);
+        assert_eq!(alpha_at(&bitmap, 20.0, 16.0), 0);
     }
 
     #[test]

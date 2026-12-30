@@ -12,7 +12,7 @@ use jtb_core::scene::WidgetView;
 use jtb_core::settings::{Kind, OptionSpec};
 use jtb_core::widget::{self, WidgetState};
 use jtb_core::widgeticon;
-use jtb_win::{glyph, media, system};
+use jtb_win::{glyph, media, memory, system};
 
 const SYMBOL_FONT: &str = "Segoe MDL2 Assets";
 const TEXT_FONT: &str = "Segoe UI Semibold";
@@ -432,6 +432,33 @@ impl Widget for Media {
     }
 }
 
+#[derive(Default)]
+struct Memory {
+    /// Made on the first reading; an error is not tried again.
+    video: Option<Result<memory::Video, String>>,
+}
+
+impl Widget for Memory {
+    fn name(&self) -> &'static str {
+        "memory"
+    }
+
+    fn title(&self) -> &'static str {
+        "Memory"
+    }
+
+    fn state(&mut self) -> Option<WidgetState> {
+        let ram = memory::ram()?;
+        let video = self.video.get_or_insert_with(|| {
+            memory::Video::new().inspect_err(|e| {
+                crate::log(&format!("widgets: video memory cannot be read: {e}"));
+            })
+        });
+        let vram = video.as_ref().ok().and_then(|v| v.read().ok());
+        Some(widget::memory_state(ram, vram))
+    }
+}
+
 /// The widget of an empty container cell.
 struct Empty;
 
@@ -458,6 +485,7 @@ pub fn create(name: &str) -> Option<Box<dyn Widget>> {
         "vpn" => Some(Box::new(Vpn::default())),
         "exit-flag" => Some(Box::new(ExitFlag::default())),
         "media" => Some(Box::new(Media::default())),
+        "memory" => Some(Box::new(Memory::default())),
         _ => None,
     }
 }
@@ -693,8 +721,8 @@ fn refresh_where(wanted: impl Fn(&dyn Widget) -> bool) -> bool {
             let tooltip = cell.shown.as_ref().map(|s| s.state.tooltip.clone());
             let hover = cell.widget.hover_picture();
             cell.shown = state.map(|state| show(state, picture, hover));
-            // What plays is nobody's business in the log.
-            if cell.widget.name() == "media" {
+            // What plays is nobody's business in the log, and memory use changes all the time.
+            if matches!(cell.widget.name(), "media" | "memory") {
                 continue;
             }
             // A blink changes only the picture.

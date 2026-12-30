@@ -41,6 +41,7 @@ impl WidgetState {
         match self.icon {
             Some(WidgetIcon::Battery { .. }) => BATTERY_ICON,
             Some(WidgetIcon::Volume { .. }) => VOLUME_ICON,
+            Some(WidgetIcon::Memory { .. }) => ICON,
             Some(WidgetIcon::Flag { .. }) => FLAG_ICON,
             None => ICON,
         }
@@ -132,6 +133,35 @@ pub fn sizes(state: &WidgetState, label_width: f32) -> WidgetSizes {
         side: side + 2.0 * PAD,
         stacked: icon.max(text) + 2.0 * PAD,
         compact: (icon + 2.0 * PAD).max(floor),
+    }
+}
+
+/// The memory bars; `ram` and `vram` are bytes in use and in all.
+pub fn memory_state(ram: (u64, u64), vram: Option<(u64, u64)>) -> WidgetState {
+    const GB: f64 = (1u64 << 30) as f64;
+    let percent = |(used, total): (u64, u64)| (used.min(total) * 100 / total.max(1)) as u8;
+    let line = |name: &str, (used, total): (u64, u64)| {
+        format!(
+            "{name}: {:.1} of {:.1} GB ({}%)",
+            used as f64 / GB,
+            total as f64 / GB,
+            percent((used, total))
+        )
+    };
+    let mut tooltip = line("RAM", ram);
+    if let Some(vram) = vram {
+        tooltip = format!("{tooltip}\n{}", line("VRAM", vram));
+    }
+    WidgetState {
+        icon: Some(WidgetIcon::Memory {
+            ram: percent(ram),
+            vram: vram.map(percent),
+        }),
+        symbol: String::new(),
+        label: String::new(),
+        detail: String::new(),
+        tooltip,
+        tint: None,
     }
 }
 
@@ -683,6 +713,22 @@ mod tests {
         assert!(!state.has_art());
         assert_eq!(language_state("ru").label, "RU");
         assert_eq!(language_state("fil").label, "FIL");
+    }
+
+    #[test]
+    fn memory_is_told_in_gigabytes_and_percent() {
+        let state = memory_state((8 << 30, 32 << 30), Some((3 << 29, 8 << 30)));
+        assert_eq!(
+            state.tooltip,
+            "RAM: 8.0 of 32.0 GB (25%)\nVRAM: 1.5 of 8.0 GB (18%)"
+        );
+        assert_eq!(
+            state.icon,
+            Some(WidgetIcon::Memory {
+                ram: 25,
+                vram: Some(18)
+            })
+        );
     }
 
     #[test]

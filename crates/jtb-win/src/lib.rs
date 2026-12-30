@@ -10,6 +10,7 @@ pub mod hookdll;
 pub mod http;
 pub mod langmenu;
 pub mod media;
+pub mod memory;
 pub mod menuhost;
 pub mod monitors;
 pub mod preview;
