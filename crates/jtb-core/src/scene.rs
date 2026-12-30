@@ -270,6 +270,8 @@ pub struct Scene {
     pub bevel: Option<f32>,
     /// The bordered panels behind listed widgets, which glass shines on.
     pub panels: Vec<Rect>,
+    /// Scenes drawn last, each cut to its rectangle: the lists that scroll.
+    pub panes: Vec<(Rect, Scene)>,
 }
 
 /// The Win7 light on the button under the pointer: a glow that follows it, a gloss and a rim.
@@ -1478,6 +1480,7 @@ pub fn build_scene_with_widgets(
         edge_line: None,
         bevel: (style == ButtonStyle::Raised).then(|| scale.round().max(1.0)),
         panels,
+        panes: Vec::new(),
     }
 }
 

@@ -320,6 +320,7 @@ pub fn scene(layout: &Layout, view: View, background: Color, aero: bool, scale: 
         edge_line: None,
         bevel: None,
         panels: Vec::new(),
+        panes: Vec::new(),
     };
     let (width, height) = (layout.width, layout.height);
     let whole = rect(0.0, 0.0, width, height);
