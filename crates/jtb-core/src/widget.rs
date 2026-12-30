@@ -104,6 +104,9 @@ const BATTERY_ICON: f32 = 18.0;
 const FLAG_ICON: f32 = 15.0;
 /// Space around a widget's content, and between its icon and label.
 pub const PAD: f32 = 2.0;
+/// Space kept at the sides of a side bar's rows, and between their cells.
+pub const PANEL_PAD: f32 = 4.0;
+pub const CELL_GAP: f32 = 2.0;
 pub const GAP: f32 = 3.0;
 /// Height of a label line under the icon in the stacked layout.
 pub const LABEL_LINE: f32 = 19.0;
@@ -129,6 +132,19 @@ pub struct WidgetSizes {
 impl WidgetSizes {
     pub fn array(self) -> [f32; 3] {
         [self.side, self.stacked, self.compact]
+    }
+}
+
+/// The Start button as a widget. It has no icon or label: the bar draws its art.
+pub fn start_state() -> WidgetState {
+    WidgetState {
+        icon: None,
+        symbol: String::new(),
+        label: String::new(),
+        detail: String::new(),
+        tooltip: String::new(),
+        tint: None,
+        clock: None,
     }
 }
 

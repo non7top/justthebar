@@ -8,7 +8,7 @@ use std::time::{Duration, Instant, SystemTime};
 use jtb_core::config::{WidgetConfig, WidgetPlace};
 use jtb_core::containers::{self, Container};
 use jtb_core::icon::Icon;
-use jtb_core::scene::WidgetView;
+use jtb_core::scene::{StartView, WidgetView};
 use jtb_core::settings::{Kind, OptionSpec};
 use jtb_core::usage;
 use jtb_core::widget::{self, WidgetState};
@@ -33,6 +33,8 @@ pub enum Action {
     Vpn,
     /// The calendar flyout.
     Calendar,
+    /// The Start menu.
+    Start,
 }
 
 pub trait Widget {
@@ -65,6 +67,10 @@ pub trait Widget {
     }
     /// A picture that takes the place of the glyph.
     fn picture(&mut self) -> Option<Arc<Icon>> {
+        None
+    }
+    /// Set on the Start widget, which is drawn as the Start button.
+    fn start(&mut self) -> Option<StartView> {
         None
     }
     /// A left click on the widget.
@@ -535,6 +541,30 @@ impl Widget for Clock {
     }
 }
 
+struct Start;
+
+impl Widget for Start {
+    fn name(&self) -> &'static str {
+        containers::START
+    }
+
+    fn title(&self) -> &'static str {
+        "Start button"
+    }
+
+    fn state(&mut self) -> Option<WidgetState> {
+        Some(widget::start_state())
+    }
+
+    fn start(&mut self) -> Option<StartView> {
+        Some(crate::start_view(&crate::current_config().start))
+    }
+
+    fn click(&mut self) -> Option<Action> {
+        Some(Action::Start)
+    }
+}
+
 /// The widget of an empty container cell.
 struct Empty;
 
@@ -555,6 +585,7 @@ impl Widget for Empty {
 pub fn create(name: &str) -> Option<Box<dyn Widget>> {
     match name {
         containers::CLOCK => Some(Box::new(Clock)),
+        containers::START => Some(Box::new(Start)),
         "battery" => Some(Box::new(Battery)),
         "volume" => Some(Box::new(Volume::default())),
         "network" => Some(Box::new(Network::default())),
@@ -578,6 +609,7 @@ struct Shown {
     /// The id of the widget's own picture, when that is the symbol.
     picture: Option<u64>,
     hover: Option<Arc<Icon>>,
+    start: Option<StartView>,
 }
 
 struct Cell {
@@ -592,8 +624,10 @@ thread_local! {
     static SLOTS: RefCell<Vec<(usize, usize, Option<usize>)>> = const { RefCell::new(Vec::new()) };
     static OUTLINED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static EDITING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// Whether the clock is among the widgets, so that bars leave out their own.
+    /// Whether the clock and the Start button are among the widgets, so that bars leave out
+    /// their own.
     static CLOCK_PLACED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static START_PLACED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The slots that preview what a drag would place.
     static TARGETS: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
 }
@@ -622,7 +656,12 @@ fn centering_glyph(symbol: &str) -> &str {
     }
 }
 
-fn show(state: WidgetState, picture: Option<Arc<Icon>>, hover: Option<Arc<Icon>>) -> Shown {
+fn show(
+    state: WidgetState,
+    picture: Option<Arc<Icon>>,
+    hover: Option<Arc<Icon>>,
+    start: Option<StartView>,
+) -> Shown {
     let symbol = match &state.icon {
         Some(icon) => {
             let bitmap = widgeticon::render(icon);
@@ -660,6 +699,7 @@ fn show(state: WidgetState, picture: Option<Arc<Icon>>, hover: Option<Arc<Icon>>
             &state.label,
         ),
         label_width,
+        start,
         state,
     }
 }
@@ -680,6 +720,7 @@ pub fn rebuild(config: &[WidgetConfig], containers: &[Container]) {
         shown: None,
     };
     CLOCK_PLACED.set(containers::placed(config, containers, containers::CLOCK));
+    START_PLACED.set(containers::placed(config, containers, containers::START));
     let mut cells: Vec<Cell> = config
         .iter()
         .map(|entry| {
@@ -709,6 +750,10 @@ pub fn rebuild(config: &[WidgetConfig], containers: &[Container]) {
 
 pub fn clock_placed() -> bool {
     CLOCK_PLACED.get()
+}
+
+pub fn start_placed() -> bool {
+    START_PLACED.get()
 }
 
 /// How many widgets the notification area shows.
@@ -816,7 +861,8 @@ fn refresh_where(wanted: impl Fn(&dyn Widget) -> bool) -> bool {
             changed = true;
             let tooltip = cell.shown.as_ref().map(|s| s.state.tooltip.clone());
             let hover = cell.widget.hover_picture();
-            cell.shown = state.map(|state| show(state, picture, hover));
+            let start = cell.widget.start();
+            cell.shown = state.map(|state| show(state, picture, hover, start));
             // What plays is nobody's business in the log, and memory use changes all the time.
             if matches!(cell.widget.name(), "media" | "memory" | "ai-usage") {
                 continue;
@@ -898,6 +944,14 @@ pub fn bar_views(shown: &[usize], hovered: Option<usize>) -> Vec<WidgetView> {
                         target: TARGETS.with_borrow(|t| t.contains(&slot)),
                         sizes: {
                             let mut sizes = widget::sizes(&shown.state, shown.label_width);
+                            if let Some(start) = &shown.start {
+                                let size = start.size;
+                                sizes = widget::WidgetSizes {
+                                    side: size,
+                                    stacked: size,
+                                    compact: size,
+                                };
+                            }
                             if shown.picture.is_some() {
                                 sizes.side += widget::COVER - widget::ICON;
                             }
@@ -912,6 +966,7 @@ pub fn bar_views(shown: &[usize], hovered: Option<usize>) -> Vec<WidgetView> {
                         listed: shown.state.listed(),
                         hovered,
                         clock: shown.state.clock.clone(),
+                        start: shown.start.clone(),
                     },
                     // An empty cell lights up only as the target of a drag.
                     None => WidgetView {
@@ -932,6 +987,7 @@ pub fn bar_views(shown: &[usize], hovered: Option<usize>) -> Vec<WidgetView> {
                         listed: false,
                         hovered: hovered && outlined,
                         clock: None,
+                        start: None,
                     },
                 }
             })
@@ -1043,6 +1099,7 @@ pub fn click(at: usize) {
             }
         }
         Some(Action::Vpn) => open_vpn(),
+        Some(Action::Start) => crate::open_start(),
         Some(Action::Calendar) => {
             if let Some(anchor) = crate::bar::flyout_anchor() {
                 jtb_win::calendar::toggle(&anchor, crate::clock_months());

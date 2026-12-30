@@ -780,6 +780,10 @@ pub fn widget_menu(hwnd: HWND, at: usize) {
     if editing() {
         return;
     }
+    if is_start_cell(at) {
+        start_context_menu(hwnd);
+        return;
+    }
     if widget_at(at) == Some(jtb_core::containers::CLOCK) {
         bar_menu(hwnd);
         return;
@@ -1247,6 +1251,21 @@ fn load_start_art(image: &str) -> Option<StartFrames> {
     Some([icon(art.normal), icon(art.hot), icon(art.pressed)])
 }
 
+/// The Start button at rest.
+pub(crate) fn start_view(config: &StartConfig) -> StartView {
+    StartView {
+        frames: start_frames(&config.image),
+        blend: 0.0,
+        pressed: false,
+        size: config.size as f32,
+    }
+}
+
+/// Opens the menu for the Start widget, whose place was noted before the click.
+pub(crate) fn open_start() {
+    run_start(&current_config().start);
+}
+
 fn start_row(config: &StartConfig) -> (ButtonView, Click) {
     let view = ButtonView {
         title: config.label.clone(),
@@ -1266,12 +1285,7 @@ fn start_row(config: &StartConfig) -> (ButtonView, Click) {
         offset_x: 0.0,
         offset_y: 0.0,
         lifted: false,
-        start: Some(StartView {
-            frames: start_frames(&config.image),
-            blend: 0.0,
-            pressed: false,
-            size: config.size as f32,
-        }),
+        start: Some(start_view(config)),
         icon: None,
     };
     (view, Click::Start)
@@ -1642,15 +1656,20 @@ fn build_bar(at: BarRef, config: &Config, pins: &[PinConfig]) -> Vec<(ButtonView
             })
             .collect::<Vec<_>>()
     });
-    if config.start.enabled {
+    if config.start.enabled && !widgets::start_placed() {
         bar.insert(0, start_row(&config.start));
     }
     bar
 }
 
-/// Whether the bars show a Start button.
+/// Whether the bars have a Start button as their first button.
 pub fn start_enabled() -> bool {
-    current_config().start.enabled
+    current_config().start.enabled && !widgets::start_placed()
+}
+
+/// Whether cell `at` holds the Start widget.
+pub fn is_start_cell(at: usize) -> bool {
+    widget_at(at) == Some(jtb_core::containers::START)
 }
 
 /// What the bar on `monitor` shows, one entry per button.

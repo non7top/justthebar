@@ -8,10 +8,12 @@ pub const MAX_CELLS: usize = 6;
 
 /// The clock as a widget; unlike the others, a bar shows it at its end while it is not placed.
 pub const CLOCK: &str = "clock";
+/// The Start button as a widget; unplaced, it is at the start of every bar.
+pub const START: &str = "start";
 
 /// Whether `name` is a part that every bar has at a fixed place until it is made a widget.
 pub fn is_fixed_part(name: &str) -> bool {
-    name == CLOCK
+    name == CLOCK || name == START
 }
 
 /// Whether the config puts `name` among the widgets on a bar: in a row, or without rows in the
