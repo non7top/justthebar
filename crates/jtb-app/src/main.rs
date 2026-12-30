@@ -1361,6 +1361,7 @@ fn start_row(config: &StartConfig) -> (ButtonView, Click) {
         activity: ActivityState::default(),
         child: false,
         header: false,
+        idle: false,
         closable: false,
         close_slide: 0.0,
         close_hot: false,
@@ -1674,6 +1675,7 @@ fn build_bar(at: BarRef, config: &Config, pins: &[PinConfig]) -> Vec<(ButtonView
                         activity: tasks.activity_state(id),
                         child,
                         header: false,
+                        idle: false,
                         closable: true,
                         close_slide: 0.0,
                         close_hot: false,
@@ -1712,6 +1714,7 @@ fn build_bar(at: BarRef, config: &Config, pins: &[PinConfig]) -> Vec<(ButtonView
                         let marker = if folded { "\u{25B8}" } else { "\u{25BE}" };
                         format!("{marker} {name} ({})", windows.len())
                     };
+                    let idle = windows.is_empty();
                     let view = ButtonView {
                         title,
                         active,
@@ -1727,6 +1730,7 @@ fn build_bar(at: BarRef, config: &Config, pins: &[PinConfig]) -> Vec<(ButtonView
                             .unwrap_or_default(),
                         child: false,
                         header: true,
+                        idle,
                         closable: false,
                         close_slide: 0.0,
                         close_hot: false,

@@ -228,6 +228,8 @@ pub struct ButtonView {
     pub child: bool,
     /// A group or pin header.
     pub header: bool,
+    /// A pin with nothing open: no button is drawn until the pointer is on it.
+    pub idle: bool,
     /// An open window of its own, which the close button can close.
     pub closable: bool,
     /// How far the close button has slid in from the screen edge, 0 to 1.
@@ -1293,7 +1295,11 @@ pub fn build_scene_with_widgets(
                 },
                 (false, false, true) => Color { a: 0.22, ..white },
                 (false, false, false) => Color {
-                    a: if button.header { 0.17 } else { 0.10 },
+                    a: match (button.idle, button.header) {
+                        (true, _) => 0.0,
+                        (false, true) => 0.17,
+                        (false, false) => 0.10,
+                    },
                     ..white
                 },
             },
@@ -1447,9 +1453,16 @@ pub fn build_scene_with_widgets(
                 ..content
             },
             text: button.title.clone(),
-            color: Color {
-                a: opacity,
-                ..white
+            color: match button.idle && !button.hovered {
+                // Greyed rather than see-through: aero makes text opaque.
+                true => Color {
+                    a: opacity,
+                    ..Color::rgb(0.70, 0.70, 0.70)
+                },
+                false => Color {
+                    a: opacity,
+                    ..white
+                },
             },
             align: Align::Left,
             font_scale: 1.0,
@@ -1904,6 +1917,7 @@ mod tests {
             activity: ActivityState::default(),
             child: false,
             header: false,
+            idle: false,
             closable: false,
             close_slide: 0.0,
             close_hot: false,
@@ -2139,6 +2153,23 @@ mod tests {
     }
 
     #[test]
+    fn a_pin_with_nothing_open_has_no_button_until_hovered() {
+        let bg = Color::rgb(0.0, 0.0, 0.0);
+        let fill_alpha = |hovered| {
+            let pin = ButtonView {
+                header: true,
+                idle: true,
+                hovered,
+                ..window_button(0.0)
+            };
+            let scene = build_scene(Edge::Right, 200.0, 600.0, 1.0, bg, (1, 1), &[pin], &[]);
+            scene.fills[0].color.a
+        };
+        assert_eq!(fill_alpha(false), 0.0);
+        assert!(fill_alpha(true) > 0.0);
+    }
+
+    #[test]
     fn drag_marks_the_source_and_the_landing_side() {
         assert_eq!(Drag::of(1, 1, Some(3)), Drag::Source);
         assert_eq!(Drag::of(3, 1, Some(3)), Drag::After);
@@ -2164,6 +2195,7 @@ mod tests {
             activity: ActivityState::default(),
             child: false,
             header: false,
+            idle: false,
             closable: false,
             close_slide: 0.0,
             close_hot: false,
@@ -2252,6 +2284,7 @@ mod tests {
                 activity: ActivityState::default(),
                 child: false,
                 header: false,
+                idle: false,
                 closable: false,
                 close_slide: 0.0,
                 close_hot: false,
@@ -2273,6 +2306,7 @@ mod tests {
                 activity: ActivityState::default(),
                 child: false,
                 header: false,
+                idle: false,
                 closable: false,
                 close_slide: 0.0,
                 close_hot: false,
@@ -2305,6 +2339,7 @@ mod tests {
             activity: ActivityState::default(),
             child: false,
             header: false,
+            idle: false,
             closable: false,
             close_slide: 0.0,
             close_hot: false,
@@ -2329,6 +2364,7 @@ mod tests {
             activity: ActivityState::default(),
             child: false,
             header: false,
+            idle: false,
             closable: false,
             close_slide: 0.0,
             close_hot: false,
@@ -2360,6 +2396,7 @@ mod tests {
             activity: ActivityState::Idle,
             child: false,
             header: false,
+            idle: false,
             closable: false,
             close_slide: 0.0,
             close_hot: false,
@@ -2437,6 +2474,7 @@ mod tests {
             activity: ActivityState::default(),
             child: false,
             header: false,
+            idle: false,
             closable: true,
             close_slide: 1.0,
             close_hot: false,
