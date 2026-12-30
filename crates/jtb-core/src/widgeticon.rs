@@ -163,8 +163,9 @@ const DIM: f32 = 0.28;
 /// The fill is what is used, the white mark how much of the window is gone; past the mark the
 /// fill is red, as the limit would run out before it resets.
 fn usage(canvas: &mut Canvas, bars: &[Option<UsageBar>; 4]) {
-    claude_mark(canvas, 8.0, 7.0);
-    agy_mark(canvas, 8.0, 25.0);
+    // Each beside its own two bars.
+    mark(canvas, 0, 1.0, 0.0);
+    mark(canvas, 1, 1.0, 17.0);
     // The wider gap parts the two tools.
     for (top, bar) in [1.0, 8.0, 19.0, 26.0].into_iter().zip(bars) {
         let bottom = top + 5.0;
@@ -188,27 +189,28 @@ fn usage(canvas: &mut Canvas, bars: &[Option<UsageBar>; 4]) {
     }
 }
 
-/// An eight-pointed star for Claude Code.
-fn claude_mark(canvas: &mut Canvas, x: f32, y: f32) {
-    const CORAL: Color = [0.85, 0.47, 0.34];
-    const ARM: f32 = 6.5;
-    const DIAGONAL: f32 = ARM * std::f32::consts::FRAC_1_SQRT_2;
-    for (dx, dy) in [
-        (ARM, 0.0),
-        (0.0, ARM),
-        (DIAGONAL, DIAGONAL),
-        (DIAGONAL, -DIAGONAL),
-    ] {
-        let arm = segment((x - dx, y - dy), (x + dx, y + dy), 1.2);
-        canvas.paint(CORAL, 1.0, &arm);
-    }
-}
+/// The marks of Claude Code and agy side by side, `MARK` pixels square each.
+const MARKS_SPRITE: &[u8] = include_bytes!("../../../assets/agent-marks.png");
+const MARK: u32 = 30;
 
-/// An arch for agy.
-fn agy_mark(canvas: &mut Canvas, x: f32, y: f32) {
-    let top = (x, y - 5.0);
-    for foot in [(x - 6.0, y + 5.0), (x + 6.0, y + 5.0)] {
-        canvas.paint(BLUE, 1.0, &segment(top, foot, 1.8));
+/// Copies the `nth` mark of the sprite to (`x`, `y`) in grid units, one pixel for one.
+fn mark(canvas: &mut Canvas, nth: u32, x: f32, y: f32) {
+    let Ok((width, height, rgba)) = crate::startart::decode_png(MARKS_SPRITE) else {
+        return;
+    };
+    let (left, top) = ((x * SCALE) as u32, (y * SCALE) as u32);
+    for row in 0..MARK.min(height) {
+        for column in 0..MARK {
+            let from = ((row * width + nth * MARK + column) * 4) as usize;
+            let Some(&[r, g, b, a]) = rgba.get(from..from + 4) else {
+                continue;
+            };
+            let alpha = f32::from(a) / 255.0;
+            let to = ((top + row) * canvas.width + left + column) as usize;
+            if let Some(pixel) = canvas.px.get_mut(to) {
+                *pixel = [r, g, b, 255].map(|c| f32::from(c) / 255.0 * alpha);
+            }
+        }
     }
 }
 
