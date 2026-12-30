@@ -245,12 +245,10 @@ fn drag(info: &DRAGLISTINFO) -> isize {
             isize::from(DRAGGED.get().is_some())
         }
         DL_DRAGGING => {
-            let at = cursor();
-            let fits = if DRAGGED.get().is_some_and(|item| item >= WIDGETS.len()) {
-                crate::mark_row(Some(at))
-            } else {
-                crate::bar::preview(Some(at))
-            };
+            let fits = DRAGGED
+                .get()
+                .and_then(dragged)
+                .is_some_and(|d| crate::drag_over(d, cursor()));
             if fits {
                 DL_COPYCURSOR
             } else {
@@ -258,17 +256,12 @@ fn drag(info: &DRAGLISTINFO) -> isize {
             }
         }
         DL_DROPPED => {
-            crate::bar::preview(None);
-            crate::mark_row(None);
-            if let Some(item) = DRAGGED.take() {
-                dropped(item);
-                fill();
-            }
+            DRAGGED.set(None);
+            crate::drag_end();
             0
         }
         DL_CANCELDRAG => {
-            crate::bar::preview(None);
-            crate::mark_row(None);
+            crate::drag_cancel();
             DRAGGED.set(None);
             0
         }
@@ -298,15 +291,13 @@ fn drag_row(info: &DRAGLISTINFO, list: HWND) -> isize {
     }
 }
 
-fn dropped(item: usize) {
-    let at = cursor();
+/// What the palette entry `item` drags.
+fn dragged(item: usize) -> Option<crate::Dragged> {
     match WIDGETS.get(item) {
-        Some(name) => crate::place_widget(name, at),
-        None => {
-            if let Some((_, cells)) = ROWS.get(item - WIDGETS.len()) {
-                crate::place_row(*cells, at);
-            }
-        }
+        Some(name) => Some(crate::Dragged::Widget(name)),
+        None => ROWS
+            .get(item - WIDGETS.len())
+            .map(|(_, cells)| crate::Dragged::Row(*cells)),
     }
 }
 

@@ -22,6 +22,7 @@ use jtb_core::activity::{self, ActivityState, NotificationRule};
 use jtb_core::config::{
     Action, Button, Config, GlassKind, GroupConfig, PinConfig, StartConfig, StartMenu, Target,
 };
+use jtb_core::containers::Placing;
 use jtb_core::grouping::{build_rows, Row, Rules};
 use jtb_core::icon::Icon;
 use jtb_core::scene::{ButtonView, Drag, StartView, TrayView, WidgetView};
@@ -515,44 +516,132 @@ fn slot_of(at: usize) -> Option<usize> {
         .checked_sub(widgets::in_tray())
 }
 
-/// A widget from the widgets window was dropped at `point` on the screen.
-pub fn place_widget(name: &str, point: POINT) {
-    let bar::Under::Cell(at) = bar::under(point) else {
-        return;
-    };
-    let mut rows = widget_rows();
-    if slot_of(at).is_some_and(|slot| jtb_core::containers::put(&mut rows, slot, name)) {
-        save_containers(&rows);
+/// What is being dragged onto the widget cells.
+#[derive(Clone, Copy)]
+pub enum Dragged {
+    /// The widget in this cell of the bar.
+    Cell(usize),
+    /// A widget or a new row from the widgets window.
+    Widget(&'static str),
+    Row(usize),
+}
+
+struct CellDrag {
+    /// The rows and where their cells were when the drag reached them: aiming at the previewed
+    /// ones would move the target from under the pointer.
+    base: Vec<jtb_core::containers::Container>,
+    cells: Vec<jtb_core::scene::Rect>,
+    across: bool,
+    preview: Option<(Vec<jtb_core::containers::Container>, Vec<usize>)>,
+}
+
+thread_local! {
+    static DRAG: RefCell<Option<CellDrag>> = const { RefCell::new(None) };
+}
+
+pub fn has_containers() -> bool {
+    !current_config().containers.is_empty()
+}
+
+/// What `dragged` would do at `point`; the outer none means it stays as it was.
+fn placing(drag: &CellDrag, dragged: Dragged, point: POINT) -> Option<Option<Placing<'static>>> {
+    let (x, y) = (point.x as f32, point.y as f32);
+    if !bar::over_bar(point) {
+        return Some(None);
     }
-}
-
-/// The row boundary a new row dragged to `point` would take; none away from the widgets.
-fn row_at(point: POINT) -> Option<usize> {
-    let (spans, at) = bar::cell_spans(point, tray_cell_count() + widgets::in_tray())?;
-    Some(jtb_core::containers::row_boundary(
-        &widget_rows(),
-        &spans,
-        at,
-    ))
-}
-
-/// A new row was dropped at `point`.
-pub fn place_row(cells: usize, point: POINT) {
-    let Some(at) = row_at(point) else {
-        return;
+    if let Dragged::Row(cells) = dragged {
+        let spans: Vec<(f32, f32)> = drag
+            .cells
+            .iter()
+            .map(|c| {
+                if drag.across {
+                    (c.left, c.right)
+                } else {
+                    (c.top, c.bottom)
+                }
+            })
+            .collect();
+        let along = if drag.across { x } else { y };
+        let at = jtb_core::containers::row_boundary(&drag.base, &spans, along);
+        return Some(Some(Placing::Row { cells, at }));
+    }
+    let slot = drag
+        .cells
+        .iter()
+        .position(|c| x >= c.left && x < c.right && y >= c.top && y < c.bottom);
+    let Some(to) = slot else {
+        // In a gap between cells the last target stands.
+        let inside = |low: fn(&jtb_core::scene::Rect) -> f32,
+                      high: fn(&jtb_core::scene::Rect) -> f32,
+                      at: f32| {
+            drag.cells.iter().any(|c| low(c) <= at) && drag.cells.iter().any(|c| high(c) > at)
+        };
+        let gap = inside(|c| c.left, |c| c.right, x) && inside(|c| c.top, |c| c.bottom, y);
+        return (!gap).then_some(None);
     };
-    let mut rows = widget_rows();
-    jtb_core::containers::add_row(&mut rows, at, cells);
+    Some(match dragged {
+        Dragged::Cell(at) => slot_of(at).map(|from| Placing::Move { from, to }),
+        Dragged::Widget(name) => Some(Placing::Widget { name, slot: to }),
+        Dragged::Row(_) => None,
+    })
+}
+
+/// Shows the rows as they would be if `dragged` were let go at `point`; true when it can be.
+pub fn drag_over(dragged: Dragged, point: POINT) -> bool {
+    if DRAG.with_borrow(Option::is_none) {
+        let base = widget_rows();
+        let Some((cells, across)) = bar::slot_rects(point, first_slot_cell()) else {
+            return false;
+        };
+        if base.is_empty() {
+            return false;
+        }
+        DRAG.set(Some(CellDrag {
+            base,
+            cells,
+            across,
+            preview: None,
+        }));
+    }
+    let change = DRAG.with_borrow_mut(|drag| {
+        let drag = drag.as_mut()?;
+        let next = placing(drag, dragged, point)?
+            .and_then(|p| jtb_core::containers::preview(&drag.base, p));
+        (next != drag.preview).then(|| {
+            drag.preview = next.clone();
+            next.unwrap_or_else(|| (drag.base.clone(), Vec::new()))
+        })
+    });
+    if let Some((rows, marked)) = change {
+        show_rows(&rows, marked);
+    }
+    DRAG.with_borrow(|drag| drag.as_ref().is_some_and(|d| d.preview.is_some()))
+}
+
+fn show_rows(rows: &[jtb_core::containers::Container], marked: Vec<usize>) {
+    widgets::set_targets(marked);
+    widgets::rebuild(&current_config().widgets, rows);
+    bar::invalidate_all();
+}
+
+/// Ends a drag, saving what its preview showed; false when it showed nothing.
+pub fn drag_end() -> bool {
+    let Some(drag) = DRAG.take() else {
+        return false;
+    };
+    show_rows(&drag.base, Vec::new());
+    let Some((rows, _)) = drag.preview else {
+        return false;
+    };
     save_containers(&rows);
+    editor::fill();
+    true
 }
 
-/// Marks where a new row dragged to `point` would go; true when it can be dropped there.
-pub fn mark_row(point: Option<POINT>) -> bool {
-    let at = point.and_then(row_at);
-    if widgets::mark_row(at) {
-        bar::invalidate_all();
+pub fn drag_cancel() {
+    if let Some(drag) = DRAG.take() {
+        show_rows(&drag.base, Vec::new());
     }
-    at.is_some()
 }
 
 /// A cell was dragged off the widgets in edit mode: a widget goes alone, an empty cell takes its
@@ -585,29 +674,13 @@ pub fn arrange_widgets(on: bool) {
 
 /// A widget was dragged from cell `from` onto cell `to`: saves the new order in the config file.
 pub fn drop_widget(from: usize, to: usize) {
-    let tray_cells = tray_cell_count();
+    let (Some(from), Some(to)) = (widget_at(from), widget_at(to)) else {
+        return;
+    };
     let config = current_config();
-    if config.containers.is_empty() {
-        let (Some(from), Some(to)) = (widget_at(from), widget_at(to)) else {
-            return;
-        };
-        edit_config(|root| {
-            jtb_core::widget::move_widget(root, &config.widgets, from, to);
-        });
-        return;
-    }
-    let slot = |at: usize| {
-        at.checked_sub(tray_cells)
-            .and_then(|at| at.checked_sub(widgets::in_tray()))
-    };
-    let (Some(from), Some(to)) = (slot(from), slot(to)) else {
-        return;
-    };
-    let mut rows = config.containers;
-    if jtb_core::containers::move_item(&mut rows, from, to) {
-        save_containers(&rows);
-        editor::fill();
-    }
+    edit_config(|root| {
+        jtb_core::widget::move_widget(root, &config.widgets, from, to);
+    });
 }
 
 /// A right click on widget cell `at`: the widget's settings.

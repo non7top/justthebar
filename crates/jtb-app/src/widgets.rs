@@ -387,8 +387,8 @@ thread_local! {
     static SLOTS: RefCell<Vec<(usize, usize)>> = const { RefCell::new(Vec::new()) };
     static OUTLINED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static EDITING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// The row boundary a dragged new row would take.
-    static ROW_DROP: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    /// The slots that preview what a drag would place.
+    static TARGETS: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
 }
 
 fn draw(font: &str, text: &str, em: u32, tint: [u8; 3], center_on: &str) -> Option<Arc<Icon>> {
@@ -504,20 +504,9 @@ pub fn set_editing(on: bool) {
     EDITING.set(on);
 }
 
-/// Sets the row marker; true when it changed.
-pub fn mark_row(at: Option<usize>) -> bool {
-    ROW_DROP.replace(at) != at
-}
-
-/// The marker of the cell in `slot`: before its row, or after it when true.
-fn row_mark(slots: &[(usize, usize)], slot: usize) -> Option<bool> {
-    let (row, at) = (slots.get(slot)?.0, ROW_DROP.get()?);
-    let last = slots.last()?.0;
-    if at > last {
-        (row == last).then_some(true)
-    } else {
-        (row == at).then_some(false)
-    }
+/// Marks the slots of a previewed drop.
+pub fn set_targets(slots: Vec<usize>) {
+    TARGETS.set(slots);
 }
 
 /// Turns the cell outlines on or off; true when that changed something to repaint.
@@ -623,7 +612,7 @@ pub fn bar_views(hovered: Option<usize>) -> Vec<WidgetView> {
                         detail: shown.state.detail.clone(),
                         row,
                         outlined,
-                        insert: row_mark(&slots, at),
+                        target: TARGETS.with_borrow(|t| t.contains(&at)),
                         sizes: widget::sizes(&shown.state, shown.label_width),
                         icon_size: shown.state.icon_size(),
                         icon_aspect: shown.state.icon_aspect(),
@@ -637,7 +626,7 @@ pub fn bar_views(hovered: Option<usize>) -> Vec<WidgetView> {
                         detail: String::new(),
                         row,
                         outlined,
-                        insert: row_mark(&slots, at),
+                        target: TARGETS.with_borrow(|t| t.contains(&at)),
                         sizes: widget::WidgetSizes {
                             side: 0.0,
                             stacked: 0.0,
