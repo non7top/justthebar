@@ -448,6 +448,14 @@ impl Default for ThroneConfig {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct MediaConfig {
+    /// The now playing widget shows its cover as a square on side bars; a middle click on it
+    /// writes this.
+    pub big_cover: bool,
+}
+
 pub const CONFIG_VERSION: u32 = 1;
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -472,6 +480,7 @@ pub struct Config {
     pub throne: ThroneConfig,
     pub ai_usage: AiUsageConfig,
     pub weather: WeatherConfig,
+    pub media: MediaConfig,
     pub pins: Vec<PinConfig>,
     pub groups: Vec<GroupConfig>,
     pub activity: ActivityConfig,
@@ -501,6 +510,7 @@ impl Default for Config {
             throne: ThroneConfig::default(),
             ai_usage: AiUsageConfig::default(),
             weather: WeatherConfig::default(),
+            media: MediaConfig::default(),
             pins: Vec::new(),
             groups: Vec::new(),
             activity: ActivityConfig::default(),
@@ -742,6 +752,14 @@ mod tests {
             ]
         );
         assert!(Config::parse(r#"{"widgets": [{"name": "x", "place": "left"}]}"#).is_err());
+    }
+
+    #[test]
+    fn the_big_cover_is_off_until_saved() {
+        assert!(!Config::parse("{}").unwrap().media.big_cover);
+        let saved = Config::parse(r#"{"media": {"big_cover": true}}"#).unwrap();
+        assert!(saved.media.big_cover);
+        assert!(Config::parse(r#"{"media": {"cover": true}}"#).is_err());
     }
 
     #[test]

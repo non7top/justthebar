@@ -839,6 +839,17 @@ pub fn save_containers(rows: &[jtb_core::containers::Container]) {
     });
 }
 
+/// Turns the now playing widget's square cover on or off, in the config file.
+pub fn toggle_big_cover() {
+    let big = !current_config().media.big_cover;
+    edit_config(|root| {
+        if let Some(root) = root.as_object_mut() {
+            let media = serde_json::json!({ "big_cover": big });
+            root.insert("media".to_string(), media);
+        }
+    });
+}
+
 /// Changes the config file as JSON, keeping what the change does not touch, and applies it.
 pub fn edit_config(change: impl FnOnce(&mut serde_json::Value)) {
     let Some(path) = STATE.with_borrow(|s| s.as_ref().and_then(|s| s.config_path.clone())) else {
@@ -1016,6 +1027,7 @@ fn poll_config() {
                 rest.containers.clone_from(&config.containers);
                 rest.throne.clone_from(&config.throne);
                 rest.weather.clone_from(&config.weather);
+                rest.media.clone_from(&config.media);
                 let widgets_only = rest == config;
                 state.config = config;
                 Some(widgets_only)

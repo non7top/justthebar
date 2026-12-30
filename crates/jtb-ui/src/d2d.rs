@@ -498,6 +498,10 @@ impl ScenePainter {
                     );
                 }
             }
+            for shade in &scene.shades {
+                let brush = target.CreateSolidColorBrush(&color(shade.color), None)?;
+                target.FillRectangle(&rect(shade.rect), &brush);
+            }
             for label in &scene.labels {
                 if label.opacity <= 0.0 {
                     continue;

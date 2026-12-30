@@ -240,6 +240,8 @@ pub struct WidgetPlan {
     pub rows: Vec<(f32, usize)>,
     /// Each widget's tier in containers; empty when all have `tier`.
     pub tiers: Vec<WidgetTier>,
+    /// Widgets that get a square row of their own, as wide as a side bar's rows.
+    pub squares: Vec<usize>,
 }
 
 /// Picks the tier from each widget's `[side by side, stacked, icon only]` lengths: side by side
@@ -256,6 +258,7 @@ pub fn plan_widgets(edge: Edge, width: f32, scale: f32, sizes: &[[f32; 3]]) -> W
             lines: Vec::new(),
             rows: Vec::new(),
             tiers: Vec::new(),
+            squares: Vec::new(),
         };
     }
     let room = (width - 2.0 * PAD * scale).max(0.0);
@@ -273,6 +276,7 @@ pub fn plan_widgets(edge: Edge, width: f32, scale: f32, sizes: &[[f32; 3]]) -> W
             lines: Vec::new(),
             rows: Vec::new(),
             tiers: Vec::new(),
+            squares: Vec::new(),
         };
     }
     let stacked = pick(1);
@@ -285,6 +289,7 @@ pub fn plan_widgets(edge: Edge, width: f32, scale: f32, sizes: &[[f32; 3]]) -> W
             lines: Vec::new(),
             rows: Vec::new(),
             tiers: Vec::new(),
+            squares: Vec::new(),
         };
     }
     WidgetPlan {
@@ -295,6 +300,7 @@ pub fn plan_widgets(edge: Edge, width: f32, scale: f32, sizes: &[[f32; 3]]) -> W
         lines: Vec::new(),
         rows: Vec::new(),
         tiers: Vec::new(),
+        squares: Vec::new(),
     }
 }
 
@@ -344,6 +350,7 @@ pub fn plan_containers(
         lines: Vec::new(),
         rows: Vec::new(),
         tiers: Vec::new(),
+        squares: Vec::new(),
     };
     let mut current = None;
     for (&row, &(cells, [side, stacked, compact], listed)) in rows.iter().zip(views) {
@@ -419,6 +426,7 @@ pub fn bar_layout_with_widgets(
         lines: Vec::new(),
         rows: Vec::new(),
         tiers: Vec::new(),
+        squares: Vec::new(),
     };
     bar_layout_with_plan(
         edge,
@@ -479,46 +487,72 @@ pub fn bar_layout_with_plan(
         } else {
             let each = plan.thick * scale;
             let room = (width - 2.0 * pad).max(0.0);
-            let mut rows: Vec<(f32, Vec<f32>)> = Vec::new();
-            let mut used = 0.0;
-            for &(thick, cells) in &plan.rows {
-                let cell = (room - gap * (cells as f32 - 1.0)) / cells as f32;
-                rows.push((thick * scale, vec![cell; cells]));
+            // Each row's thickness and its cells: the widget's place in `widgets` and its length.
+            let mut rows: Vec<(f32, Vec<(usize, f32)>)> = Vec::new();
+            let square = |at: usize| (room, vec![(at, room)]);
+            let mut first = 0;
+            for &(thick, count) in &plan.rows {
+                let cell = (room - gap * (count as f32 - 1.0)) / count as f32;
+                let (squares, rest): (Vec<usize>, Vec<usize>) =
+                    (first..first + count).partition(|at| plan.squares.contains(at));
+                first += count;
+                rows.extend(squares.into_iter().map(square));
+                if !rest.is_empty() {
+                    let rest = rest.into_iter().map(|at| (at, cell)).collect();
+                    rows.push((thick * scale, rest));
+                }
             }
             let flowed = if plan.rows.is_empty() { widgets } else { &[] };
+            let mut used = 0.0;
             for (at, len) in flowed.iter().enumerate() {
+                if plan.squares.contains(&at) {
+                    rows.push(square(at));
+                    used = room;
+                    continue;
+                }
                 let line = plan.lines.get(at).copied().filter(|line| *line > 0.0);
                 let thick = line.map_or(each, |line| line * scale);
                 let length = (len * scale).min(room);
                 match rows.last_mut() {
                     Some((t, row)) if *t == thick && used + gap + length <= room => {
-                        row.push(length);
+                        row.push((at, length));
                         used += gap + length;
                     }
                     _ => {
-                        rows.push((thick, vec![length]));
+                        rows.push((thick, vec![(at, length)]));
                         used = length;
                     }
                 }
             }
             let block = rows.iter().map(|(t, _)| t + gap).sum::<f32>() - gap;
             let mut top = (clock.top - extent - pad - block).max(0.0);
+            let none = Rect {
+                left: 0.0,
+                top: 0.0,
+                right: 0.0,
+                bottom: 0.0,
+            };
+            let mut placed = vec![none; widgets.len()];
             for (thick, row) in &rows {
-                let used: f32 = row.iter().sum::<f32>() + gap * (row.len() as f32 - 1.0);
+                let used: f32 =
+                    row.iter().map(|c| c.1).sum::<f32>() + gap * (row.len() as f32 - 1.0);
                 let extra = (room - used).max(0.0) / row.len() as f32;
                 let mut left = pad;
-                for length in row {
+                for &(at, length) in row {
                     let right = left + length + extra;
-                    cells.push(Rect {
-                        left,
-                        top,
-                        right,
-                        bottom: top + thick,
-                    });
+                    if let Some(cell) = placed.get_mut(at) {
+                        *cell = Rect {
+                            left,
+                            top,
+                            right,
+                            bottom: top + thick,
+                        };
+                    }
                     left = right + gap;
                 }
                 top += thick + gap;
             }
+            cells.extend(placed);
             reserved += block + pad;
         }
     }

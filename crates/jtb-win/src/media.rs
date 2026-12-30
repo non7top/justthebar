@@ -4,9 +4,10 @@ use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
+use jtb_core::icon::downscale;
 use windows::Graphics::Imaging::{
-    BitmapAlphaMode, BitmapBounds, BitmapDecoder, BitmapPixelFormat, BitmapTransform,
-    ColorManagementMode, ExifOrientationMode,
+    BitmapAlphaMode, BitmapBounds, BitmapDecoder, BitmapInterpolationMode, BitmapPixelFormat,
+    BitmapTransform, ColorManagementMode, ExifOrientationMode,
 };
 use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSession as Session,
@@ -15,8 +16,10 @@ use windows::Media::Control::{
 };
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 
-/// Width and height of the cover in pixels.
+/// Width and height of the small cover in pixels.
 pub const ART: u32 = 64;
+/// The most pixels the large cover is read at.
+pub const LARGE: u32 = 512;
 const POLL: Duration = Duration::from_secs(1);
 /// Players may set the cover a little after the title, so it is read again this many times.
 const ART_READS: u8 = 3;
@@ -28,8 +31,18 @@ pub struct Playing {
     pub paused: bool,
     /// The player, as Windows names it.
     pub app: String,
-    /// Premultiplied BGRA, `ART` pixels square; the same allocation while it does not change.
-    pub art: Option<Arc<Vec<u8>>>,
+    /// The same allocation while the cover does not change.
+    pub art: Option<Arc<Art>>,
+}
+
+/// The cover in premultiplied BGRA.
+#[derive(Debug, PartialEq)]
+pub struct Art {
+    /// `ART` pixels square.
+    pub small: Vec<u8>,
+    /// `size` pixels square: the picture's own size, from `ART` up to `LARGE`.
+    pub large: Vec<u8>,
+    pub size: u32,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -138,26 +151,29 @@ fn read(session: &Session, before: Option<&Playing>, reads: &mut u8) -> Option<P
     })
 }
 
-/// The middle square of the picture, scaled to `ART` pixels.
+/// The middle square of the picture.
 fn cover(
     thumbnail: &windows::Storage::Streams::IRandomAccessStreamReference,
-) -> windows::core::Result<Vec<u8>> {
+) -> windows::core::Result<Art> {
     let stream = thumbnail.OpenReadAsync()?.join()?;
     let decoder = BitmapDecoder::CreateAsync(&stream)?.join()?;
     let (width, height) = (decoder.PixelWidth()?.max(1), decoder.PixelHeight()?.max(1));
     let short = u64::from(width.min(height));
-    let scaled = |side: u32| (u64::from(side) * u64::from(ART)).div_ceil(short) as u32;
+    let size = width.min(height).clamp(ART, LARGE);
+    let scaled = |side: u32| (u64::from(side) * u64::from(size)).div_ceil(short) as u32;
     let (width, height) = (scaled(width), scaled(height));
     let transform = BitmapTransform::new()?;
     transform.SetScaledWidth(width)?;
     transform.SetScaledHeight(height)?;
+    // The default takes the nearest pixel.
+    transform.SetInterpolationMode(BitmapInterpolationMode::Fant)?;
     transform.SetBounds(BitmapBounds {
-        X: (width - ART) / 2,
-        Y: (height - ART) / 2,
-        Width: ART,
-        Height: ART,
+        X: (width - size) / 2,
+        Y: (height - size) / 2,
+        Width: size,
+        Height: size,
     })?;
-    let pixels = decoder
+    let large = decoder
         .GetPixelDataTransformedAsync(
             BitmapPixelFormat::Bgra8,
             BitmapAlphaMode::Premultiplied,
@@ -166,6 +182,8 @@ fn cover(
             ColorManagementMode::DoNotColorManage,
         )?
         .join()?
-        .DetachPixelData()?;
-    Ok(pixels.to_vec())
+        .DetachPixelData()?
+        .to_vec();
+    let small = downscale(&large, size, size, ART, ART).unwrap_or_else(|| large.clone());
+    Ok(Art { small, large, size })
 }
