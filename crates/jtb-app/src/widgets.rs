@@ -1,5 +1,5 @@
 //! The built-in bar widgets. Each one reads some system state and shows it either on the bar itself
-//! or as a small cell in the notification area; `jtb.json` picks which ones and where.
+//! or as a small cell in the notification area; `prybar.json` picks which ones and where.
 use std::cell::RefCell;
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, OnceLock};
@@ -42,13 +42,13 @@ pub enum Action {
 }
 
 pub trait Widget {
-    /// The name used in `jtb.json`.
+    /// The name used in `prybar.json`.
     fn name(&self) -> &'static str;
     /// The name shown to people.
     fn title(&self) -> &'static str;
     /// What the widgets window says about it.
     fn description(&self) -> &'static str;
-    /// The widget's settings in `jtb.json`; its settings window is built from them.
+    /// The widget's settings in `prybar.json`; its settings window is built from them.
     fn options(&self) -> &'static [OptionSpec] {
         &[]
     }

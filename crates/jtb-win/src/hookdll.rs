@@ -1,4 +1,4 @@
-//! Talks to `jtb_hook.dll` inside `ShellHost.exe`, which places the quick settings flyout before it
+//! Talks to `prybar_hook.dll` inside `ShellHost.exe`, which places the quick settings flyout before it
 //! is shown (see the `jtb-hook` crate for the protocol).
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -44,12 +44,12 @@ fn staged() -> Result<(PathBuf, u32), String> {
         return Ok(known);
     }
     let exe = std::env::current_exe().map_err(|e| format!("own path: {e}"))?;
-    let source = exe.with_file_name("jtb_hook.dll");
+    let source = exe.with_file_name("prybar_hook.dll");
     let bytes = std::fs::read(&source).map_err(|e| format!("{}: {e}", source.display()))?;
     let hash = bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| {
         (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3)
     });
-    let path = std::env::temp_dir().join(format!("jtb-hook-{hash:016x}.dll"));
+    let path = std::env::temp_dir().join(format!("prybar-hook-{hash:016x}.dll"));
     if !path.exists() {
         std::fs::write(&path, &bytes).map_err(|e| format!("{}: {e}", path.display()))?;
     }

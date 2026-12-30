@@ -1,3 +1,3 @@
 @echo off
 echo Signaling running PryBar to quit...
-"%~dp0jtb-app.exe" --quit
+"%~dp0prybar.exe" --quit

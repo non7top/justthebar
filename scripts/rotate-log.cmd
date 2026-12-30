@@ -1,11 +1,11 @@
 @echo off
-rem Moves jtb.log to jtb.<last write date>.log and keeps the newest 5 dated logs.
+rem Moves prybar.log to prybar.<last write date>.log and keeps the newest 5 dated logs.
 setlocal enabledelayedexpansion
-if exist "%~dp0jtb.log" (
-  for %%f in ("%~dp0jtb.log") do set "stamp=%%~tf"
+if exist "%~dp0prybar.log" (
+  for %%f in ("%~dp0prybar.log") do set "stamp=%%~tf"
   set "stamp=!stamp:/=-!"
   set "stamp=!stamp::=-!"
   set "stamp=!stamp: =_!"
-  move /y "%~dp0jtb.log" "%~dp0jtb.!stamp!.log" >nul
-  for /f "skip=5 delims=" %%f in ('dir /b /o-d "%~dp0jtb.*.log"') do del "%~dp0%%f"
+  move /y "%~dp0prybar.log" "%~dp0prybar.!stamp!.log" >nul
+  for /f "skip=5 delims=" %%f in ('dir /b /o-d "%~dp0prybar.*.log"') do del "%~dp0%%f"
 )

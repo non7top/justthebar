@@ -1,4 +1,4 @@
-//! The options shown in the settings window, as data: a path into `jtb.json`, a type, a text and
+//! The options shown in the settings window, as data: a path into `prybar.json`, a type, a text and
 //! the default. The window is built from this table, so a new option is one more entry here.
 //!
 //! Values are read from and written to the parsed JSON tree of the file, so keys this table does
@@ -239,7 +239,7 @@ pub const SCHEMA: &[OptionSpec] = &[
     OptionSpec {
         path: "activity.record_title_changes",
         kind: Kind::Bool,
-        description: "Log every window title change to jtb.log to help write notification rules.",
+        description: "Log every window title change to prybar.log to help write notification rules.",
         default: "false",
     },
 ];

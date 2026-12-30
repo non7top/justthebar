@@ -44,8 +44,8 @@ mod tests {
     fn paths_formats_present_entries() {
         assert_eq!(paths(None, None), "");
         assert_eq!(
-            paths(Some(r"D:\jtb\jtb-app.exe"), Some(r"D:\jtb\jtb.json")),
-            "Executable: D:\\jtb\\jtb-app.exe\r\nConfig: D:\\jtb\\jtb.json"
+            paths(Some(r"D:\jtb\prybar.exe"), Some(r"D:\jtb\prybar.json")),
+            "Executable: D:\\jtb\\prybar.exe\r\nConfig: D:\\jtb\\prybar.json"
         );
     }
 }
