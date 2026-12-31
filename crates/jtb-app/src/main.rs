@@ -533,6 +533,14 @@ pub fn wheel_widget(at: usize, notches: f32) {
     }
 }
 
+/// Hands a middle or right click to the widget in cell `at`; false when it does not take it.
+pub fn widget_input(at: usize, input: jtb_win::plugin::Input) -> bool {
+    let Some(at) = at.checked_sub(tray_cell_count()) else {
+        return false;
+    };
+    !editing() && widgets::input(at, input)
+}
+
 /// The name of the widget in cell `at`; none for a tray icon or an empty cell.
 pub fn widget_at(at: usize) -> Option<&'static str> {
     at.checked_sub(tray_cell_count())
@@ -820,6 +828,9 @@ pub fn widget_menu(hwnd: HWND, at: usize) {
     if editing() {
         return;
     }
+    if widget_input(at, jtb_win::plugin::Input::Right) {
+        return;
+    }
     if is_start_cell(at) {
         start_context_menu(hwnd);
         return;
@@ -1046,6 +1057,7 @@ pub fn tray_press(at: usize, side: Side) {
 
 /// The pointer moved from icon `before` to icon `now` (either may be none) or within one.
 pub fn tray_hover_events(before: Option<usize>, now: Option<usize>) {
+    widgets::hover(now.and_then(|at| at.checked_sub(tray_cell_count())));
     if before == now {
         if let Some(at) = now {
             tray_mouse(at, Mouse::Move);

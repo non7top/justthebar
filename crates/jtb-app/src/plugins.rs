@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use jtb_core::plugin;
 use jtb_core::widget::WidgetState;
-use jtb_win::plugin::{Instance, Library};
+use jtb_win::plugin::{Input, Instance, Library};
 
 use crate::widgets::{Action, Widget};
 
@@ -107,7 +107,11 @@ impl Widget for PluginWidget {
     }
 
     fn click(&mut self) -> Option<Action> {
-        let instance = self.instance.as_ref().filter(|i| i.clickable())?;
-        Some(Action::Plugin(Rc::clone(instance)))
+        self.input(Input::Left)
+    }
+
+    fn input(&mut self, input: Input) -> Option<Action> {
+        let instance = self.instance.as_ref().filter(|i| i.takes(input))?;
+        Some(Action::Plugin(Rc::clone(instance), input))
     }
 }

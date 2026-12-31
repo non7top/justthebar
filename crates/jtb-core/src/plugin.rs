@@ -43,6 +43,10 @@ pub struct Api {
     pub create: Option<unsafe extern "C" fn() -> *mut c_void>,
     pub state: Option<unsafe extern "C" fn(*mut c_void, *mut State) -> i32>,
     pub click: Option<unsafe extern "C" fn(*mut c_void)>,
+    pub middle_click: Option<unsafe extern "C" fn(*mut c_void)>,
+    pub right_click: Option<unsafe extern "C" fn(*mut c_void)>,
+    pub wheel: Option<unsafe extern "C" fn(*mut c_void, f32)>,
+    pub hover: Option<unsafe extern "C" fn(*mut c_void, i32)>,
     pub destroy: Option<unsafe extern "C" fn(*mut c_void)>,
 }
 

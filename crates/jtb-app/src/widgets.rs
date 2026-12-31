@@ -15,6 +15,7 @@ use jtb_core::usage;
 use jtb_core::weather;
 use jtb_core::widget::{self, WidgetState};
 use jtb_core::widgeticon;
+use jtb_win::plugin::Input;
 use jtb_win::{glyph, media, memory, system};
 
 const SYMBOL_FONT: &str = "Segoe MDL2 Assets";
@@ -39,8 +40,8 @@ pub enum Action {
     Start,
     /// The list of performance modes, with the current one marked.
     PerformanceMode(Option<Mode>),
-    /// A plugin's own click, which may run a message loop.
-    Plugin(std::rc::Rc<jtb_win::plugin::Instance>),
+    /// A plugin's own handling of the mouse, which may run a message loop.
+    Plugin(std::rc::Rc<jtb_win::plugin::Instance>, Input),
 }
 
 pub trait Widget {
@@ -87,6 +88,10 @@ pub trait Widget {
     }
     /// A left click on the widget.
     fn click(&mut self) -> Option<Action> {
+        None
+    }
+    /// The mouse beyond the left click: none leaves it to the bar.
+    fn input(&mut self, _input: Input) -> Option<Action> {
         None
     }
     /// The picture that takes the icon's place while the pointer is on the widget.
@@ -860,6 +865,9 @@ thread_local! {
     static CELLS: RefCell<Vec<Cell>> = const { RefCell::new(Vec::new()) };
     /// The row, cell count and bar of each container slot; empty without containers.
     static SLOTS: RefCell<Vec<(usize, usize, Option<usize>)>> = const { RefCell::new(Vec::new()) };
+    /// The plugin instance told that the pointer is on it.
+    static HOVERED: RefCell<Option<std::rc::Rc<jtb_win::plugin::Instance>>> =
+        const { RefCell::new(None) };
     static OUTLINED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static EDITING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Whether the clock and the Start button are among the widgets, so that bars leave out
@@ -1515,6 +1523,9 @@ pub fn tooltip(at: usize) -> Option<String> {
 /// A turn of the mouse wheel over the `at`th shown widget, in notches, away from the user
 /// being positive.
 pub fn wheel(at: usize, notches: f32) {
+    if !editing() && input(at, Input::Wheel(notches)) {
+        return;
+    }
     /// What Windows' own volume keys step by.
     const STEP: f32 = 0.02;
     let of = CELLS.with_borrow_mut(|cells| nth_shown(cells, at).and_then(|c| c.widget.wheel()));
@@ -1576,6 +1587,44 @@ pub fn click(at: usize) {
     // An action can pump messages, which re-enter `refresh`, so the borrow must be over.
     let action =
         CELLS.with_borrow_mut(|cells| nth_shown(cells, at).and_then(|cell| cell.widget.click()));
+    perform(action);
+}
+
+/// Hands `input` to the `at`th shown widget; false when it does not take it.
+pub fn input(at: usize, input: Input) -> bool {
+    let action = CELLS
+        .with_borrow_mut(|cells| nth_shown(cells, at).and_then(|cell| cell.widget.input(input)));
+    let taken = action.is_some();
+    perform(action);
+    taken
+}
+
+/// Follows the pointer: `at` is the shown widget it is on.
+pub fn hover(at: Option<usize>) {
+    let next = at.filter(|_| !editing()).and_then(|at| {
+        let action = CELLS.with_borrow_mut(|cells| {
+            nth_shown(cells, at).and_then(|cell| cell.widget.input(Input::Hover(true)))
+        });
+        match action {
+            Some(Action::Plugin(instance, _)) => Some(instance),
+            _ => None,
+        }
+    });
+    let same = HOVERED.with_borrow(|was| {
+        was.as_ref().map(std::rc::Rc::as_ptr) == next.as_ref().map(std::rc::Rc::as_ptr)
+    });
+    if same {
+        return;
+    }
+    if let Some(was) = HOVERED.replace(next.clone()) {
+        perform(Some(Action::Plugin(was, Input::Hover(false))));
+    }
+    if let Some(now) = next {
+        perform(Some(Action::Plugin(now, Input::Hover(true))));
+    }
+}
+
+fn perform(action: Option<Action>) {
     match action {
         Some(Action::QuickSettings) => {
             let dismissed = jtb_win::flyout::just_dismissed();
@@ -1604,7 +1653,13 @@ pub fn click(at: usize) {
         Some(Action::Vpn) => open_vpn(),
         Some(Action::PerformanceMode(current)) => mode_menu(current),
         Some(Action::Start) => crate::open_start(),
-        Some(Action::Plugin(instance)) => instance.click(),
+        Some(Action::Plugin(instance, input)) => {
+            instance.send(input);
+            // What the plugin changed shows at once, not at the next poll.
+            if refresh_where(|w| w.name().starts_with(jtb_core::plugin::PREFIX)) {
+                crate::bar::invalidate_all();
+            }
+        }
         Some(Action::Calendar) => {
             if let Some(anchor) = crate::bar::flyout_anchor() {
                 crate::calendar::toggle(&anchor);

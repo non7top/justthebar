@@ -32,8 +32,17 @@ typedef struct PrybarPlugin {
     /* Fills `out` and returns nonzero, or returns 0 to hide the widget. Called once a second.
      * Must not run a message loop (no dialogs or menus). */
     int32_t (*state)(void *instance, PrybarState *out);
-    /* A left click. May run a message loop, during which `state` is still called. May be NULL. */
-    void (*click)(void *instance);
+    /* The mouse, each NULL when not wanted. These may run a message loop, during which `state` and
+     * they are still called. `state` is read again right after each, and after `hover`. */
+    void (*click)(void *instance); /* left button */
+    void (*middle_click)(void *instance);
+    void (*right_click)(void *instance); /* replaces the widget's right click window */
+    /* A turn of the wheel in notches, away from the user being positive; a touchpad sends
+     * fractions of one. */
+    void (*wheel)(void *instance, float notches);
+    /* The pointer came onto the widget (`over` nonzero) or left it. An instance made under a
+     * resting pointer is told on its next move. May be NULL. */
+    void (*hover)(void *instance, int32_t over);
     /* May be NULL. */
     void (*destroy)(void *instance);
 } PrybarPlugin;

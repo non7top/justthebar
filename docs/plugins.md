@@ -21,15 +21,16 @@ the bar quits, so quit the bar to replace it. Load failures are logged to `pryba
 
 [`include/prybar_plugin.h`](../include/prybar_plugin.h) is the whole of it. A DLL exports
 `prybar_plugin`, which returns a `PrybarPlugin`: a title, a description and the functions `create`,
-`state`, `click` and `destroy`. Only `state` is required. It fills a glyph, a label, a second line,
-a tooltip and a color.
+`state`, `click`, `middle_click`, `right_click`, `wheel`, `hover` and `destroy`. Only `state` is required. It
+fills a glyph, a label, a second line, a tooltip and a color. A right click on a plugin without
+`right_click` opens the same window as on any widget without settings.
 
 All calls come on the bar's UI thread. Slow work belongs on a thread of the plugin's own, with
 `state` returning the last result. An instance is made for each placed widget, and again when the
 widgets are rearranged or the config changes, so keep what must last outside the instance.
 
 A change that breaks existing DLLs raises `PRYBAR_ABI_VERSION`; the bar refuses a plugin of another
-version. A plugin cannot yet have settings, a picture, or take the mouse wheel.
+version. A plugin cannot yet have settings or a picture.
 
 ## Example
 

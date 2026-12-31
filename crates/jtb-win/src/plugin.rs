@@ -80,6 +80,18 @@ impl Library {
     }
 }
 
+/// What the mouse did to a widget.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Input {
+    Left,
+    Middle,
+    Right,
+    /// Notches, away from the user being positive.
+    Wheel(f32),
+    /// Whether the pointer is now on the widget.
+    Hover(bool),
+}
+
 /// One placed widget of a plugin.
 pub struct Instance {
     api: &'static Api,
@@ -94,12 +106,36 @@ impl Instance {
         (unsafe { show(self.data, &mut state) } != 0).then_some(state)
     }
 
-    pub fn clickable(&self) -> bool {
-        self.api.click.is_some()
+    /// Whether the plugin has a function for `input`.
+    pub fn takes(&self, input: Input) -> bool {
+        match input {
+            Input::Left => self.api.click.is_some(),
+            Input::Middle => self.api.middle_click.is_some(),
+            Input::Right => self.api.right_click.is_some(),
+            Input::Wheel(_) => self.api.wheel.is_some(),
+            Input::Hover(_) => self.api.hover.is_some(),
+        }
     }
 
-    pub fn click(&self) {
-        if let Some(click) = self.api.click {
+    pub fn send(&self, input: Input) {
+        let click = match input {
+            Input::Left => self.api.click,
+            Input::Middle => self.api.middle_click,
+            Input::Right => self.api.right_click,
+            Input::Wheel(notches) => {
+                if let Some(wheel) = self.api.wheel {
+                    unsafe { wheel(self.data, notches) }
+                }
+                return;
+            }
+            Input::Hover(over) => {
+                if let Some(hover) = self.api.hover {
+                    unsafe { hover(self.data, i32::from(over)) }
+                }
+                return;
+            }
+        };
+        if let Some(click) = click {
             unsafe { click(self.data) }
         }
     }
