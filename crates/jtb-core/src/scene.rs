@@ -714,7 +714,7 @@ fn holds_panel(edge: Edge, cell: Rect, scale: f32) -> bool {
         && cell.bottom - cell.top >= widget::PANEL_THICK * scale - 0.5
 }
 
-/// The icon with the temperature, town and feels-like beside it, and the hours in columns below.
+/// The icon with the temperature and town beside it, and the hours in columns below.
 fn draw_panel(
     icons: &mut Vec<IconDraw>,
     labels: &mut Vec<Label>,
@@ -751,21 +751,16 @@ fn draw_panel(
         icon: Arc::clone(symbol),
         opacity: 1.0,
     });
-    for (i, words) in [&panel.face.title, &panel.face.feels_like]
-        .into_iter()
-        .enumerate()
-    {
-        let top = top + i as f32 * line;
-        let rect = Rect {
-            left: left + size + widget::GAP * scale,
-            right,
-            top,
-            bottom: top + line,
-        };
-        let wide = words.chars().count() as f32 * DIGIT_EM * FONT_PX * scale;
-        let shrunk = ((rect.right - rect.left) / wide.max(1.0)).clamp(HOUR_FONT, 1.0);
-        labels.push(text(rect, words, Align::Left, shrunk));
-    }
+    let words = &panel.face.title;
+    let rect = Rect {
+        left: left + size + widget::GAP * scale,
+        right,
+        top: top + (size - line) / 2.0,
+        bottom: top + (size + line) / 2.0,
+    };
+    let wide = words.chars().count() as f32 * DIGIT_EM * FONT_PX * scale;
+    let shrunk = ((rect.right - rect.left) / wide.max(1.0)).clamp(HOUR_FONT, 1.0);
+    labels.push(text(rect, words, Align::Left, shrunk));
     let hours_top = top + size + widget::GAP * scale;
     let fits = ((right - left) / (widget::MIN_HOUR_WIDTH * scale)) as usize;
     let shown = fits.clamp(1, 5);
@@ -1788,7 +1783,6 @@ mod tests {
             panel: Some(PanelView {
                 face: weather::Panel {
                     title: "-12\u{B0} A town with a very long name".to_string(),
-                    feels_like: "Feels like -20\u{B0}".to_string(),
                     hours: (1..=5).map(hour).collect(),
                 },
                 icons: (2..7).map(frame).collect(),
@@ -1831,7 +1825,7 @@ mod tests {
                 };
                 let scene = weather_scene(Edge::Right, 190.0 * scale, scale, &[view]);
                 assert_eq!(scene.icons.len(), 6);
-                assert_eq!(scene.labels.len(), 12);
+                assert_eq!(scene.labels.len(), 11);
                 assert_eq!(scene.panels.len(), usize::from(row.is_some()));
                 let rects = scene.icons.iter().map(|i| i.rect);
                 for rect in rects.chain(scene.labels.iter().map(|l| l.rect)) {
@@ -1839,8 +1833,8 @@ mod tests {
                     assert!(rect.bottom <= 800.0 * scale);
                 }
                 // The columns do not overlap, and their text is shrunk to fit them.
-                assert!(scene.labels[2].rect.right <= scene.labels[4].rect.left + 0.01);
-                assert!(scene.labels[2..].iter().all(|l| l.font_scale <= HOUR_FONT));
+                assert!(scene.labels[1].rect.right <= scene.labels[3].rect.left + 0.01);
+                assert!(scene.labels[1..].iter().all(|l| l.font_scale <= HOUR_FONT));
                 assert!(scene.labels.iter().all(|l| l.marquee.is_none()));
             }
         }

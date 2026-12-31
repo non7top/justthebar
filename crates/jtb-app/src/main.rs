@@ -1117,10 +1117,11 @@ fn poll_config() {
     }
 }
 
-/// The sky of the weather widget in cell `at`, when its picture can move.
-pub fn animation_at(at: usize) -> Option<(jtb_core::widgeticon::Sky, bool)> {
+/// The skies of the weather widget in cell `at`, when its pictures can move.
+pub fn animation_at(at: usize) -> Vec<(jtb_core::widgeticon::Sky, bool)> {
     at.checked_sub(tray_cell_count())
-        .and_then(widgets::animation)
+        .map(widgets::animation)
+        .unwrap_or_default()
 }
 
 /// What a bar button stands for.

@@ -65,7 +65,6 @@ pub struct Hour {
 pub struct Panel {
     /// The temperature and the town.
     pub title: String,
-    pub feels_like: String,
     /// The hours ahead, the soonest first.
     pub hours: Vec<PanelHour>,
 }
@@ -366,8 +365,12 @@ fn short_degrees(value: f64) -> String {
     format!("{:.0}\u{B0}", whole(value))
 }
 
+fn town(place: &str) -> &str {
+    place.split(", ").next().unwrap_or_default()
+}
+
 fn panel(place: &str, reading: &Reading, stale: bool, now: u64) -> Panel {
-    let town = place.split(", ").next().unwrap_or_default();
+    let town = town(place);
     let hours = reading
         .hours
         .iter()
@@ -387,8 +390,7 @@ fn panel(place: &str, reading: &Reading, stale: bool, now: u64) -> Panel {
         })
         .collect();
     Panel {
-        title: format!("{} {town}", short_degrees(reading.temperature)),
-        feels_like: format!("Feels like {}", short_degrees(reading.feels_like)),
+        title: format!("{} {town}", short_degrees(reading.feels_like)),
         hours,
     }
 }
@@ -423,7 +425,7 @@ pub fn weather_state(view: &View, now: u64) -> WidgetState {
             if stale {
                 lines.push(format!("Stale: read {} ago", age(old)));
             }
-            let label = short_degrees(reading.temperature);
+            let label = short_degrees(reading.feels_like);
             let panel = panel(place, reading, stale, now);
             (sky, !reading.day, stale, label, lines, Some(panel))
         }
@@ -442,7 +444,14 @@ pub fn weather_state(view: &View, now: u64) -> WidgetState {
         icon: Some(WidgetIcon::Weather { sky, night, stale }),
         symbol: String::new(),
         label,
-        detail: String::new(),
+        // Shown under the temperature where there is no panel.
+        detail: view
+            .reading
+            .as_ref()
+            .and(view.place.as_deref())
+            .map(town)
+            .unwrap_or_default()
+            .to_string(),
         tooltip: lines.join("\n"),
         tint: None,
         clock: None,
@@ -528,7 +537,7 @@ mod tests {
             problem: None,
         };
         let state = weather_state(&view, 1060);
-        assert_eq!(state.label, "0\u{B0}");
+        assert_eq!(state.label, "-5\u{B0}");
         assert_eq!(
             state.tooltip,
             "Sampletown: Light snow\n0\u{B0}C, feels like -5\u{B0}C\nWind: 12 km/h\n\
@@ -556,8 +565,8 @@ mod tests {
             problem: None,
         };
         let panel = weather_state(&view, 3660).panel.unwrap();
-        assert_eq!(panel.title, "0\u{B0} Sampletown");
-        assert_eq!(panel.feels_like, "Feels like -5\u{B0}");
+        assert_eq!(panel.title, "-5\u{B0} Sampletown");
+        assert_eq!(weather_state(&view, 3660).detail, "Sampletown");
         let times: Vec<&str> = panel.hours.iter().map(|h| h.time.as_str()).collect();
         assert_eq!(times, ["05:00", "06:00", "07:00", "08:00", "09:00"]);
         assert_eq!(panel.hours[0].temperature, "0\u{B0}");

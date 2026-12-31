@@ -29,7 +29,7 @@ left of the clock). A change applies while the bar runs. An unknown name is skip
 | `memory` | two thin bars filled with the share of memory (above) and of video memory (below) in use: green, yellow from 70%, red from 90%; the figures are in the tooltip. The video memory is that of the adapter with the most of its own | nothing |
 | `vpn` | on the bar a row of its own: a VPN glyph and the name of what has the default route, green when that is a VPN (the profile, else the adapter), grey when it is not (the Wi-Fi name, or `Ethernet`); under it, with `↳` below the glyph, the VPNs that are up without the default route (OpenVPN, WireGuard, Wintun, Tailscale, AnyConnect, Fortinet or a Windows VPN); the tooltip also names the adapter. The profile name is known only for OpenVPN Connect | opens OpenVPN Connect if it is installed, else the VPN page of Windows settings |
 | `volume` | three bars drawn by the bar, lit from the left by the level in red, green and orange, or all dim with a red slash when muted or at 0% (the percentage is in the tooltip) | opens the Windows quick settings; the mouse wheel turns the volume up and down |
-| `weather` | the condition icon (a moon for the sun at night; it moves while the pointer is on it) and the temperature, or a panel on a wide side bar (see below); the tooltip has the place, the condition, feels-like, wind and today's high and low | right click to choose the place and units; middle click on a side bar: collapse or expand the panel |
+| `weather` | the condition icon (a moon for the sun at night; it moves, with the panel's hourly icons, while the pointer is on the widget) and the feels-like temperature over the town's name, or a panel on a wide side bar (see below); the tooltip has the place, the condition, temperature, feels-like, wind and today's high and low | right click to choose the place and units; middle click on a side bar: collapse or expand the panel |
 
 `vpn` can also follow [Throne](https://github.com/throneproj/Throne): turn on its remote API (it is
 off by default), right click the `vpn` widget and paste the key there. In `prybar.json` it is:
@@ -189,13 +189,13 @@ writer replaces only the lines of its own tool, at most once a minute.
 
 `units` is `celsius` (wind in km/h) or `fahrenheit` (wind in mph).
 
-On a side bar, a cell at least 140 px wide at 100% scale shows a panel: the icon with the
-temperature, the town and the feels-like temperature, and under them the next five hours, each with
-its time at that place, condition icon and temperature. A long town name is cut short. In a narrower
-cell, on a top or bottom bar, in the notification area and before the first reading, the widget is
-the icon and temperature alone.
+On a side bar, a cell at least 105 px wide at 100% scale shows a panel: the icon with the
+feels-like temperature and the town, and under them up to five of the next hours (as many as fit),
+each with its time at that place, condition icon and temperature. A long town name is cut short. In a narrower
+cell and on a top or bottom bar the widget is the icon beside the temperature, with the town under it.
+In the notification area it is the icon alone, and before the first reading the icon and `?`.
 
-On a side bar a middle click on the widget collapses the panel to the icon and temperature, and
+On a side bar a middle click on the widget collapses the panel to the icon, temperature and town, and
 another one expands it again. The choice is saved as `"collapsed"` under `weather`, and saving the
 widget's settings keeps it. Top and bottom bars have no panel, and a middle click does nothing there.
 
