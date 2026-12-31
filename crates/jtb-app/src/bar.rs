@@ -1405,21 +1405,19 @@ fn scroll_tick(hwnd: HWND) {
 
 /// Moves the Start button's blend one tick toward hot (pointer on it) or normal, and stops the
 /// timer once it got there.
-/// Moves the weather picture in the hovered `cell` one frame on, or stops it when there is none.
+/// Moves the weather pictures in the hovered `cell` one frame on, or stops them when there are none.
 fn animate_under(hwnd: HWND, cell: Option<usize>) {
-    match cell.and_then(crate::animation_at) {
-        Some((sky, night)) => {
-            crate::animate::tick(sky, night);
-            unsafe {
-                SetTimer(Some(hwnd), TIMER_ANIMATE, ANIMATE_TICK_MS, None);
-            }
+    let skies = cell.map(crate::animation_at).unwrap_or_default();
+    if skies.is_empty() {
+        let was_running = unsafe { KillTimer(Some(hwnd), TIMER_ANIMATE) }.is_ok();
+        if !was_running {
+            return;
         }
-        None => {
-            let was_running = unsafe { KillTimer(Some(hwnd), TIMER_ANIMATE) }.is_ok();
-            if !was_running {
-                return;
-            }
-            crate::animate::stop();
+        crate::animate::stop();
+    } else {
+        crate::animate::tick(&skies);
+        unsafe {
+            SetTimer(Some(hwnd), TIMER_ANIMATE, ANIMATE_TICK_MS, None);
         }
     }
     unsafe {

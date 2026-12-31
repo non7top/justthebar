@@ -1178,23 +1178,55 @@ fn nth_shown(cells: &mut [Cell], at: usize) -> Option<&mut Cell> {
     cells.get_mut(index)
 }
 
-/// The sky of the `at`th shown widget, when its picture is a current weather one.
-pub fn animation(at: usize) -> Option<(widgeticon::Sky, bool)> {
+/// The skies of the current weather pictures of the `at`th shown widget.
+pub fn animation(at: usize) -> Vec<(widgeticon::Sky, bool)> {
     if EDITING.get() || OUTLINED.get() {
-        return None;
+        return Vec::new();
     }
-    CELLS.with_borrow_mut(|cells| moving(&nth_shown(cells, at)?.shown.as_ref()?.state))
+    CELLS.with_borrow_mut(|cells| {
+        let Some(shown) = nth_shown(cells, at).and_then(|cell| cell.shown.as_ref()) else {
+            return Vec::new();
+        };
+        let hours = shown.state.panel.iter().flat_map(|panel| &panel.hours);
+        let mut skies = Vec::new();
+        for sky in shown
+            .state
+            .icon
+            .into_iter()
+            .chain(hours.map(|hour| hour.icon))
+            .filter_map(moving)
+        {
+            if !skies.contains(&sky) {
+                skies.push(sky);
+            }
+        }
+        skies
+    })
 }
 
-fn moving(state: &WidgetState) -> Option<(widgeticon::Sky, bool)> {
-    match state.icon {
-        Some(widgeticon::WidgetIcon::Weather {
+fn moving(icon: widgeticon::WidgetIcon) -> Option<(widgeticon::Sky, bool)> {
+    match icon {
+        widgeticon::WidgetIcon::Weather {
             sky,
             night,
             stale: false,
-        }) => Some((sky, night)),
+        } => Some((sky, night)),
         _ => None,
     }
+}
+
+fn frame(icon: widgeticon::WidgetIcon) -> Option<Arc<Icon>> {
+    moving(icon).and_then(|(sky, night)| crate::animate::frame(sky, night))
+}
+
+/// The panel with its hours' pictures on their current frames.
+fn moving_panel(mut panel: PanelView) -> PanelView {
+    for (hour, picture) in panel.face.hours.iter().zip(&mut panel.icons) {
+        if let Some(next) = frame(hour.icon) {
+            *picture = next;
+        }
+    }
+    panel
 }
 
 /// The icons of the widgets shown in the notification area: the glyph, or the text when the widget
@@ -1259,9 +1291,11 @@ fn view(
         part: None,
         symbol: match &shown.hover {
             Some(hover) if hovered && !outlined => Some(Arc::clone(hover)),
-            _ => moving(&shown.state)
+            _ => shown
+                .state
+                .icon
                 .filter(|_| hovered && !outlined)
-                .and_then(|(sky, night)| crate::animate::frame(sky, night))
+                .and_then(frame)
                 .or_else(|| shown.symbol.clone()),
         },
         label: shown.state.label.clone(),
@@ -1294,7 +1328,10 @@ fn view(
         hovered,
         clock: shown.state.clock.clone(),
         start: shown.start.clone(),
-        panel: shown.panel.clone(),
+        panel: match shown.panel.clone() {
+            Some(panel) if hovered && !outlined => Some(moving_panel(panel)),
+            panel => panel,
+        },
         // Arranged as a row, so that the cells stay in their places.
         cover: shown
             .expanded
