@@ -9,6 +9,7 @@ use jtb_core::config::{WidgetConfig, WidgetPlace};
 use jtb_core::containers::{self, Container};
 use jtb_core::hardware::{self, Mode};
 use jtb_core::icon::Icon;
+use jtb_core::media::Corner;
 use jtb_core::scene::{BigCover, PanelView, Part, StartView, WidgetView};
 use jtb_core::settings::{Kind, OptionSpec};
 use jtb_core::usage;
@@ -453,10 +454,36 @@ fn open_vpn() {
     }
 }
 
+/// The cover and the player's icon that pictures were made of.
+type Seen = (Option<Arc<media::Art>>, Option<Arc<Icon>>);
+
+fn same_seen(a: &Seen, b: &Seen) -> bool {
+    fn same<T>(a: &Option<Arc<T>>, b: &Option<Arc<T>>) -> bool {
+        a.as_ref().map(Arc::as_ptr) == b.as_ref().map(Arc::as_ptr)
+    }
+    same(&a.0, &b.0) && same(&a.1, &b.1)
+}
+
 #[derive(Default)]
 struct Media {
-    /// The cover last seen, with the small and large icons made of it.
-    cover: Option<(Arc<media::Art>, Arc<Icon>, Arc<Icon>)>,
+    /// What was last seen, with the small and large pictures made of it.
+    cover: Option<(Seen, Arc<Icon>, Arc<Icon>)>,
+    /// The player last logged.
+    player: String,
+}
+
+/// The large cover with the player's icon, and its side.
+fn large_face(seen: &Seen) -> (Option<Vec<u8>>, u32) {
+    let art = seen.0.as_deref();
+    let size = art.map_or(media::LARGE, |art| art.size);
+    let cover = art.map(|art| art.large.as_slice());
+    let face = jtb_core::media::face(cover, size, seen.1.as_deref(), Corner::TopRight);
+    (face, size)
+}
+
+fn small_face(seen: &Seen) -> Option<Vec<u8>> {
+    let cover = seen.0.as_deref().map(|art| art.small.as_slice());
+    jtb_core::media::face(cover, media::ART, seen.1.as_deref(), Corner::BottomRight)
 }
 
 fn square(side: u32, bgra: Vec<u8>) -> Arc<Icon> {
@@ -483,15 +510,24 @@ impl Widget for Media {
 
     fn state(&mut self) -> Option<WidgetState> {
         let playing = media::playing();
-        let art = playing.as_ref().and_then(|p| p.art.clone());
-        self.cover = art.map(|art| match self.cover.take() {
-            Some(old) if Arc::ptr_eq(&old.0, &art) => old,
-            _ => {
-                let small = square(media::ART, art.small.clone());
-                let large = square(art.size, art.large.clone());
-                (art, small, large)
+        if let Some(p) = &playing {
+            let player = format!("{:?}, icon {}", p.app, p.icon.is_some());
+            if player != self.player {
+                crate::log(&format!("widgets: media player {player}"));
+                self.player = player;
             }
-        });
+        }
+        let seen = playing
+            .as_ref()
+            .map(|p| (p.art.clone(), p.icon.clone()))
+            .unwrap_or_default();
+        self.cover = match self.cover.take() {
+            Some(old) if same_seen(&old.0, &seen) => Some(old),
+            _ => small_face(&seen).and_then(|small| {
+                let (large, size) = large_face(&seen);
+                Some((seen, square(media::ART, small), square(size, large?)))
+            }),
+        };
         playing.map(|p| widget::media_state(&p.title, &p.artist, p.paused))
     }
 
@@ -506,8 +542,8 @@ impl Widget for Media {
 
     fn hover_picture(&mut self) -> Option<Arc<Icon>> {
         let playing = media::playing()?;
-        let cover = playing.art.as_ref().map(|art| art.small.as_slice());
-        let marked = jtb_core::media::marked_cover(cover, media::ART, playing.paused);
+        let face = small_face(&(playing.art, playing.icon));
+        let marked = jtb_core::media::marked_cover(face.as_deref(), media::ART, playing.paused);
         Some(square(media::ART, marked))
     }
 
@@ -516,10 +552,8 @@ impl Widget for Media {
             return None;
         }
         let playing = media::playing()?;
-        let art = playing.art.as_ref();
-        let size = art.map_or(media::LARGE, |art| art.size);
-        let cover = art.map(|art| art.large.as_slice());
-        let marked = jtb_core::media::marked_cover(cover, size, playing.paused);
+        let (face, size) = large_face(&(playing.art, playing.icon));
+        let marked = jtb_core::media::marked_cover(face.as_deref(), size, playing.paused);
         Some(Expanded {
             picture: self.cover.as_ref().map(|(_, _, large)| Arc::clone(large)),
             hover: square(size, marked),

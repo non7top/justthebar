@@ -1,4 +1,78 @@
 //! What the now playing widget draws over its cover, and whose volume its wheel turns.
+use crate::icon::{downscale, Icon};
+
+/// Where the player's icon goes on a cover.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Corner {
+    BottomRight,
+    /// For the large cover, whose bottom is under the title.
+    TopRight,
+}
+
+/// The cover (premultiplied BGRA, `size` pixels square) with the player's icon in a corner, or
+/// without a cover the icon alone in the middle; none when there is neither.
+pub fn face(
+    cover: Option<&[u8]>,
+    size: u32,
+    icon: Option<&Icon>,
+    corner: Corner,
+) -> Option<Vec<u8>> {
+    let side = size as usize;
+    let cover = cover.filter(|c| c.len() == side * side * 4);
+    let Some(icon) = icon.filter(|i| {
+        i.width > 0 && i.height > 0 && i.bgra.len() == (i.width * i.height * 4) as usize
+    }) else {
+        return cover.map(<[u8]>::to_vec);
+    };
+    let (mut out, small, at) = match cover {
+        Some(cover) => {
+            let small = size * 3 / 8;
+            let edge = size - small - size / 32;
+            let top = match corner {
+                Corner::BottomRight => edge,
+                Corner::TopRight => size / 32,
+            };
+            (cover.to_vec(), small, (edge, top))
+        }
+        None => {
+            let small = size * 5 / 8;
+            let edge = (size - small) / 2;
+            (vec![0; side * side * 4], small, (edge, edge))
+        }
+    };
+    let scaled = scale(icon, small);
+    for (y, row) in scaled.chunks_exact(small as usize * 4).enumerate() {
+        let start = ((at.1 as usize + y) * side + at.0 as usize) * 4;
+        for (under, over) in out[start..]
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(row.as_chunks::<4>().0)
+        {
+            let through = 255 - u16::from(over[3]);
+            for (channel, &new) in under.iter_mut().zip(over) {
+                let kept = (u16::from(*channel) * through + 127) / 255;
+                *channel = new.saturating_add(kept as u8);
+            }
+        }
+    }
+    Some(out)
+}
+
+/// The icon as `side` pixels square.
+fn scale(icon: &Icon, side: u32) -> Vec<u8> {
+    downscale(&icon.bgra, icon.width, icon.height, side, side).unwrap_or_else(|| {
+        // Larger than the icon, where the nearest pixel is good enough.
+        (0..side * side)
+            .flat_map(|i| {
+                let x = i % side * icon.width / side;
+                let y = i / side * icon.height / side;
+                let at = ((y * icon.width + x) * 4) as usize;
+                icon.bgra[at..at + 4].iter().copied()
+            })
+            .collect()
+    })
+}
 
 /// The cover (premultiplied BGRA, `size` pixels square), darkened under the mark of what a click
 /// does: two bars to pause, a triangle to play on. Without a cover, the mark on a dark square.
@@ -65,6 +139,43 @@ mod tests {
         assert_eq!(pixel(&paused, 32, 32), [255; 4]);
         assert_eq!(pixel(&paused, 44, 22), [90, 45, 22, 255]);
         assert_eq!(pixel(&marked_cover(None, 64, false), 0, 0), [0, 0, 0, 255]);
+    }
+
+    #[test]
+    fn the_player_icon_sits_in_a_corner_of_the_cover() {
+        let cover = [200, 100, 50, 255].repeat(64 * 64);
+        let icon = Icon {
+            id: 0,
+            width: 32,
+            height: 32,
+            bgra: [0, 0, 255, 255].repeat(32 * 32),
+        };
+        let low = face(Some(&cover), 64, Some(&icon), Corner::BottomRight).unwrap();
+        assert_eq!(pixel(&low, 50, 50), [0, 0, 255, 255]);
+        assert_eq!(pixel(&low, 50, 10), [200, 100, 50, 255]);
+        assert_eq!(pixel(&low, 63, 63), [200, 100, 50, 255]);
+        let high = face(Some(&cover), 64, Some(&icon), Corner::TopRight).unwrap();
+        assert_eq!(pixel(&high, 50, 10), [0, 0, 255, 255]);
+        assert_eq!(pixel(&high, 50, 50), [200, 100, 50, 255]);
+    }
+
+    #[test]
+    fn without_a_cover_the_icon_stands_alone() {
+        let icon = Icon {
+            id: 0,
+            width: 2,
+            height: 2,
+            bgra: [0, 128, 0, 128].repeat(4),
+        };
+        let alone = face(None, 64, Some(&icon), Corner::BottomRight).unwrap();
+        assert_eq!(pixel(&alone, 32, 32), [0, 128, 0, 128]);
+        assert_eq!(pixel(&alone, 2, 2), [0; 4]);
+        assert_eq!(face(None, 64, None, Corner::BottomRight), None);
+        let cover = [9; 64 * 64 * 4];
+        assert_eq!(
+            face(Some(&cover), 64, None, Corner::BottomRight).unwrap(),
+            cover
+        );
     }
 
     #[test]

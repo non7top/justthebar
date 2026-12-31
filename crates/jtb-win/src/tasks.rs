@@ -487,6 +487,38 @@ fn read_pixels(dc: HDC, bitmap: HBITMAP, width: i32, height: i32) -> Option<Vec<
     (lines == height).then_some(pixels)
 }
 
+/// The pixels of a 32-bit bitmap that is premultiplied already, such as the shell's pictures.
+pub(crate) fn bitmap_icon(handle: HBITMAP) -> Option<Icon> {
+    let mut bitmap = BITMAP::default();
+    let got = unsafe {
+        GetObjectW(
+            HGDIOBJ(handle.0),
+            size_of::<BITMAP>() as i32,
+            Some(&mut bitmap as *mut BITMAP as *mut c_void),
+        )
+    };
+    if got == 0 || bitmap.bmWidth <= 0 || bitmap.bmHeight <= 0 {
+        return None;
+    }
+    let (width, height) = (bitmap.bmWidth, bitmap.bmHeight);
+    let dc = unsafe { CreateCompatibleDC(None) };
+    let pixels = read_pixels(dc, handle, width, height);
+    unsafe {
+        let _ = DeleteDC(dc);
+    }
+    let mut bgra = pixels?;
+    // A picture without an alpha channel reads as fully transparent.
+    if bgra.as_chunks::<4>().0.iter().all(|px| px[3] == 0) {
+        finish_pixels(&mut bgra, None);
+    }
+    Some(Icon {
+        id: 0,
+        width: width as u32,
+        height: height as u32,
+        bgra,
+    })
+}
+
 fn decode_icon(hicon: HICON, icon_id: u64) -> Option<Icon> {
     let mut info = ICONINFO::default();
     unsafe { GetIconInfo(hicon, &mut info).ok()? };
