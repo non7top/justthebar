@@ -1,12 +1,17 @@
-//! The weather widget's data: what is asked of GeoJS and Open-Meteo, when, and what is shown.
+//! The weather widget's data: what is asked of ipinfo, GeoJS and Open-Meteo, when, and what is shown.
 use serde::Deserialize;
 use serde_json::Value;
 
 use crate::widget::WidgetState;
 use crate::widgeticon::{Sky, WidgetIcon};
 
-pub const LOCATE_HOST: &str = "get.geojs.io";
-pub const LOCATE_PATH: &str = "/v1/ip/geo.json";
+pub const IPINFO_HOST: &str = "ipinfo.io";
+/// Asked when ipinfo gives no location.
+pub const GEOJS_HOST: &str = "get.geojs.io";
+pub const GEOJS_PATH: &str = "/v1/ip/geo.json";
+/// Farther than this from the typed place, the IP address is somewhere else.
+const ELSEWHERE_KM: f64 = 100.0;
+const ELSEWHERE_TINT: [u8; 3] = [0xFF, 0x6B, 0x6B];
 pub const GEOCODE_HOST: &str = "geocoding-api.open-meteo.com";
 pub const FORECAST_HOST: &str = "api.open-meteo.com";
 
@@ -94,8 +99,43 @@ fn place(name: &Value, country: &Value, latitude: f64, longitude: f64) -> Option
     })
 }
 
+pub fn ipinfo_path(token: &str) -> String {
+    match token {
+        "" => "/json".to_string(),
+        _ => format!("/json?token={}", encode(token)),
+    }
+}
+
+/// Reads ipinfo's answer, which has both coordinates in one string.
+pub fn parse_ipinfo(text: &str) -> Option<Place> {
+    let root: Value = serde_json::from_str(text).ok()?;
+    let (latitude, longitude) = root.get("loc")?.as_str()?.split_once(',')?;
+    let name = if root["city"].as_str().is_some_and(|city| !city.is_empty()) {
+        &root["city"]
+    } else {
+        &root["region"]
+    };
+    place(
+        name,
+        &root["country"],
+        latitude.parse().ok()?,
+        longitude.parse().ok()?,
+    )
+}
+
+/// Great circle distance in kilometers.
+fn distance(a: &Place, b: &Place) -> f64 {
+    let (from, to) = (a.latitude.to_radians(), b.latitude.to_radians());
+    let north = ((to - from) / 2.0).sin().powi(2);
+    let east = ((b.longitude - a.longitude).to_radians() / 2.0)
+        .sin()
+        .powi(2);
+    let half = north + from.cos() * to.cos() * east;
+    2.0 * 6371.0 * half.sqrt().min(1.0).asin()
+}
+
 /// Reads GeoJS's answer, which has the coordinates as strings.
-pub fn parse_location(text: &str) -> Option<Place> {
+pub fn parse_geojs(text: &str) -> Option<Place> {
     let root: Value = serde_json::from_str(text).ok()?;
     let number = |key: &str| root.get(key)?.as_str()?.parse::<f64>().ok();
     let name = if root["city"].as_str().is_some_and(|city| !city.is_empty()) {
@@ -113,16 +153,18 @@ pub fn parse_location(text: &str) -> Option<Place> {
 
 /// The request path that looks `name` up, such as `Paris` or `Paris, France`.
 pub fn geocode_path(name: &str) -> String {
-    let encoded: String = name
-        .bytes()
+    format!("/v1/search?name={}&count=1&format=json", encode(name))
+}
+
+fn encode(text: &str) -> String {
+    text.bytes()
         .map(|b| match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
                 char::from(b).to_string()
             }
             _ => format!("%{b:02X}"),
         })
-        .collect();
-    format!("/v1/search?name={encoded}&count=1&format=json")
+        .collect()
 }
 
 /// The first match; `Some(None)` when there is none, `None` when the answer cannot be read.
@@ -229,11 +271,15 @@ pub struct Wanted {
     /// A place typed by the user; empty locates by the IP address.
     pub place: String,
     pub units: Units,
+    /// ipinfo's token; may be empty.
+    pub token: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Request {
     Locate,
+    /// Where the IP address is, to compare with the typed place.
+    Check,
     Geocode(String),
     Forecast(Place, Units),
 }
@@ -246,6 +292,10 @@ pub struct View {
     pub reading: Option<(Reading, Units, u64)>,
     /// Why the last request gave nothing.
     pub problem: Option<&'static str>,
+    /// Who gave the last location by IP address.
+    pub source: Option<&'static str>,
+    /// Where the IP address is and how many km from the typed place, when that is far.
+    pub elsewhere: Option<(String, u32)>,
 }
 
 #[derive(Debug)]
@@ -263,6 +313,10 @@ pub struct Tracker {
     /// The exit address the place was located for.
     located_for: Option<String>,
     tried: Option<Tried>,
+    /// The exit address and time of the last `Check`.
+    checked: Option<(String, u64)>,
+    /// Where the IP address is, while a place is typed.
+    ip: Option<Place>,
     view: View,
 }
 
@@ -271,8 +325,8 @@ impl Tracker {
         &self.view
     }
 
-    /// The request to make now, if any. `exit` is the address the internet sees (only needed
-    /// without a typed place) and `route` changes with the network.
+    /// The request to make now, if any. `exit` is the address the internet sees and `route`
+    /// changes with the network.
     pub fn next(
         &mut self,
         wanted: &Wanted,
@@ -285,8 +339,25 @@ impl Tracker {
         } else if self.wanted.units != wanted.units {
             self.tried = None;
         }
+        if self.wanted.token != wanted.token {
+            self.checked = None;
+            if wanted.place.is_empty() {
+                (self.place, self.tried) = (None, None);
+            }
+        }
         self.wanted = wanted.clone();
         let auto = wanted.place.is_empty();
+        if let Some(exit) = exit.filter(|_| !auto) {
+            let due = self.checked.as_ref().is_none_or(|(last, at)| {
+                last != exit || (self.ip.is_none() && now.saturating_sub(*at) >= REFRESH)
+            });
+            if due {
+                self.checked = Some((exit.to_string(), now));
+                self.ip = None;
+                self.compare();
+                return Some(Request::Check);
+            }
+        }
         let exit = exit.filter(|_| auto);
         let due = self.tried.as_ref().is_none_or(|tried| {
             now.saturating_sub(tried.at) >= REFRESH
@@ -313,6 +384,30 @@ impl Tracker {
         Some(request)
     }
 
+    /// The answer to `Check`, and who gave it.
+    pub fn checked(&mut self, answer: Option<(Place, &'static str)>) {
+        if let Some((ip, source)) = answer {
+            self.ip = Some(ip);
+            self.view.source = Some(source);
+        }
+        self.compare();
+    }
+
+    /// Who answered `Locate`.
+    pub fn located_by(&mut self, source: &'static str) {
+        self.view.source = Some(source);
+    }
+
+    fn compare(&mut self) {
+        self.view.elsewhere = self
+            .ip
+            .as_ref()
+            .zip(self.place.as_ref())
+            .map(|(ip, typed)| (ip, distance(ip, typed)))
+            .filter(|(_, km)| *km > ELSEWHERE_KM)
+            .map(|(ip, km)| (ip.name.clone(), km.round() as u32));
+    }
+
     /// The answer to `Locate` or `Geocode`: none when it failed, `Some(None)` for no such place.
     pub fn located(&mut self, answer: Option<Option<Place>>, now: u64) {
         let Some(Some(place)) = answer else {
@@ -330,6 +425,7 @@ impl Tracker {
         }
         self.view.place = Some(place.name.clone());
         self.place = Some(place);
+        self.compare();
         let fresh = |(_, _, at): &(Reading, Units, u64)| now.saturating_sub(*at) < REFRESH;
         if !self.view.reading.as_ref().is_some_and(fresh) {
             self.tried = None;
@@ -439,6 +535,12 @@ pub fn weather_state(view: &View, now: u64) -> WidgetState {
             (Sky::Cloudy, false, true, "?".to_string(), vec![line], None)
         }
     };
+    if let Some((name, km)) = &view.elsewhere {
+        lines.push(format!("Your IP address is in {name}, {km} km away"));
+    }
+    if let Some(source) = view.source {
+        lines.push(format!("Location by {source}"));
+    }
     lines.push(CREDIT.to_string());
     WidgetState {
         icon: Some(WidgetIcon::Weather { sky, night, stale }),
@@ -453,7 +555,8 @@ pub fn weather_state(view: &View, now: u64) -> WidgetState {
             .unwrap_or_default()
             .to_string(),
         tooltip: lines.join("\n"),
-        tint: None,
+        // The bar colors the town's name with it.
+        tint: view.elsewhere.as_ref().map(|_| ELSEWHERE_TINT),
         clock: None,
         panel,
     }
@@ -487,14 +590,11 @@ mod tests {
     fn a_location_has_coordinates_as_strings() {
         let text = r#"{"city":"Sampletown","region":"North","country":"Nowhere",
             "latitude":"10.0","longitude":"20.0"}"#;
-        assert_eq!(parse_location(text), Some(somewhere("Sampletown, Nowhere")));
+        assert_eq!(parse_geojs(text), Some(somewhere("Sampletown, Nowhere")));
         let bare = r#"{"country":"Nowhere","latitude":"10","longitude":"20"}"#;
-        assert_eq!(parse_location(bare).unwrap().name, "Nowhere");
-        assert_eq!(
-            parse_location(r#"{"latitude":"nil","longitude":"20"}"#),
-            None
-        );
-        assert_eq!(parse_location("<html>"), None);
+        assert_eq!(parse_geojs(bare).unwrap().name, "Nowhere");
+        assert_eq!(parse_geojs(r#"{"latitude":"nil","longitude":"20"}"#), None);
+        assert_eq!(parse_geojs("<html>"), None);
     }
 
     #[test]
@@ -535,6 +635,7 @@ mod tests {
             place: Some("Sampletown".to_string()),
             reading: Some((parse_forecast(FORECAST).unwrap(), Units::Celsius, 1000)),
             problem: None,
+            ..View::default()
         };
         let state = weather_state(&view, 1060);
         assert_eq!(state.label, "-5\u{B0}");
@@ -563,6 +664,7 @@ mod tests {
             place: Some("Sampletown, Nowhere".to_string()),
             reading: Some((parse_forecast(FORECAST).unwrap(), Units::Celsius, 3600)),
             problem: None,
+            ..View::default()
         };
         let panel = weather_state(&view, 3660).panel.unwrap();
         assert_eq!(panel.title, "-5\u{B0} Sampletown");
@@ -618,6 +720,7 @@ mod tests {
         let typed = Wanted {
             place: "A".to_string(),
             units: Units::Celsius,
+            ..Wanted::default()
         };
         let geocode = Some(Request::Geocode("A".to_string()));
         assert_eq!(tracker.next(&typed, None, "r", 0), geocode);
@@ -639,6 +742,7 @@ mod tests {
         let mut wanted = Wanted {
             place: "A".to_string(),
             units: Units::Celsius,
+            ..Wanted::default()
         };
         tracker.next(&wanted, None, "r", 0);
         tracker.located(Some(Some(somewhere("A"))), 0);
@@ -654,5 +758,43 @@ mod tests {
             Some(Request::Geocode("B".to_string()))
         );
         assert_eq!(tracker.view(), &View::default());
+    }
+
+    #[test]
+    fn ipinfo_is_read_and_its_token_is_sent() {
+        let text = r#"{"city":"Sampletown","country":"NW","loc":"10,20"}"#;
+        assert_eq!(parse_ipinfo(text), Some(somewhere("Sampletown, NW")));
+        assert_eq!(parse_ipinfo(r#"{"error":{"title":"Unknown token"}}"#), None);
+        assert_eq!(ipinfo_path(""), "/json");
+        assert_eq!(ipinfo_path("a&b"), "/json?token=a%26b");
+    }
+
+    #[test]
+    fn an_address_far_from_the_typed_place_is_told_and_marked() {
+        let typed = Wanted {
+            place: "A".to_string(),
+            ..Wanted::default()
+        };
+        let mut tracker = Tracker::default();
+        let ip = Some("192.0.2.1");
+        assert_eq!(tracker.next(&typed, ip, "r", 0), Some(Request::Check));
+        tracker.checked(Some((somewhere("Near"), "ipinfo.io")));
+        let geocode = Some(Request::Geocode("A".to_string()));
+        assert_eq!(tracker.next(&typed, ip, "r", 1), geocode);
+        tracker.located(Some(Some(somewhere("A"))), 1);
+        assert_eq!(tracker.view().elsewhere, None);
+        let other = Some("192.0.2.2");
+        assert_eq!(tracker.next(&typed, other, "r", 2), Some(Request::Check));
+        let far = Place {
+            latitude: 12.0,
+            ..somewhere("Far")
+        };
+        tracker.checked(Some((far, "ipinfo.io")));
+        let state = weather_state(tracker.view(), 2);
+        assert_eq!(tracker.view().elsewhere, Some(("Far".to_string(), 222)));
+        assert_eq!(state.tint, Some(ELSEWHERE_TINT));
+        assert!(state
+            .tooltip
+            .contains("Your IP address is in Far, 222 km away"));
     }
 }

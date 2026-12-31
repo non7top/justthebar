@@ -698,7 +698,7 @@ impl Widget for Start {
     }
 }
 
-static WEATHER_OPTIONS: [OptionSpec; 2] = [
+static WEATHER_OPTIONS: [OptionSpec; 3] = [
     OptionSpec {
         path: "weather.place",
         kind: Kind::Text,
@@ -710,6 +710,12 @@ static WEATHER_OPTIONS: [OptionSpec; 2] = [
         kind: Kind::Choice(&["celsius", "fahrenheit"]),
         description: "Units",
         default: "celsius",
+    },
+    OptionSpec {
+        path: "weather.token",
+        kind: Kind::Text,
+        description: "ipinfo.io token (may be empty)",
+        default: "",
     },
 ];
 
@@ -736,7 +742,7 @@ impl Widget for Weather {
         let place = crate::weather::last().place;
         let place = place.map_or_else(String::new, |place| format!("Reading for {place}.\n"));
         Some(format!(
-            "{place}Open-Meteo.com (CC BY 4.0), location by GeoJS.io."
+            "{place}Open-Meteo.com (CC BY 4.0), location by ipinfo.io or GeoJS.io."
         ))
     }
 
@@ -745,6 +751,7 @@ impl Widget for Weather {
         let view = crate::weather::current(weather::Wanted {
             place: config.place.trim().to_string(),
             units: config.units,
+            token: config.token.trim().to_string(),
         });
         // Whole minutes, so that the widget is drawn again only once a minute.
         let mut state = weather::weather_state(&view, crate::weather::now() / 60 * 60);
@@ -1324,6 +1331,8 @@ fn view(
         },
         icon_aspect: shown.state.icon_aspect(),
         label_on_icon: shown.state.label_on_icon(),
+        // Only the weather widget tints a widget with a drawn icon.
+        warn: shown.state.icon.is_some() && shown.state.tint.is_some(),
         listed: shown.state.listed(),
         hovered,
         clock: shown.state.clock.clone(),
@@ -1370,6 +1379,7 @@ pub fn empty_view(
         icon_size: widget::ICON,
         icon_aspect: 1.0,
         label_on_icon: false,
+        warn: false,
         listed: false,
         hovered: hovered && outlined,
         clock: None,
@@ -1417,6 +1427,8 @@ fn sample_weather() -> WidgetState {
         place: Some("Sampleton".into()),
         reading: Some((reading, weather::Units::Celsius, NOW)),
         problem: None,
+        source: None,
+        elsewhere: None,
     };
     weather::weather_state(&view, NOW)
 }

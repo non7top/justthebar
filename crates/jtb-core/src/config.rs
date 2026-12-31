@@ -431,6 +431,8 @@ pub struct WeatherConfig {
     pub units: crate::weather::Units,
     /// The widget keeps to its icon and temperature; a middle click on it writes this.
     pub collapsed: bool,
+    /// Sent to ipinfo.io with the location lookup; empty asks without one.
+    pub token: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
