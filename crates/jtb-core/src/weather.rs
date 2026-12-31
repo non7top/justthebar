@@ -365,8 +365,12 @@ fn short_degrees(value: f64) -> String {
     format!("{:.0}\u{B0}", whole(value))
 }
 
+fn town(place: &str) -> &str {
+    place.split(", ").next().unwrap_or_default()
+}
+
 fn panel(place: &str, reading: &Reading, stale: bool, now: u64) -> Panel {
-    let town = place.split(", ").next().unwrap_or_default();
+    let town = town(place);
     let hours = reading
         .hours
         .iter()
@@ -440,7 +444,14 @@ pub fn weather_state(view: &View, now: u64) -> WidgetState {
         icon: Some(WidgetIcon::Weather { sky, night, stale }),
         symbol: String::new(),
         label,
-        detail: String::new(),
+        // Shown under the temperature where there is no panel.
+        detail: view
+            .reading
+            .as_ref()
+            .and(view.place.as_deref())
+            .map(town)
+            .unwrap_or_default()
+            .to_string(),
         tooltip: lines.join("\n"),
         tint: None,
         clock: None,
@@ -555,6 +566,7 @@ mod tests {
         };
         let panel = weather_state(&view, 3660).panel.unwrap();
         assert_eq!(panel.title, "-5\u{B0} Sampletown");
+        assert_eq!(weather_state(&view, 3660).detail, "Sampletown");
         let times: Vec<&str> = panel.hours.iter().map(|h| h.time.as_str()).collect();
         assert_eq!(times, ["05:00", "06:00", "07:00", "08:00", "09:00"]);
         assert_eq!(panel.hours[0].temperature, "0\u{B0}");
