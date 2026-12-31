@@ -42,6 +42,8 @@ While Throne has a profile running, the row's first line is that profile when un
 through it (Tun on and a routing profile whose default outbound is the proxy), else the local
 network; the routing profile's VPN endpoints are listed under it. The glyph is blue while Tun is on. A click does nothing. Only the status is read, from `127.0.0.1`.
 
+More widgets can be added as DLLs, see [Plugins](plugins.md).
+
 Planned: CPU.
 
 Drag a widget onto another to move it there; dropped on one in the other place (bar or tray), it

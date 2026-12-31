@@ -15,6 +15,7 @@ pub mod media;
 pub mod memory;
 pub mod menuhost;
 pub mod monitors;
+pub mod plugin;
 pub mod preview;
 pub mod privacy;
 pub mod shell;

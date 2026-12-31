@@ -8,6 +8,7 @@ mod dialog;
 mod editor;
 mod exitip;
 mod hardware;
+mod plugins;
 mod popup;
 mod preview;
 mod reveal;

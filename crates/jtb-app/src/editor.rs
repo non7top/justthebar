@@ -31,7 +31,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::popup;
 
-/// What can be dragged onto the bar: a widget's name, or a new row.
+/// The built-in widgets that can be dragged onto the bar.
 const WIDGETS: [&str; 15] = [
     "ai-usage",
     "battery",
@@ -101,6 +101,8 @@ thread_local! {
     static WINDOW: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
     static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
     static RENDERER: popup::Kept = const { RefCell::new(None) };
+    /// The widgets of the cards, built-in and plugin, as found when the window was opened.
+    static NAMES: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
 }
 
 /// What a widget is called in the lists.
@@ -109,7 +111,8 @@ fn title(name: &str) -> &'static str {
 }
 
 fn cards() -> Vec<Card> {
-    let widgets = WIDGETS.iter().filter_map(|&name| {
+    let names = NAMES.with_borrow(Vec::clone);
+    let widgets = names.into_iter().filter_map(|name| {
         let widget = crate::widgets::create(name)?;
         Some(Card {
             title: widget.title().into(),
@@ -164,7 +167,8 @@ fn fit(window: HWND, work: RECT, rows: usize) -> Layout {
         (work.right - work.left) as f32 - margin,
         (work.bottom - work.top) as f32 - margin,
     );
-    widgetsmenu::layout(WIDGETS.len() + ROWS.len(), rows, scale, room)
+    let cards = NAMES.with_borrow(Vec::len) + ROWS.len();
+    widgetsmenu::layout(cards, rows, scale, room)
 }
 
 fn place(window: HWND, x: i32, y: i32, layout: &Layout) {
@@ -219,6 +223,9 @@ pub fn open() {
         let _ = unsafe { SetForegroundWindow(open) };
         return;
     }
+    let mut names = WIDGETS.to_vec();
+    names.extend(crate::plugins::installed());
+    NAMES.set(names);
     crate::start_editing();
     let (background, glass) = crate::bar::window_style();
     let window = match create(glass.is_some()) {
@@ -384,12 +391,12 @@ fn set_cursor(name: PCWSTR) {
 
 /// What card `item` drags.
 fn dragged(item: usize) -> Option<crate::Dragged> {
-    match WIDGETS.get(item) {
+    NAMES.with_borrow(|names| match names.get(item) {
         Some(name) => Some(crate::Dragged::Widget(name)),
         None => ROWS
-            .get(item - WIDGETS.len())
+            .get(item - names.len())
             .map(|&(_, _, cells)| crate::Dragged::Row(cells)),
-    }
+    })
 }
 
 /// Whether the pointer at (`x`, `y`) has left the row list, which removes a dragged row.

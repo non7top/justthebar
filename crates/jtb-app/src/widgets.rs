@@ -39,6 +39,8 @@ pub enum Action {
     Start,
     /// The list of performance modes, with the current one marked.
     PerformanceMode(Option<Mode>),
+    /// A plugin's own click, which may run a message loop.
+    Plugin(std::rc::Rc<jtb_win::plugin::Instance>),
 }
 
 pub trait Widget {
@@ -819,7 +821,7 @@ pub fn create(name: &str) -> Option<Box<dyn Widget>> {
         "ai-usage" => Some(Box::new(AiUsage::default())),
         "weather" => Some(Box::new(Weather)),
         "hardware" => Some(Box::new(Hardware)),
-        _ => None,
+        _ => crate::plugins::create(name),
     }
 }
 
@@ -1146,6 +1148,10 @@ fn refresh_where(wanted: impl Fn(&dyn Widget) -> bool) -> bool {
                 cell.widget.name(),
                 "media" | "memory" | "ai-usage" | "weather" | "hardware"
             ) {
+                continue;
+            }
+            // A plugin's tooltip may hold anything.
+            if cell.widget.name().starts_with(jtb_core::plugin::PREFIX) {
                 continue;
             }
             // A blink changes only the picture.
@@ -1479,7 +1485,11 @@ pub fn sample(name: &str) -> Option<WidgetView> {
         "volume" => widget::volume_state(60, false),
         "vpn" => widget::vpn_state(Some(("tap", true)), Some("Office VPN"), "Home"),
         "weather" => sample_weather(),
-        _ => return None,
+        _ => {
+            let mut state = widget::start_state();
+            state.label = create(name)?.title().into();
+            state
+        }
     };
     let picture = (name == "media").then(sample_cover);
     let start =
@@ -1594,6 +1604,7 @@ pub fn click(at: usize) {
         Some(Action::Vpn) => open_vpn(),
         Some(Action::PerformanceMode(current)) => mode_menu(current),
         Some(Action::Start) => crate::open_start(),
+        Some(Action::Plugin(instance)) => instance.click(),
         Some(Action::Calendar) => {
             if let Some(anchor) = crate::bar::flyout_anchor() {
                 crate::calendar::toggle(&anchor);

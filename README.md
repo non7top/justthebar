@@ -5,6 +5,7 @@ with task buttons, grouping, pins, the notification area and widgets that are dr
 
 - [Install and update](docs/install.md)
 - [Widgets](docs/widgets.md)
+- [Plugins](docs/plugins.md)
 - [Start button](docs/start-button.md)
 - [Notification area](docs/tray.md)
 
