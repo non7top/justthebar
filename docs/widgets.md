@@ -27,7 +27,7 @@ left of the clock). A change applies while the bar runs. An unknown name is skip
 | `media` | what Windows shows on the lock screen as now playing: the cover (else a note) and the title, with the artist under it; the row is gone while nothing plays | plays or pauses, and the cover shows which while the pointer is on it; the mouse wheel turns the player's volume in the Windows mixer; right click: previous, next; middle click on a side bar: the large cover (see below) |
 | `ai-usage` | four thin bars: the 5 hour and 7 day limits of Claude Code, then those of agy. The fill is the share of the limit used and the white mark the share of the window gone; past the mark it is red, as the limit would run out before it resets. A reading over 10 minutes old is faded. The figures are in the tooltip | right click to choose the file (see below) |
 | `memory` | two thin bars filled with the share of memory (above) and of video memory (below) in use: green, yellow from 70%, red from 90%; the figures are in the tooltip. The video memory is that of the adapter with the most of its own | nothing |
-| `vpn` | on the bar a row of its own: a VPN glyph and the name of what has the default route, green when that is a VPN (the profile, else the adapter), grey when it is not (the Wi-Fi name, or `Ethernet`); under it, after `↳`, the VPNs that are up without the default route (OpenVPN, WireGuard, Wintun, Tailscale, AnyConnect, Fortinet or a Windows VPN); the tooltip also names the adapter. The profile name is known only for OpenVPN Connect | opens OpenVPN Connect if it is installed, else the VPN page of Windows settings |
+| `vpn` | on the bar a row of its own: a VPN glyph and the name of what has the default route, green when that is a VPN (the profile, else the adapter), grey when it is not (the Wi-Fi name, or `Ethernet`); under it, with `↳` below the glyph, the VPNs that are up without the default route (OpenVPN, WireGuard, Wintun, Tailscale, AnyConnect, Fortinet or a Windows VPN); the tooltip also names the adapter. The profile name is known only for OpenVPN Connect | opens OpenVPN Connect if it is installed, else the VPN page of Windows settings |
 | `volume` | three bars drawn by the bar, lit from the left by the level in red, green and orange, or all dim with a red slash when muted or at 0% (the percentage is in the tooltip) | opens the Windows quick settings; the mouse wheel turns the volume up and down |
 | `weather` | the condition icon (a moon for the sun at night; it moves while the pointer is on it) and the temperature, or a panel on a wide side bar (see below); the tooltip has the place, the condition, feels-like, wind and today's high and low | right click to choose the place and units; middle click on a side bar: collapse or expand the panel |
 
@@ -40,7 +40,7 @@ off by default), right click the `vpn` widget and paste the key there. In `pryba
 
 While Throne has a profile running, the row's first line is that profile when unmatched traffic goes
 through it (Tun on and a routing profile whose default outbound is the proxy), else the local
-network; the routing profile's VPN endpoints are listed under it. A click does nothing. Only the status is read, from `127.0.0.1`.
+network; the routing profile's VPN endpoints are listed under it. The glyph is blue while Tun is on. A click does nothing. Only the status is read, from `127.0.0.1`.
 
 Planned: CPU.
 

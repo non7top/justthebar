@@ -98,6 +98,9 @@ impl WidgetState {
 }
 
 const VPN_GLYPH: u32 = 0xE705;
+/// Starts a second line; the scene draws it under the icon.
+pub const BESIDE_ARROW: char = '\u{21B3}';
+const TUN_TINT: [u8; 3] = [0x4C, 0xC2, 0xFF];
 /// A music note, shown while the player gives no cover.
 const MEDIA_GLYPH: u32 = 0xE8D6;
 /// A long title does not make its cell longer than this.
@@ -454,7 +457,7 @@ fn route_state(
     let detail = if beside.is_empty() {
         String::new()
     } else {
-        format!("\u{21B3} {}", beside.join(", "))
+        format!("{BESIDE_ARROW} {}", beside.join(", "))
     };
     WidgetState {
         icon: None,
@@ -549,7 +552,12 @@ pub fn throne_state(status: &throne::Status, local: &str) -> Option<WidgetState>
     if !beside.is_empty() {
         tooltip = format!("{tooltip}, also {}", beside.join(", "));
     }
-    Some(route_state(default, local, &beside, tooltip))
+    let mut state = route_state(default, local, &beside, tooltip);
+    if status.tun {
+        state.tint = Some(TUN_TINT);
+        state.tooltip.push_str("\nTun is on");
+    }
+    Some(state)
 }
 
 /// What plays: the title, with the artist under it.
@@ -716,6 +724,9 @@ mod tests {
         assert_eq!(rows(&placeholder), row("home", ""));
         let connecting = status("connecting", true, throne::PROXY, &[]);
         assert_eq!(rows(&connecting), row("home", "\u{21B3} connecting..."));
+        let tint = |status: &throne::Status| throne_state(status, "home").unwrap().tint;
+        assert_eq!(tint(&through), Some(TUN_TINT));
+        assert_ne!(tint(&alone), Some(TUN_TINT));
     }
 
     #[test]

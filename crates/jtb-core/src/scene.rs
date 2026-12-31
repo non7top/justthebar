@@ -1083,8 +1083,12 @@ pub fn build_scene_with_widgets(
             let lines = if view.detail.is_empty() { 1.0 } else { 2.0 };
             let left = cell.left + widget::PAD * scale;
             let top = (cell.top + cell.bottom - lines * line) / 2.0;
-            // A picture larger than a line stands beside both.
-            let icon_top = if size > line {
+            let beside = view
+                .detail
+                .strip_prefix(widget::BESIDE_ARROW)
+                .map(str::trim_start);
+            // A picture larger than a line stands beside both, unless an arrow goes under it.
+            let icon_top = if size > line && beside.is_none() {
                 (cell.top + cell.bottom - size) / 2.0
             } else {
                 top + (line - size) / 2.0
@@ -1100,7 +1104,25 @@ pub fn build_scene_with_widgets(
                 opacity: 1.0,
             });
             let text_left = left + size * view.icon_aspect + widget::GAP * scale;
-            let texts = [&view.label, &view.detail];
+            if beside.is_some() {
+                labels.push(Label {
+                    rect: Rect {
+                        left,
+                        right: left + size * view.icon_aspect,
+                        top: top + line,
+                        bottom: top + 2.0 * line,
+                    },
+                    text: widget::BESIDE_ARROW.to_string(),
+                    color: white,
+                    align: Align::Center,
+                    font_scale: 1.0,
+                    scroll_x: 0.0,
+                    marquee: None,
+                    opacity: 1.0,
+                    button: None,
+                });
+            }
+            let texts = [view.label.as_str(), beside.unwrap_or(&view.detail)];
             for (i, text) in texts.into_iter().filter(|t| !t.is_empty()).enumerate() {
                 let top = top + i as f32 * line;
                 labels.push(Label {
@@ -1111,7 +1133,7 @@ pub fn build_scene_with_widgets(
                         top,
                         bottom: top + line,
                     },
-                    text: text.clone(),
+                    text: text.to_string(),
                     color: white,
                     align: Align::Left,
                     font_scale: 1.0,
