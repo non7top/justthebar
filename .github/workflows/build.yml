@@ -74,6 +74,9 @@ jobs:
       - name: Lint
         run: cargo clippy --workspace --all-targets --target "$TARGET" -- -D warnings
 
+      - name: Build the example plugin against the header
+        run: x86_64-w64-mingw32-gcc-win32 -shared -Wall -Wextra -Werror -Iinclude -o "$RUNNER_TEMP/uptime.dll" examples/plugin/uptime.c
+
       - name: Test (jtb-core, host triple)
         run: cargo test -p jtb-core
 
