@@ -251,6 +251,8 @@ fn layout_from(
 pub struct BarLayout {
     pub rows: Vec<Rect>,
     pub tray: Vec<Rect>,
+    /// The flags of the plan, each with the place in `tray` of the cell it flies from.
+    pub flags: Vec<(usize, Rect)>,
 }
 
 /// How the widgets on a side bar are laid out: icon and label side by side, the label under the
@@ -284,9 +286,8 @@ pub struct WidgetPlan {
     pub rows: Vec<(f32, usize)>,
     /// Each widget's tier in containers; empty when all have `tier`.
     pub tiers: Vec<WidgetTier>,
-    /// Widgets taller than their row on a side bar, with their height. They grow towards the task
-    /// list, and the rows they pass are squeezed into the width that is left.
-    pub bulges: Vec<(usize, f32)>,
+    /// Widgets that also get a full row next to their own, towards the task list, with its height.
+    pub flags: Vec<(usize, f32)>,
     /// Widgets that get a square row of their own, as wide as a side bar's rows.
     pub squares: Vec<usize>,
     /// The widget standing for the notification area, whose icons are then laid out in its place.
@@ -310,7 +311,7 @@ pub fn plan_widgets(edge: Edge, width: f32, scale: f32, sizes: &[[f32; 3]]) -> W
             lines: Vec::new(),
             rows: Vec::new(),
             tiers: Vec::new(),
-            bulges: Vec::new(),
+            flags: Vec::new(),
             squares: Vec::new(),
             tray_at: None,
             tasks_at: None,
@@ -331,7 +332,7 @@ pub fn plan_widgets(edge: Edge, width: f32, scale: f32, sizes: &[[f32; 3]]) -> W
             lines: Vec::new(),
             rows: Vec::new(),
             tiers: Vec::new(),
-            bulges: Vec::new(),
+            flags: Vec::new(),
             squares: Vec::new(),
             tray_at: None,
             tasks_at: None,
@@ -347,7 +348,7 @@ pub fn plan_widgets(edge: Edge, width: f32, scale: f32, sizes: &[[f32; 3]]) -> W
             lines: Vec::new(),
             rows: Vec::new(),
             tiers: Vec::new(),
-            bulges: Vec::new(),
+            flags: Vec::new(),
             squares: Vec::new(),
             tray_at: None,
             tasks_at: None,
@@ -361,7 +362,7 @@ pub fn plan_widgets(edge: Edge, width: f32, scale: f32, sizes: &[[f32; 3]]) -> W
         lines: Vec::new(),
         rows: Vec::new(),
         tiers: Vec::new(),
-        bulges: Vec::new(),
+        flags: Vec::new(),
         squares: Vec::new(),
         tray_at: None,
         tasks_at: None,
@@ -395,31 +396,6 @@ pub fn plan_widgets_with_lines(
     plan
 }
 
-/// The form a widget takes in a container cell `cell` pixels wide.
-pub fn cell_tier(
-    edge: Edge,
-    scale: f32,
-    cell: f32,
-    [side, stacked, _]: [f32; 3],
-    listed: bool,
-) -> WidgetTier {
-    // A listed widget keeps its layout in a narrow cell and has its text cut short.
-    let need = if listed {
-        side.min(MIN_LINES_WIDTH)
-    } else {
-        side
-    };
-    // Rounding in the layout must not cost a cell its form.
-    let cell = cell + 0.01;
-    if edge.is_horizontal() || need * scale <= cell {
-        WidgetTier::SideBySide
-    } else if !listed && stacked * scale <= cell {
-        WidgetTier::Stacked
-    } else {
-        WidgetTier::GlyphOnly
-    }
-}
-
 /// The plan of widgets in containers. `rows` is each widget's row; `views` its row's cell count,
 /// its `[side by side, stacked, icon only]` lengths and whether it has two lines of text. Each
 /// widget takes the richest form its cell holds; all rows on a side bar are equally thick.
@@ -439,7 +415,7 @@ pub fn plan_containers(
         lines: Vec::new(),
         rows: Vec::new(),
         tiers: Vec::new(),
-        bulges: Vec::new(),
+        flags: Vec::new(),
         squares: Vec::new(),
         tray_at: None,
         tasks_at: None,
@@ -447,8 +423,20 @@ pub fn plan_containers(
     let mut current = None;
     for (&row, &(cells, [side, stacked, compact], listed)) in rows.iter().zip(views) {
         let cell = (room - GAP * scale * (cells as f32 - 1.0)) / cells.max(1) as f32;
-        let sizes = [side, stacked, compact];
-        plan.tiers.push(cell_tier(edge, scale, cell, sizes, listed));
+        // A listed widget keeps its layout in a narrow cell and has its text cut short.
+        let need = if listed {
+            side.min(MIN_LINES_WIDTH)
+        } else {
+            side
+        };
+        let tier = if edge.is_horizontal() || need * scale <= cell {
+            WidgetTier::SideBySide
+        } else if !listed && stacked * scale <= cell {
+            WidgetTier::Stacked
+        } else {
+            WidgetTier::GlyphOnly
+        };
+        plan.tiers.push(tier);
         // On a top or bottom bar the cells of a row are as long as its widest content.
         plan.lengths.push(side.max(compact).max(SIDE_THICK));
         if current != Some(row) {
@@ -506,7 +494,7 @@ pub fn bar_layout_with_widgets(
         lines: Vec::new(),
         rows: Vec::new(),
         tiers: Vec::new(),
-        bulges: Vec::new(),
+        flags: Vec::new(),
         squares: Vec::new(),
         tray_at: None,
         tasks_at: None,
@@ -523,110 +511,6 @@ pub fn bar_layout_with_widgets(
         clock_extent,
         ButtonStyle::default().gap(),
     )
-}
-
-/// A row on a side bar: its thickness and its cells, each the widget's index and its length.
-type Row = (f32, Vec<(usize, f32)>);
-
-/// A block of rows: where each widget goes, as an offset from the edge the block grows from, and
-/// the block's length. `upward` stacks the last row first, for a block below the task list.
-fn stack(
-    rows: &[Row],
-    plan: &WidgetPlan,
-    scale: f32,
-    room: f32,
-    upward: bool,
-) -> (Vec<(usize, Rect)>, f32) {
-    let (pad, gap) = (PAD * scale, GAP * scale);
-    let mut placed = Vec::new();
-    // Each grown cell still in the way: its sides and where it ends.
-    let mut grown: Vec<(f32, f32, f32)> = Vec::new();
-    let (mut y, mut length) = (0.0_f32, 0.0_f32);
-    let mut order: Vec<&Row> = rows.iter().collect();
-    if upward {
-        order.reverse();
-    }
-    for (thick, row) in order {
-        // A square row is not squeezed: it goes past what has grown.
-        if row.iter().any(|c| plan.squares.contains(&c.0)) {
-            y = grown.iter().fold(y, |y, g| y.max(g.2 + gap));
-        }
-        let mut free;
-        loop {
-            grown.retain(|g| g.2 + gap > y + 0.01);
-            grown.sort_by(|a, b| a.0.total_cmp(&b.0));
-            free = Vec::new();
-            let mut left = pad;
-            for &(from, to, _) in &grown {
-                if from - gap > left {
-                    free.push((left, from - gap));
-                }
-                left = left.max(to + gap);
-            }
-            if pad + room > left {
-                free.push((left, pad + room));
-            }
-            if !free.is_empty() {
-                break;
-            }
-            y = grown.iter().fold(f32::MAX, |y, g| y.min(g.2 + gap));
-        }
-        // Cells go one by one to the free range that keeps them widest.
-        let mut counts = vec![0_usize; free.len()];
-        for _ in row {
-            let fit = |i: usize| (free[i].1 - free[i].0) / (counts[i] + 1) as f32;
-            let widest = (0..free.len()).fold(0, |best, i| match fit(i) > fit(best) {
-                true => i,
-                false => best,
-            });
-            counts[widest] += 1;
-        }
-        let mut cells = row.iter();
-        for (&(from, to), &count) in free.iter().zip(&counts) {
-            let slice: Vec<&(usize, f32)> = cells.by_ref().take(count).collect();
-            let gaps = gap * (count as f32 - 1.0).max(0.0);
-            let used: f32 = slice.iter().map(|c| c.1).sum();
-            let each = ((to - from - gaps) / count.max(1) as f32).max(0.0);
-            let extra = (to - from - gaps - used).max(0.0) / count.max(1) as f32;
-            let mut left = from;
-            for &&(at, len) in &slice {
-                // A squeezed row shares what is left, like the task buttons.
-                let wide = match grown.is_empty() {
-                    true => len + extra,
-                    false => each,
-                };
-                let tall = plan
-                    .bulges
-                    .iter()
-                    .find(|b| b.0 == at)
-                    .map_or(*thick, |b| (b.1 * scale).max(*thick));
-                placed.push((
-                    at,
-                    Rect {
-                        left,
-                        top: y,
-                        right: left + wide,
-                        bottom: y + tall,
-                    },
-                ));
-                left += wide + gap;
-            }
-        }
-        for (at, rect) in placed.iter().rev().take(row.len()) {
-            if plan.bulges.iter().any(|b| b.0 == *at) && rect.bottom > y + thick {
-                grown.push((rect.left, rect.right, rect.bottom));
-            }
-        }
-        length = placed
-            .iter()
-            .rev()
-            .take(row.len())
-            .fold(length.max(y + thick), |long, (_, rect)| {
-                long.max(rect.bottom)
-            });
-        y += thick + gap;
-    }
-    (placed, length)
 }
 
 /// Like `bar_layout`, with the bar widgets laid out as `plan` says. On side bars they wrap onto
@@ -667,6 +551,7 @@ pub fn bar_layout_with_plan(
     let pad = PAD * scale;
     let gap = GAP * scale;
     let mut reserved = extent;
+    let mut flags = Vec::new();
     if !widgets.is_empty() {
         let after_start =
             pad + start_lead(edge, width, height, scale, buttons, start_size, button_gap);
@@ -763,54 +648,59 @@ pub fn bar_layout_with_plan(
                     }
                 }
             }
+            // A flag is a row of its own, numbered past the widgets.
+            for (n, &(at, height)) in plan.flags.iter().enumerate() {
+                let find = |rows: &[(f32, Vec<(usize, f32)>)], at| {
+                    rows.iter().position(|(_, r)| r.iter().any(|c| c.0 == at))
+                };
+                if let Some(own) = find(&rows, at) {
+                    let tasks = tasks_at.and_then(|at| find(&rows, at));
+                    let below = tasks.is_some_and(|tasks| own < tasks);
+                    let row = (height * scale, vec![(widgets.len() + n, room)]);
+                    rows.insert(own + usize::from(below), row);
+                    placed.push(none);
+                }
+            }
             let tasks_row =
                 tasks_at.and_then(|at| rows.iter().position(|(_, r)| r.iter().any(|c| c.0 == at)));
             let (upper, lower) = match tasks_row {
                 Some(k) => (&rows[..k], &rows[k + 1..]),
                 None => (&rows[..0], &rows[..]),
             };
-            let (above, upper_long) = stack(upper, plan, scale, room, false);
-            let (below, lower_long) = stack(lower, plan, scale, room, true);
-            let lower_end = clock.top - extent - pad;
-            let lower_top = (lower_end - lower_long).max(0.0);
-            let upper = above.into_iter().map(|(at, cell)| {
-                let (top, bottom) = (after_start + cell.top, after_start + cell.bottom);
-                (
-                    at,
-                    Rect {
-                        top,
-                        bottom,
-                        ..cell
-                    },
-                )
-            });
-            // Mirrored, so that a block below the task list grows up towards it.
-            let end = lower_top + lower_long;
-            let lower_cells = below.into_iter().map(|(at, cell)| {
-                let (top, bottom) = (end - cell.bottom, end - cell.top);
-                (
-                    at,
-                    Rect {
-                        top,
-                        bottom,
-                        ..cell
-                    },
-                )
-            });
-            for (at, rect) in upper.chain(lower_cells) {
-                if let Some(cell) = placed.get_mut(at) {
-                    *cell = rect;
+            let block = |rows: &[(f32, Vec<(usize, f32)>)]| {
+                (rows.iter().map(|(t, _)| t + gap).sum::<f32>() - gap).max(0.0)
+            };
+            let lower_top = (clock.top - extent - pad - block(lower)).max(0.0);
+            for (part, mut top) in [(upper, after_start), (lower, lower_top)] {
+                for (thick, row) in part {
+                    let used: f32 =
+                        row.iter().map(|c| c.1).sum::<f32>() + gap * (row.len() as f32 - 1.0);
+                    let extra = (room - used).max(0.0) / row.len() as f32;
+                    let mut left = pad;
+                    for &(at, length) in row {
+                        let right = left + length + extra;
+                        if let Some(cell) = placed.get_mut(at) {
+                            *cell = Rect {
+                                left,
+                                top,
+                                right,
+                                bottom: top + thick,
+                            };
+                        }
+                        left = right + gap;
+                    }
+                    top += thick + gap;
                 }
             }
-            if lower_long > 0.0 {
-                reserved += lower_long + pad;
+            if !lower.is_empty() {
+                reserved += block(lower) + pad;
             }
-            if upper_long > 0.0 {
-                lead = upper_long + gap;
+            if !upper.is_empty() {
+                lead = block(upper) + gap;
             }
             if let Some(at) = tasks_at {
-                let end = match lower_long == 0.0 {
-                    true => lower_end,
+                let end = match lower.is_empty() {
+                    true => clock.top - extent - pad,
                     false => lower_top - pad,
                 };
                 placed[at] = Rect {
@@ -838,6 +728,13 @@ pub fn bar_layout_with_plan(
                 };
             }
         }
+        let flown = placed.split_off(widgets.len());
+        flags = plan
+            .flags
+            .iter()
+            .zip(flown)
+            .map(|(flag, rect)| (cells.len() + flag.0, rect))
+            .collect();
         cells.extend(placed);
     }
     BarLayout {
@@ -854,6 +751,7 @@ pub fn bar_layout_with_plan(
             button_gap,
         ),
         tray: cells,
+        flags,
     }
 }
 
