@@ -1,7 +1,7 @@
 //! The limits of AI coding agents, read from a text file that their status lines write. A line is
 //! `tool window used resets written`: the percent of the window's limit used, and when the window
 //! resets and the line was written, both in seconds since 1970.
-use crate::widget::WidgetState;
+use crate::widget::{Meter, Panel, WidgetState};
 use crate::widgeticon::{UsageBar, WidgetIcon};
 
 /// A line older than this is shown faded.
@@ -77,15 +77,46 @@ fn bar(line: &Line, length: u64, name: &str, now: u64) -> (Option<UsageBar>, Str
     (Some(bar), text)
 }
 
+/// The panel's row for one limit; no `bar` means its window has reset.
+fn meter(line: &Line, bar: Option<UsageBar>, name: &str, now: u64) -> Meter {
+    let (value, note) = match bar {
+        None => ("reset".to_string(), String::new()),
+        Some(bar) if bar.used > bar.elapsed && bar.used < 100 => {
+            let length = line.resets - now;
+            let gone = match name.ends_with("5h") {
+                true => 5 * HOUR,
+                false => WEEK,
+            }
+            .saturating_sub(length);
+            let out = gone * u64::from(100 - bar.used) / u64::from(bar.used);
+            (format!("{}%", bar.used), format!("out in {}", span(out)))
+        }
+        Some(bar) => (
+            format!("{}%", bar.used),
+            format!("resets in {}", span(line.resets - now)),
+        ),
+    };
+    Meter {
+        name: name.to_string(),
+        value,
+        note,
+        fill: bar.map_or(0, |bar| bar.used),
+        mark: bar.map(|bar| bar.elapsed),
+        stale: bar.is_some_and(|bar| bar.stale),
+    }
+}
+
 /// The widget for the file's `text` at `now`; `problem` says why there is no text.
 pub fn usage_state(text: &str, now: u64, problem: Option<&str>) -> WidgetState {
     let mut bars = [None; 4];
     let mut lines = Vec::new();
+    let mut meters = Vec::new();
     for (at, (tool, window, length, name)) in BARS.into_iter().enumerate() {
         if let Some(line) = find(text, tool, window) {
             let (shown, told) = bar(&line, length, name, now);
             bars[at] = shown;
             lines.push(told);
+            meters.push(meter(&line, shown, name, now));
         }
     }
     let tooltip = match problem {
@@ -101,7 +132,7 @@ pub fn usage_state(text: &str, now: u64, problem: Option<&str>) -> WidgetState {
         tooltip,
         tint: None,
         clock: None,
-        panel: None,
+        panel: (!meters.is_empty()).then_some(Panel::Meters(meters)),
     }
 }
 

@@ -24,9 +24,44 @@ pub struct WidgetState {
     pub tint: Option<[u8; 3]>,
     /// Set on the clock widget, which shows these lines instead of an icon and label.
     pub clock: Option<ClockFace>,
-    /// Set on the weather widget, which shows this instead where its cell is large enough.
-    pub panel: Option<weather::Panel>,
+    /// What the widget shows instead where its cell is large enough, or in a flag.
+    pub panel: Option<Panel>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Panel {
+    Weather(weather::Panel),
+    Meters(Vec<Meter>),
+}
+
+/// One named bar of a panel, with its figure and an optional line under it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Meter {
+    pub name: String,
+    pub value: String,
+    pub note: String,
+    /// Percent of the bar that is filled.
+    pub fill: u8,
+    /// Percent of the window gone by; a bar filled past it is over pace.
+    pub mark: Option<u8>,
+    pub stale: bool,
+}
+
+impl Panel {
+    /// Its height on a side bar, in pixels at 100% scale.
+    pub fn thick(&self) -> f32 {
+        match self {
+            Panel::Weather(_) => PANEL_THICK,
+            Panel::Meters(meters) => {
+                let notes = meters.iter().filter(|m| !m.note.is_empty()).count();
+                2.0 * PAD + meters.len() as f32 * METER_ROW + notes as f32 * HOUR_LINE
+            }
+        }
+    }
+}
+
+/// A meter's line of text and its bar.
+pub const METER_ROW: f32 = HOUR_LINE + 8.0;
 
 /// The clock as a widget: its lines and, in pixels at 100% scale, its length on a top or bottom
 /// bar and its height on a side bar.
@@ -228,6 +263,16 @@ pub fn memory_state(ram: (u64, u64), vram: Option<(u64, u64)>) -> WidgetState {
     if let Some(vram) = vram {
         tooltip = format!("{tooltip}\n{}", line("VRAM", vram));
     }
+    let meter = |name: &str, bytes: (u64, u64)| Meter {
+        name: name.to_string(),
+        value: format!("{:.1}/{:.1} GB", bytes.0 as f64 / GB, bytes.1 as f64 / GB),
+        note: String::new(),
+        fill: percent(bytes),
+        mark: None,
+        stale: false,
+    };
+    let mut meters = vec![meter("RAM", ram)];
+    meters.extend(vram.map(|vram| meter("VRAM", vram)));
     WidgetState {
         icon: Some(WidgetIcon::Memory {
             ram: percent(ram),
@@ -239,7 +284,7 @@ pub fn memory_state(ram: (u64, u64), vram: Option<(u64, u64)>) -> WidgetState {
         tooltip,
         tint: None,
         clock: None,
-        panel: None,
+        panel: Some(Panel::Meters(meters)),
     }
 }
 

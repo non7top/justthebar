@@ -420,6 +420,15 @@ impl Default for ActivityConfig {
 pub struct AiUsageConfig {
     /// The file the agents' status lines write their limits to.
     pub file: String,
+    /// The widget shows its bars with their figures; a middle click on it writes this.
+    pub expanded: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct MemoryConfig {
+    /// As `ai_usage.expanded`, for the memory widget.
+    pub expanded: bool,
 }
 
 /// Where the weather widget reads for, and how it says it.
@@ -486,6 +495,7 @@ pub struct Config {
     pub removed_parts: Vec<String>,
     pub throne: ThroneConfig,
     pub ai_usage: AiUsageConfig,
+    pub memory: MemoryConfig,
     pub weather: WeatherConfig,
     pub media: MediaConfig,
     pub pins: Vec<PinConfig>,
@@ -517,6 +527,7 @@ impl Default for Config {
             removed_parts: Vec::new(),
             throne: ThroneConfig::default(),
             ai_usage: AiUsageConfig::default(),
+            memory: MemoryConfig::default(),
             weather: WeatherConfig::default(),
             media: MediaConfig::default(),
             pins: Vec::new(),
@@ -767,6 +778,15 @@ mod tests {
         assert!(!Config::parse("{}").unwrap().weather.collapsed);
         let saved = Config::parse(r#"{"weather": {"collapsed": true}}"#).unwrap();
         assert!(saved.weather.collapsed);
+    }
+
+    #[test]
+    fn the_memory_and_usage_panels_are_collapsed_until_saved_expanded() {
+        let defaults = Config::parse("{}").unwrap();
+        assert!(!defaults.memory.expanded && !defaults.ai_usage.expanded);
+        let saved = r#"{"memory": {"expanded": true}, "ai_usage": {"expanded": true}}"#;
+        let saved = Config::parse(saved).unwrap();
+        assert!(saved.memory.expanded && saved.ai_usage.expanded);
     }
 
     #[test]

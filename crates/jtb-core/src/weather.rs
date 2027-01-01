@@ -523,7 +523,14 @@ pub fn weather_state(view: &View, now: u64) -> WidgetState {
             }
             let label = short_degrees(reading.feels_like);
             let panel = panel(place, reading, stale, now);
-            (sky, !reading.day, stale, label, lines, Some(panel))
+            (
+                sky,
+                !reading.day,
+                stale,
+                label,
+                lines,
+                Some(crate::widget::Panel::Weather(panel)),
+            )
         }
         None => {
             let what = match (view.problem, &view.place) {
@@ -565,6 +572,13 @@ pub fn weather_state(view: &View, now: u64) -> WidgetState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn face(state: WidgetState) -> Panel {
+        match state.panel {
+            Some(crate::widget::Panel::Weather(panel)) => panel,
+            other => panic!("{other:?}"),
+        }
+    }
 
     const FORECAST: &str = r#"{"utc_offset_seconds":10800,
         "hourly":{"time":[0,3600,7200,10800,14400,18000,21600,25200],
@@ -666,7 +680,7 @@ mod tests {
             problem: None,
             ..View::default()
         };
-        let panel = weather_state(&view, 3660).panel.unwrap();
+        let panel = face(weather_state(&view, 3660));
         assert_eq!(panel.title, "-5\u{B0} Sampletown");
         assert_eq!(weather_state(&view, 3660).detail, "Sampletown");
         let times: Vec<&str> = panel.hours.iter().map(|h| h.time.as_str()).collect();
@@ -678,7 +692,7 @@ mod tests {
             stale: false,
         };
         assert_eq!(panel.hours[3].icon, fourth);
-        let late = weather_state(&view, 21600).panel.unwrap();
+        let late = face(weather_state(&view, 21600));
         assert_eq!(late.hours.len(), 1);
         assert_eq!(weather_state(&View::default(), 0).panel, None);
     }

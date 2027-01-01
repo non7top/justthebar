@@ -924,6 +924,26 @@ pub fn toggle_weather_panel() {
     });
 }
 
+/// Expands or collapses the panel saved as `expanded` under `section` of the config file.
+pub fn toggle_expanded(section: &str, expanded: bool) {
+    edit_config(|root| {
+        if let Some(root) = root.as_object_mut() {
+            let values = root.entry(section).or_insert_with(|| serde_json::json!({}));
+            if let Some(values) = values.as_object_mut() {
+                values.insert("expanded".to_string(), (!expanded).into());
+            }
+        }
+    });
+}
+
+pub fn toggle_memory_panel() {
+    toggle_expanded("memory", current_config().memory.expanded);
+}
+
+pub fn toggle_usage_panel() {
+    toggle_expanded("ai_usage", current_config().ai_usage.expanded);
+}
+
 /// Changes the config file as JSON, keeping what the change does not touch, and applies it.
 pub fn edit_config(change: impl FnOnce(&mut serde_json::Value)) {
     let Some(path) = STATE.with_borrow(|s| s.as_ref().and_then(|s| s.config_path.clone())) else {

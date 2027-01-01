@@ -2406,6 +2406,8 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                         let toggle: Option<fn()> = match crate::widget_at(at) {
                             Some("media") => Some(crate::toggle_big_cover),
                             Some("weather") => Some(crate::toggle_weather_panel),
+                            Some("memory") => Some(crate::toggle_memory_panel),
+                            Some("ai-usage") => Some(crate::toggle_usage_panel),
                             _ => None,
                         };
                         match toggle {
