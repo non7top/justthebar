@@ -4,7 +4,9 @@ use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use jtb_core::icon::downscale;
+use jtb_core::icon::{downscale, Icon};
+use jtb_core::media::plays_for;
+use windows::core::HSTRING;
 use windows::Graphics::Imaging::{
     BitmapAlphaMode, BitmapBounds, BitmapDecoder, BitmapInterpolationMode, BitmapPixelFormat,
     BitmapTransform, ColorManagementMode, ExifOrientationMode,
@@ -14,7 +16,14 @@ use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSessionManager as Manager,
     GlobalSystemMediaTransportControlsSessionPlaybackStatus as PlaybackStatus,
 };
+use windows::Win32::Foundation::SIZE;
+use windows::Win32::Graphics::Gdi::{DeleteObject, HGDIOBJ};
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
+use windows::Win32::UI::Shell::{
+    IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_ICONONLY,
+};
+
+use crate::tasks;
 
 /// Width and height of the small cover in pixels.
 pub const ART: u32 = 64;
@@ -23,6 +32,8 @@ pub const LARGE: u32 = 512;
 const POLL: Duration = Duration::from_secs(1);
 /// Players may set the cover a little after the title, so it is read again this many times.
 const ART_READS: u8 = 3;
+/// The size the player's icon is asked for.
+const APP_ICON: i32 = 128;
 
 #[derive(Debug, Clone)]
 pub struct Playing {
@@ -33,6 +44,8 @@ pub struct Playing {
     pub app: String,
     /// The same allocation while the cover does not change.
     pub art: Option<Arc<Art>>,
+    /// The player's icon; the same allocation while the player does not change.
+    pub icon: Option<Arc<Icon>>,
 }
 
 /// The cover in premultiplied BGRA.
@@ -66,6 +79,7 @@ fn commands() -> &'static Sender<Command> {
                 return;
             };
             let mut reads = 0;
+            let mut icon_reads = 0;
             loop {
                 match receive.recv_timeout(POLL) {
                     Ok(command) => {
@@ -77,10 +91,9 @@ fn commands() -> &'static Sender<Command> {
                     Err(RecvTimeoutError::Disconnected) => return,
                 }
                 let before = lock().clone();
-                let now = manager
-                    .GetCurrentSession()
-                    .ok()
-                    .and_then(|session| read(&session, before.as_ref(), &mut reads));
+                let now = manager.GetCurrentSession().ok().and_then(|session| {
+                    read(&session, before.as_ref(), &mut reads, &mut icon_reads)
+                });
                 *lock() = now;
             }
         });
@@ -111,7 +124,41 @@ fn run(session: &Session, command: Command) {
     .and_then(|done| done.join());
 }
 
-fn read(session: &Session, before: Option<&Playing>, reads: &mut u8) -> Option<Playing> {
+/// The icon Windows lists the player with, else that of the program of one of its windows.
+fn app_icon(app: &str) -> Option<Icon> {
+    if app.is_empty() {
+        return None;
+    }
+    listed_icon(app).or_else(|| {
+        let window = tasks::enumerate().into_iter().find(|task| {
+            let exe = task.exe.rsplit('\\').next().unwrap_or_default();
+            plays_for(app, exe)
+        })?;
+        tasks::exe_icon(&window.exe, 0)
+    })
+}
+
+fn listed_icon(app: &str) -> Option<Icon> {
+    let path = HSTRING::from(format!(r"shell:AppsFolder\{app}"));
+    let item: IShellItemImageFactory = unsafe { SHCreateItemFromParsingName(&path, None) }.ok()?;
+    let size = SIZE {
+        cx: APP_ICON,
+        cy: APP_ICON,
+    };
+    let bitmap = unsafe { item.GetImage(size, SIIGBF_ICONONLY) }.ok()?;
+    let icon = tasks::bitmap_icon(bitmap);
+    unsafe {
+        let _ = DeleteObject(HGDIOBJ(bitmap.0));
+    }
+    icon
+}
+
+fn read(
+    session: &Session,
+    before: Option<&Playing>,
+    reads: &mut u8,
+    icon_reads: &mut u8,
+) -> Option<Playing> {
     let properties = session.TryGetMediaPropertiesAsync().ok()?.join().ok()?;
     let title = String::from_utf16_lossy(&properties.Title().ok()?);
     if title.is_empty() {
@@ -139,15 +186,26 @@ fn read(session: &Session, before: Option<&Playing>, reads: &mut u8) -> Option<P
             }
         }
     }
+    let app = session
+        .SourceAppUserModelId()
+        .map(|id| String::from_utf16_lossy(&id))
+        .unwrap_or_default();
+    let same = before.filter(|p| p.app == app);
+    if same.is_none() {
+        *icon_reads = 0;
+    }
+    let mut icon = same.and_then(|p| p.icon.clone());
+    if icon.is_none() && *icon_reads < ART_READS {
+        *icon_reads += 1;
+        icon = app_icon(&app).map(Arc::new);
+    }
     Some(Playing {
         title,
         artist,
         paused: status.is_ok_and(|s| s != PlaybackStatus::Playing),
-        app: session
-            .SourceAppUserModelId()
-            .map(|id| String::from_utf16_lossy(&id))
-            .unwrap_or_default(),
+        app,
         art,
+        icon,
     })
 }
 
