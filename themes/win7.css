@@ -24,6 +24,24 @@ button.active {
   inner-border: 1px solid rgba(255, 255, 255, 0.90);
 }
 
+button:hover {
+  background: linear-gradient(
+    rgba(255, 255, 255, 0.34),
+    rgba(255, 255, 255, 0.10) 48%,
+    rgba(255, 255, 255, 0.05) 50%,
+    rgba(255, 255, 255, 0.16)
+  );
+}
+
+button.active:hover {
+  background: linear-gradient(
+    rgba(255, 255, 255, 0.55),
+    rgba(255, 255, 255, 0.24) 50%,
+    rgba(255, 255, 255, 0.18) 50%,
+    rgba(255, 255, 255, 0.30)
+  );
+}
+
 button.flashing {
   background: linear-gradient(rgba(242, 140, 26, 0.85), rgba(242, 140, 26, 0.55));
 }

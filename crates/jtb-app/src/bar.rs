@@ -1233,9 +1233,8 @@ fn paint(hwnd: HWND, bar: AppBar) {
             let entry = bars.iter().find(|b| b.hwnd == hwnd && b.hover.is_some());
             entry.and_then(|b| b.pointer)
         });
-        let tint = view.icon.as_deref().map(hot_tint);
         let bounds = row_rect(bar.edge(), *row, view.child, scale);
-        scene.hot_track(bounds, at, tint.unwrap_or(HOT_PLAIN), scale);
+        scene.hot_track(bounds, at, tint_of(&views, hover.unwrap_or(0)), scale);
     }
     if tray_hover.is_some() && !dragging {
         let at =
@@ -2085,11 +2084,22 @@ fn show_preview(hwnd: HWND, bar: AppBar) {
     };
     let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
     let (background, glass) = popup_style(hwnd);
-    let tint = crate::bar_views(bar_ref(hwnd))
-        .get(at)
-        .and_then(|view| view.icon.as_deref().map(hot_tint))
-        .unwrap_or(HOT_PLAIN);
+    let tint = tint_of(&crate::bar_views(bar_ref(hwnd)), at);
     crate::preview::show(&windows, anchor, bar.edge(), scale, background, glass, tint);
+}
+
+/// The glow color of the button at `at`. A window whose icon is hidden under its group takes the
+/// group header's.
+fn tint_of(views: &[ButtonView], at: usize) -> Color {
+    let Some(view) = views.get(at) else {
+        return HOT_PLAIN;
+    };
+    let header = || views[..at].iter().rev().find(|v| !v.child);
+    let icon = view
+        .icon
+        .as_ref()
+        .or_else(|| header().filter(|_| view.child)?.icon.as_ref());
+    icon.map_or(HOT_PLAIN, |icon| hot_tint(icon))
 }
 
 /// Restarts the wait for previews; open ones move to the new button at once.

@@ -36,10 +36,10 @@ impl Kind {
 
 const BUTTONS: &[&str] = &[
     "button",
-    "button.flashing",
     "button.active",
     "button:hover",
     "button.active:hover",
+    "button.flashing",
 ];
 
 pub struct Property {
@@ -260,10 +260,10 @@ impl Theme {
     fn resolve(&self, active: bool, flashing: bool, hovered: bool) -> Style {
         let holds = [
             true,
-            flashing && !active,
             active,
             hovered,
             active && hovered,
+            flashing && !active,
         ];
         self.buttons
             .iter()

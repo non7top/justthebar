@@ -24,9 +24,9 @@ error is not applied, and `prybar.log` names the line. What a file leaves out lo
 
 - `bar`: the bar itself
 - `button`: every task button
-- `button.flashing`: a window that asks for attention
 - `button.active`: the focused window
 - `button:hover` and `button.active:hover`: under the pointer
+- `button.flashing`: a window that asks for attention, hovered or not
 
 Several can share a rule, separated by commas. A later selector in this list overrides an earlier
 one, property by property.
