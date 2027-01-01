@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
@@ -10,7 +11,7 @@ use crate::grouping::{entry_matches, file_name, file_stem};
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct State {
-    /// Keys of groups folded by the user.
+    /// Keys of groups folded by the user: a bare key on every bar, `bar|key` on one.
     pub folded: Vec<String>,
     /// Group keys in the order the user dragged them.
     pub order: Vec<String>,
@@ -39,12 +40,32 @@ impl State {
         serde_json::to_string_pretty(self).unwrap_or_default()
     }
 
-    pub fn toggle_fold(&mut self, key: &str) {
-        match self.folded.iter().position(|k| k == key) {
-            Some(index) => {
-                self.folded.remove(index);
-            }
-            None => self.folded.push(key.to_string()),
+    /// The groups folded on bar `bar`.
+    pub fn folded_on(&self, bar: usize) -> HashSet<String> {
+        let own = format!("{bar}|");
+        self.folded
+            .iter()
+            .filter_map(|entry| match entry.split_once('|') {
+                Some(_) => entry.strip_prefix(&own),
+                None => Some(entry.as_str()),
+            })
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// Folds or unfolds group `key` on bar `bar` of `bars` only.
+    pub fn toggle_fold(&mut self, key: &str, bar: usize, bars: usize) {
+        let own = format!("{bar}|{key}");
+        if let Some(index) = self.folded.iter().position(|k| k == key) {
+            // Folded everywhere: the other bars keep it.
+            self.folded.remove(index);
+            let others = (0..bars).filter(|&other| other != bar);
+            self.folded
+                .extend(others.map(|other| format!("{other}|{key}")));
+        } else if let Some(index) = self.folded.iter().position(|k| *k == own) {
+            self.folded.remove(index);
+        } else {
+            self.folded.push(own);
         }
     }
 
@@ -363,6 +384,13 @@ impl State {
         }
         replace_vec_key(&mut self.order, old_key, new_key);
         replace_vec_key(&mut self.folded, old_key, new_key);
+        for entry in &mut self.folded {
+            if let Some((bar, key)) = entry.split_once('|') {
+                if key == old_key {
+                    *entry = format!("{bar}|{new_key}");
+                }
+            }
+        }
         if let Some(name) = self.names.remove(old_key) {
             self.names.entry(new_key.to_string()).or_insert(name);
         }
@@ -470,9 +498,9 @@ mod tests {
     #[test]
     fn folding_toggles() {
         let mut state = State::default();
-        state.toggle_fold("a");
-        assert_eq!(state.folded, keys(&["a"]));
-        state.toggle_fold("a");
+        state.toggle_fold("a", 0, 1);
+        assert_eq!(state.folded, keys(&["0|a"]));
+        state.toggle_fold("a", 0, 1);
         assert!(state.folded.is_empty());
     }
 
@@ -573,7 +601,7 @@ mod tests {
     #[test]
     fn state_round_trips_and_tolerates_missing_keys() {
         let mut state = State::default();
-        state.toggle_fold("a");
+        state.toggle_fold("a", 0, 1);
         assert_eq!(State::parse(&state.to_json()), Ok(state));
         assert_eq!(State::parse("{}"), Ok(State::default()));
     }
@@ -659,6 +687,21 @@ mod tests {
             state.pair_exes(&[], &["".into()], r"C:\Windows\notepad.exe", "notepad"),
             None
         );
+    }
+
+    #[test]
+    fn a_group_is_folded_on_one_bar_only() {
+        let mut state = State::default();
+        state.toggle_fold("a", 1, 2);
+        assert!(state.folded_on(1).contains("a"));
+        assert!(state.folded_on(0).is_empty());
+        state.replace_key("a", "b");
+        assert!(state.folded_on(1).contains("b"));
+        // A key saved before folds were per bar counts for all of them.
+        state.folded = keys(&["c"]);
+        state.toggle_fold("c", 0, 3);
+        assert!(state.folded_on(0).is_empty());
+        assert!(state.folded_on(2).contains("c"));
     }
 
     #[test]
