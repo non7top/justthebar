@@ -135,6 +135,14 @@ pub const MIN_PANEL_WIDTH: f32 = 105.0;
 /// The narrowest column of an hour; a narrow panel shows fewer of them.
 pub const MIN_HOUR_WIDTH: f32 = 24.0;
 pub const PANEL_THICK: f32 = 2.0 * PAD + 2.0 * LABEL_LINE + GAP + 2.0 * HOUR_LINE + HOUR_ICON;
+/// The narrowest cell that grows into a column, and the hours listed down it.
+pub const MIN_COLUMN_WIDTH: f32 = 36.0;
+pub const COLUMN_HOURS: usize = 3;
+pub const COLUMN_THICK: f32 = 2.0 * PAD
+    + HOUR_ICON
+    + 2.0 * LABEL_LINE
+    + GAP
+    + COLUMN_HOURS as f32 * (2.0 * HOUR_LINE + HOUR_ICON);
 /// A line of small text and the icon in an hour's column.
 pub const HOUR_LINE: f32 = 16.0;
 pub const HOUR_ICON: f32 = 24.0;

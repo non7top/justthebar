@@ -2,9 +2,9 @@ use std::sync::Arc;
 
 use crate::activity::ActivityState;
 use crate::buttons::{
-    bar_layout_with_plan, bare_title_left, clock_rect_sized, close_rect, default_clock_extent,
-    icon_rect, plan_containers, plan_widgets_with_lines, row_rect, stripe_split, title_left,
-    tray_icon_rect, without_close, WidgetPlan, WidgetTier,
+    bar_layout_with_plan, bare_title_left, cell_tier, clock_rect_sized, close_rect,
+    default_clock_extent, icon_rect, plan_containers, plan_widgets_with_lines, row_rect,
+    stripe_split, title_left, tray_icon_rect, without_close, WidgetPlan, WidgetTier,
 };
 use crate::clock::{self, Align, Line, Time};
 use crate::config::ButtonStyle;
@@ -649,8 +649,18 @@ pub fn widget_plan(edge: Edge, width: f32, scale: f32, widgets: &[WidgetView]) -
             let cells = plan.rows[at].1.max(1) as f32;
             let gaps = widget::GAP * scale * (cells - 1.0);
             let cell = (width - 2.0 * widget::PAD * scale - gaps) / cells;
-            if cell >= widget::MIN_PANEL_WIDTH * scale {
-                plan.rows[at].0 = plan.rows[at].0.max(widget::PANEL_THICK);
+            let wide = cell >= widget::MIN_PANEL_WIDTH * scale;
+            if cells == 1.0 {
+                if wide {
+                    plan.rows[at].0 = plan.rows[at].0.max(widget::PANEL_THICK);
+                }
+            // Beside others it grows alone, but not while cells are being dragged.
+            } else if !edge.is_horizontal() && !view.outlined {
+                if wide {
+                    plan.bulges.push((i, widget::PANEL_THICK));
+                } else if cell >= widget::MIN_COLUMN_WIDTH * scale {
+                    plan.bulges.push((i, widget::COLUMN_THICK));
+                }
             }
         }
         if let Some(start) = &view.start {
@@ -728,21 +738,9 @@ fn draw_panel(
 ) {
     let pad = widget::PAD * scale;
     let line = widget::LABEL_LINE * scale;
-    let small = widget::HOUR_LINE * scale;
     let height = widget::PANEL_THICK * scale;
     let top = (cell.top + cell.bottom - height) / 2.0 + pad;
     let (left, right) = (cell.left + pad, cell.right - pad);
-    let text = |rect: Rect, text: &str, align, font_scale| Label {
-        rect,
-        text: text.to_string(),
-        color: Color::rgb(1.0, 1.0, 1.0),
-        align,
-        font_scale,
-        scroll_x: 0.0,
-        marquee: None,
-        opacity: 1.0,
-        button: None,
-    };
     let size = 2.0 * line;
     icons.push(IconDraw {
         rect: Rect {
@@ -763,49 +761,133 @@ fn draw_panel(
     };
     let wide = words.chars().count() as f32 * DIGIT_EM * FONT_PX * scale;
     let shrunk = ((rect.right - rect.left) / wide.max(1.0)).clamp(HOUR_FONT, 1.0);
-    labels.push(text(rect, words, Align::Left, shrunk));
+    labels.push(panel_text(rect, words, Align::Left, shrunk));
     let hours_top = top + size + widget::GAP * scale;
     let fits = ((right - left) / (widget::MIN_HOUR_WIDTH * scale)) as usize;
     let shown = fits.clamp(1, 5);
     let column = (right - left) / shown as f32;
+    let hours = panel.face.hours.iter().zip(&panel.icons);
+    for (i, (hour, icon)) in hours.take(shown).enumerate() {
+        let left = left + i as f32 * column;
+        let span = (left, left + column, hours_top);
+        draw_hour(icons, labels, span, scale, hour, icon);
+    }
+}
+
+/// An hour's time, icon and temperature, one under another between `left` and `right`.
+fn draw_hour(
+    icons: &mut Vec<IconDraw>,
+    labels: &mut Vec<Label>,
+    (left, right, top): (f32, f32, f32),
+    scale: f32,
+    hour: &weather::PanelHour,
+    icon: &Arc<Icon>,
+) {
+    let small = widget::HOUR_LINE * scale;
+    let column = right - left;
     let shrunk = |words: &str| {
         let wide = words.chars().count() as f32 * DIGIT_EM * FONT_PX * scale;
         (column / wide.max(1.0)).min(HOUR_FONT)
     };
-    let hours = panel.face.hours.iter().zip(&panel.icons);
-    for (i, (hour, icon)) in hours.take(shown).enumerate() {
-        let left = left + i as f32 * column;
-        let right = left + column;
-        let row = |top: f32| Rect {
-            left,
-            right,
+    let row = |top: f32| Rect {
+        left,
+        right,
+        top,
+        bottom: top + small,
+    };
+    let icon_top = top + small;
+    let side = (widget::HOUR_ICON * scale).min(column);
+    labels.push(panel_text(
+        row(top),
+        &hour.time,
+        Align::Center,
+        shrunk(&hour.time),
+    ));
+    icons.push(IconDraw {
+        rect: Rect {
+            left: (left + right - side) / 2.0,
+            right: (left + right + side) / 2.0,
+            top: icon_top,
+            bottom: icon_top + side,
+        },
+        icon: Arc::clone(icon),
+        opacity: 1.0,
+    });
+    labels.push(panel_text(
+        row(icon_top + widget::HOUR_ICON * scale),
+        &hour.temperature,
+        Align::Center,
+        shrunk(&hour.temperature),
+    ));
+}
+
+fn panel_text(rect: Rect, text: &str, align: Align, font_scale: f32) -> Label {
+    Label {
+        rect,
+        text: text.to_string(),
+        color: Color::rgb(1.0, 1.0, 1.0),
+        align,
+        font_scale,
+        scroll_x: 0.0,
+        marquee: None,
+        opacity: 1.0,
+        button: None,
+    }
+}
+
+/// Whether `cell` on a side bar holds the panel as a column.
+fn holds_column(edge: Edge, cell: Rect, scale: f32) -> bool {
+    !edge.is_horizontal()
+        && cell.right - cell.left >= widget::MIN_COLUMN_WIDTH * scale - 0.5
+        && cell.bottom - cell.top >= widget::COLUMN_THICK * scale - 0.5
+}
+
+/// The icon, temperature and town, and the hours listed under them.
+fn draw_column(
+    icons: &mut Vec<IconDraw>,
+    labels: &mut Vec<Label>,
+    cell: Rect,
+    scale: f32,
+    view: &WidgetView,
+    symbol: &Arc<Icon>,
+    panel: &PanelView,
+) {
+    let line = widget::LABEL_LINE * scale;
+    let top = (cell.top + cell.bottom - widget::COLUMN_THICK * scale) / 2.0 + widget::PAD * scale;
+    let inner = |top: f32| Rect {
+        left: cell.left + widget::PAD * scale,
+        right: cell.right - widget::PAD * scale,
+        top,
+        bottom: top + line,
+    };
+    let size = widget::HOUR_ICON * scale;
+    let middle = (cell.left + cell.right) / 2.0;
+    icons.push(IconDraw {
+        rect: Rect {
+            left: middle - size / 2.0,
+            right: middle + size / 2.0,
             top,
-            bottom: top + small,
-        };
-        let icon_top = hours_top + small;
-        let side = (widget::HOUR_ICON * scale).min(column);
-        labels.push(text(
-            row(hours_top),
-            &hour.time,
-            Align::Center,
-            shrunk(&hour.time),
-        ));
-        icons.push(IconDraw {
-            rect: Rect {
-                left: (left + right - side) / 2.0,
-                right: (left + right + side) / 2.0,
-                top: icon_top,
-                bottom: icon_top + side,
-            },
-            icon: Arc::clone(icon),
-            opacity: 1.0,
-        });
-        labels.push(text(
-            row(icon_top + widget::HOUR_ICON * scale),
-            &hour.temperature,
-            Align::Center,
-            shrunk(&hour.temperature),
-        ));
+            bottom: top + size,
+        },
+        icon: Arc::clone(symbol),
+        opacity: 1.0,
+    });
+    // The town first, as the panel's title is.
+    let mut town = panel_text(inner(top + size + line), &view.detail, Align::Center, 1.0);
+    town.marquee = Some(0.0);
+    labels.push(town);
+    labels.push(panel_text(
+        inner(top + size),
+        &view.label,
+        Align::Center,
+        1.0,
+    ));
+    let mut hour_top = top + size + 2.0 * line + widget::GAP * scale;
+    let hours = panel.face.hours.iter().zip(&panel.icons);
+    for (hour, icon) in hours.take(widget::COLUMN_HOURS) {
+        let span = (cell.left, cell.right, hour_top);
+        draw_hour(icons, labels, span, scale, hour, icon);
+        hour_top += (2.0 * widget::HOUR_LINE + widget::HOUR_ICON) * scale;
     }
 }
 
@@ -880,12 +962,20 @@ pub fn build_scene_with_widgets(
         });
     }
     let first_widget = layout.tray.len().saturating_sub(widgets.len());
-    for (at, (cell, view)) in layout.tray[first_widget..].iter().zip(widgets).enumerate() {
-        let tier = plan.tiers.get(at).copied().unwrap_or(plan.tier);
+    for (cell, view) in layout.tray[first_widget..].iter().zip(widgets) {
+        // A squeezed cell takes the form it has room for now.
+        let tier = match view.row {
+            Some(_) => {
+                let wide = cell.right - cell.left;
+                cell_tier(edge, scale, wide, view.sizes.array(), view.listed)
+            }
+            None => plan.tier,
+        };
+        let column = holds_column(edge, *cell, scale) && !holds_panel(edge, *cell, scale);
         let panel = view
             .panel
             .as_ref()
-            .filter(|_| holds_panel(edge, *cell, scale));
+            .filter(|_| column || holds_panel(edge, *cell, scale));
         let faced = (view.listed || panel.is_some()) && view.row.is_some();
         // A rounded face like a task button's, so that it gets the same edges and hover glow.
         if faced {
@@ -1073,7 +1163,11 @@ pub fn build_scene_with_widgets(
         };
         if let Some(panel) = panel {
             let title = labels.len();
-            draw_panel(&mut icons, &mut labels, *cell, scale, symbol, panel);
+            if column {
+                draw_column(&mut icons, &mut labels, *cell, scale, view, symbol, panel);
+            } else {
+                draw_panel(&mut icons, &mut labels, *cell, scale, symbol, panel);
+            }
             if view.warn {
                 labels[title].color = WARN_TEXT;
             }
@@ -1151,6 +1245,9 @@ pub fn build_scene_with_widgets(
             }
             continue;
         }
+        // An icon wider than its squeezed cell shrinks to it.
+        let wide = view.icon_size * scale * factor * view.icon_aspect;
+        let factor = factor * ((cell.right - cell.left) / wide.max(1.0)).min(1.0);
         let size = view.icon_size * scale * factor;
         let icon_width = size * view.icon_aspect;
         let middle = (cell.top + cell.bottom - size) / 2.0;
@@ -1892,7 +1989,7 @@ mod tests {
 
     #[test]
     fn a_narrow_cell_or_a_bottom_bar_shows_the_weather_icon_and_temperature() {
-        let narrow = weather_scene(Edge::Right, 190.0, 1.0, &vec![weather_view(2); 2]);
+        let narrow = weather_scene(Edge::Right, 70.0, 1.0, &vec![weather_view(2); 2]);
         let slim = weather_scene(Edge::Right, 100.0, 1.0, &[weather_view(1)]);
         let bottom = weather_scene(Edge::Bottom, 48.0, 1.0, &[weather_view(1)]);
         for (scene, widgets) in [(narrow, 2), (slim, 1), (bottom, 1)] {
@@ -1903,6 +2000,102 @@ mod tests {
         }
         let plan = widget_plan(Edge::Right, 100.0, 1.0, &[weather_view(1)]);
         assert_eq!(plan.rows, [(widget::STACKED_THICK, 1)]);
+    }
+
+    fn neighbour(row: usize, cells: usize) -> WidgetView {
+        WidgetView {
+            panel: None,
+            row: Some((row, cells)),
+            ..weather_view(cells)
+        }
+    }
+
+    fn weather_in(row: usize) -> WidgetView {
+        WidgetView {
+            row: Some((row, 2)),
+            detail: "Town".to_string(),
+            ..weather_view(2)
+        }
+    }
+
+    fn widget_cells(views: &[WidgetView]) -> Vec<Rect> {
+        let plan = widget_plan(Edge::Left, 120.0, 1.0, views);
+        bar_layout_with_plan(Edge::Left, 120.0, 900.0, 1.0, 1, None, 0, &plan, 0.0, 1.0).tray
+    }
+
+    #[test]
+    fn a_weather_panel_beside_others_grows_as_a_column_towards_the_task_list() {
+        let views = [
+            weather_in(0),
+            neighbour(0, 2),
+            neighbour(1, 2),
+            neighbour(1, 2),
+        ];
+        // Without a task list widget the buttons are before the widgets, so it grows up.
+        let cells = widget_cells(&[
+            views[2].clone(),
+            views[3].clone(),
+            views[0].clone(),
+            views[1].clone(),
+        ]);
+        assert!((cells[2].bottom - cells[2].top - widget::COLUMN_THICK).abs() < 0.01);
+        assert_eq!(cells[3].bottom, cells[2].bottom);
+        assert_eq!(cells[3].bottom - cells[3].top, widget::STACKED_THICK);
+        // The row above is squeezed beside the column.
+        assert!(cells[0].left > cells[2].right && cells[1].left > cells[0].right);
+        assert!(cells[0].bottom < cells[3].top && cells[0].top > cells[2].top);
+
+        let tasks = WidgetView {
+            part: Some(Part::Tasks),
+            panel: None,
+            ..neighbour(2, 1)
+        };
+        let below = widget_cells(&[
+            views[0].clone(),
+            views[1].clone(),
+            views[2].clone(),
+            views[3].clone(),
+            tasks,
+        ]);
+        // Above the task list it grows down, and the next row shares the other half.
+        assert_eq!(below[0].top, below[1].top);
+        assert!(below[2].left > below[0].right && below[3].left > below[2].right);
+        assert!(below[2].top < below[0].bottom);
+        assert!(below[4].top >= below[0].bottom);
+    }
+
+    #[test]
+    fn a_weather_column_lists_its_hours_inside_its_cell() {
+        let views = [weather_in(0), neighbour(0, 2)];
+        let scene = weather_scene(Edge::Left, 120.0, 1.0, &views);
+        // Its icon, three hours and the neighbour's icon.
+        assert_eq!(scene.icons.len(), 5);
+        assert!(scene.labels.iter().any(|l| l.text == "Town"));
+        let cell = widget_cells(&views)[0];
+        let column = scene.icons.iter().take(4).map(|i| i.rect);
+        for rect in column {
+            assert!(rect.left >= cell.left && rect.right <= cell.right);
+        }
+        // Three cells squeezed into the other half are narrower than their icons.
+        let three = [
+            weather_in(0),
+            neighbour(0, 2),
+            neighbour(1, 3),
+            neighbour(1, 3),
+            neighbour(1, 3),
+        ];
+        let three: Vec<WidgetView> = [2, 3, 4, 0, 1].map(|i| three[i].clone()).into();
+        let squeezed = weather_scene(Edge::Left, 120.0, 1.0, &three);
+        for (icon, cell) in squeezed.icons.iter().zip(widget_cells(&three)).take(3) {
+            assert!(cell.right - cell.left < widget::ICON);
+            assert!(icon.rect.left >= cell.left - 0.01 && icon.rect.right <= cell.right + 0.01);
+        }
+        let outlined = WidgetView {
+            outlined: true,
+            ..weather_in(0)
+        };
+        let cells = widget_cells(&[outlined, neighbour(0, 2)]);
+        assert_eq!(cells[0].bottom - cells[0].top, widget::STACKED_THICK);
     }
 
     #[test]

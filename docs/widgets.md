@@ -197,6 +197,12 @@ each with its time at that place, condition icon and temperature. A long town na
 cell and on a top or bottom bar the widget is the icon beside the temperature, with the town under it.
 In the notification area it is the icon alone, and before the first reading the icon and `?`.
 
+In a row with other widgets only the weather widget grows: its cell gets taller towards the task
+list (down when its row is above the list, up when below), and the rows it passes squeeze into the
+width beside it. The task list gives up whatever height is left over. A cell too narrow for the
+panel lists three hours top to bottom; under 36 px it stays small. While widgets are being
+arranged in containers no cell grows.
+
 On a side bar a middle click on the widget collapses the panel to the icon, temperature and town, and
 another one expands it again. The choice is saved as `"collapsed"` under `weather`, and saving the
 widget's settings keeps it. Top and bottom bars have no panel, and a middle click does nothing there.
