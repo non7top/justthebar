@@ -562,9 +562,9 @@ pub struct Config {
 }
 
 impl Config {
-    /// Whether `new` can be applied by rebuilding the widgets, leaving the bars as they are.
-    /// Every section a click on a widget saves must be listed here.
-    pub fn differs_only_in_widgets(&self, new: &Config) -> bool {
+    /// Whether `new` can be applied by redrawing, leaving the bars as they are. Recreated bars can
+    /// lose their reserved screen space. Every section a click on a widget saves must be listed.
+    pub fn needs_no_new_bars(&self, new: &Config) -> bool {
         let mut rest = self.clone();
         rest.widgets.clone_from(&new.widgets);
         rest.containers.clone_from(&new.containers);
@@ -574,6 +574,9 @@ impl Config {
         rest.media.clone_from(&new.media);
         rest.memory.clone_from(&new.memory);
         rest.ai_usage.clone_from(&new.ai_usage);
+        rest.appearance.theme.clone_from(&new.appearance.theme);
+        rest.appearance.buttons = new.appearance.buttons;
+        rest.appearance.bar_color = new.appearance.bar_color;
         rest == *new
     }
 }
@@ -874,10 +877,17 @@ mod tests {
             r#"{"media": {"big_cover": true}}"#,
         ] {
             let new = Config::parse(saved).unwrap();
-            assert!(old.differs_only_in_widgets(&new), "{saved}");
+            assert!(old.needs_no_new_bars(&new), "{saved}");
         }
         let bars = Config::parse(r#"{"bars": [{"edge": "top", "size": 48}]}"#).unwrap();
-        assert!(!old.differs_only_in_widgets(&bars));
+        assert!(!old.needs_no_new_bars(&bars));
+        let mut looks = old.clone();
+        looks.appearance.theme = "win7".into();
+        looks.appearance.buttons = ButtonStyle::Flat;
+        looks.appearance.bar_color = HexColor(Color::rgb(1.0, 0.0, 0.0));
+        assert!(old.needs_no_new_bars(&looks));
+        looks.appearance.aero = !looks.appearance.aero;
+        assert!(!old.needs_no_new_bars(&looks));
     }
 
     #[test]

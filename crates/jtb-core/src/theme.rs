@@ -94,6 +94,17 @@ pub const SCHEMA: &[Property] = &[
     },
 ];
 
+/// What `appearance.theme` can be, given the names of the files in `themes/`.
+pub fn choices(files: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut own: Vec<String> = files
+        .into_iter()
+        .filter_map(|file| file.strip_suffix(".css").map(str::to_string))
+        .filter(|name| !BUILTIN.contains(&name.as_str()))
+        .collect();
+    own.sort();
+    BUILTIN.iter().map(|b| b.to_string()).chain(own).collect()
+}
+
 /// Colors at rising positions from the top (0) to the bottom (1).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Gradient {
@@ -602,6 +613,12 @@ mod tests {
             let row = format!("| `{}` | {} |", property.name, property.kind.syntax());
             assert!(docs.contains(&row), "{row}");
         }
+    }
+
+    #[test]
+    fn the_choices_are_the_builtins_and_then_the_files() {
+        let files = ["b.css", "notes.txt", "win7.css", "a.css"].map(String::from);
+        assert_eq!(choices(files), ["glossy", "flat", "win7", "a", "b"]);
     }
 
     #[test]

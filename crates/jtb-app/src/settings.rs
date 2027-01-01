@@ -232,6 +232,16 @@ fn change(index: usize, text: &str) {
     }
 }
 
+fn theme_names() -> Vec<String> {
+    let folder = STATE.with_borrow(|s| {
+        s.as_ref()
+            .and_then(|s| Some(s.path.parent()?.join("themes")))
+    });
+    let files = folder.and_then(|f| std::fs::read_dir(f).ok());
+    let names = files.into_iter().flatten().flatten();
+    jtb_core::theme::choices(names.filter_map(|f| f.file_name().into_string().ok()))
+}
+
 /// Edits the value of row `index`: a switch toggles, a choice opens a menu, anything else asks.
 fn edit(index: usize) {
     let Some((window, row, current)) = STATE.with_borrow(|s| {
@@ -243,6 +253,14 @@ fn edit(index: usize) {
     }) else {
         return;
     };
+    if row.path == "appearance.theme" {
+        let names = theme_names();
+        let items: Vec<(&str, bool)> = names.iter().map(|name| (name.as_str(), true)).collect();
+        if let Some(chosen) = shell::popup_menu(window, &items) {
+            change(index, &names[chosen]);
+        }
+        return;
+    }
     match row.spec.kind {
         Kind::Bool => change(index, if current == "true" { "false" } else { "true" }),
         Kind::Choice(words) => {

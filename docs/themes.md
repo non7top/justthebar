@@ -11,7 +11,7 @@
 { "appearance": { "theme": "win7" } }
 ```
 
-Without `theme`, `appearance.buttons` (`raised` or `flat`) picks between glossy and flat.
+In the settings window, `appearance.theme` opens a menu of these. Without `theme`, `appearance.buttons` (`raised` or `flat`) picks between glossy and flat.
 
 ## Theme files
 

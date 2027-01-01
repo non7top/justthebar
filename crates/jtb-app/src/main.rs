@@ -1111,9 +1111,9 @@ fn poll_config() {
         state.config_mtime = now;
         match loaded {
             Ok(config) if config != state.config => {
-                let widgets_only = state.config.differs_only_in_widgets(&config);
+                let redraw_only = state.config.needs_no_new_bars(&config);
                 state.config = config;
-                Some(widgets_only)
+                Some(redraw_only)
             }
             Ok(_) => None,
             Err(e) => {
@@ -1122,16 +1122,17 @@ fn poll_config() {
             }
         }
     });
-    let Some(widgets_only) = changed else {
+    let Some(redraw_only) = changed else {
         return;
     };
     log("config reloaded");
-    if widgets_only {
+    if redraw_only {
         // `apply` would destroy and recreate every bar.
         let config = current_config();
         throne::configure(&config.throne);
         widgets::rebuild(&config.widgets, &config.containers, &config.removed_parts);
-        bar::invalidate_all();
+        theme::refresh(config_file().as_deref(), &config.appearance.theme);
+        bar::restyle(&config.appearance);
     } else if let Some((config, force)) = current_settings() {
         apply(&config, force);
     }

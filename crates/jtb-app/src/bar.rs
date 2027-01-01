@@ -5,7 +5,7 @@ use jtb_core::buttons::{
     bar_layout_with_plan, close_rect, hit_test, row_rect, tray_icon_rect, BarLayout,
 };
 use jtb_core::config::{
-    BarConfig, Button, ButtonStyle, Config, GlassKind, RendererKind, TitleScroll,
+    Appearance, BarConfig, Button, ButtonStyle, Config, GlassKind, RendererKind, TitleScroll,
 };
 use jtb_core::drag::{drag_block_range, DragSprings};
 use jtb_core::intro::Motion;
@@ -733,6 +733,16 @@ pub fn ensure_reserved() -> Option<String> {
         ));
     }
     Some(lines.join("\n"))
+}
+
+pub fn restyle(appearance: &Appearance) {
+    BARS.with_borrow_mut(|bars| {
+        for bar in bars {
+            bar.style = appearance.button_style();
+            bar.background = appearance.bar_color.0;
+        }
+    });
+    invalidate_all();
 }
 
 pub fn invalidate_all() {
