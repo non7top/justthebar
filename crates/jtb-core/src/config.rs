@@ -126,6 +126,19 @@ pub struct Appearance {
     pub aero: bool,
     pub glass: GlassKind,
     pub buttons: ButtonStyle,
+    /// A built-in theme, or the name of a file in `themes/`; empty follows `buttons`.
+    pub theme: String,
+}
+
+impl Appearance {
+    /// The built-in style under the theme.
+    pub fn button_style(&self) -> ButtonStyle {
+        match self.theme.as_str() {
+            "flat" => ButtonStyle::Flat,
+            "glossy" | "win7" => ButtonStyle::Raised,
+            _ => self.buttons,
+        }
+    }
 }
 
 impl Default for Appearance {
@@ -136,6 +149,7 @@ impl Default for Appearance {
             aero: false,
             glass: GlassKind::Clear,
             buttons: ButtonStyle::Raised,
+            theme: String::new(),
         }
     }
 }

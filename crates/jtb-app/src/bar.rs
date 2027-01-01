@@ -240,7 +240,7 @@ pub fn build(planned: Vec<Planned>, flush: bool, config: &Config) {
                 background: config.appearance.bar_color.0,
                 aero,
                 glass: config.appearance.glass,
-                style: config.appearance.buttons,
+                style: config.appearance.button_style(),
                 pointer: None,
                 task_monitor: config.tasks.per_monitor.then_some(plan.monitor_rect),
                 hover: None,
@@ -1176,6 +1176,13 @@ fn paint(hwnd: HWND, bar: AppBar) {
         &tray_views,
         &widget_views,
         button_style(hwnd),
+    );
+    scene.apply_theme(
+        &crate::theme::current(),
+        bar.edge(),
+        &row_rects,
+        &views,
+        scale,
     );
     if BARS.with_borrow(|bars| bars.iter().any(|b| b.hwnd == hwnd && b.aero)) {
         scene.apply_aero(bar.edge(), width as f32, height as f32, scale);

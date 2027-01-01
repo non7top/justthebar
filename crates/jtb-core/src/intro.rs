@@ -376,6 +376,7 @@ mod tests {
             round: Some(Round {
                 bounds: r,
                 radius: 4.0,
+                face: None,
             }),
         }
     }

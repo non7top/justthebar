@@ -346,6 +346,7 @@ fn face(scene: &mut Scene, rect: Rect, radius: f32, color: Color) {
         round: Some(Round {
             bounds: rect,
             radius,
+            face: None,
         }),
     });
 }

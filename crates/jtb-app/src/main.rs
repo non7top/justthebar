@@ -13,6 +13,7 @@ mod popup;
 mod preview;
 mod reveal;
 mod settings;
+mod theme;
 mod throne;
 mod weather;
 mod widgetconfig;
@@ -242,6 +243,7 @@ fn load_config(path: &PathBuf) -> std::result::Result<Config, String> {
 fn apply(config: &Config, force_hide_explorer: bool) {
     throne::configure(&config.throne);
     widgets::rebuild(&config.widgets, &config.containers, &config.removed_parts);
+    theme::refresh(config_file().as_deref(), &config.appearance.theme);
     let hide = config.hide_explorer_taskbar || force_hide_explorer;
     let control = CONTROL.get();
     if hide != EXPLORER_HIDDEN.get() {
@@ -1096,6 +1098,9 @@ fn poll_config() {
     }) else {
         return;
     };
+    if theme::refresh(Some(&path), &current_config().appearance.theme) {
+        bar::invalidate_all();
+    }
     let now = mtime(&path);
     if now == seen {
         return;

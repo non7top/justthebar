@@ -1,0 +1,29 @@
+/* Windows 7 Aero: clear glass tiles, made for appearance.aero.
+   This is the built-in "win7" theme. Copy it to themes/ next to prybar.json to change it. */
+
+button {
+  border-radius: 2px;
+  color: #ffffff;
+  background: linear-gradient(
+    rgba(255, 255, 255, 0.20),
+    rgba(255, 255, 255, 0.03) 48%,
+    rgba(255, 255, 255, 0.00) 50%,
+    rgba(255, 255, 255, 0.08)
+  );
+  border: 1px solid rgba(12, 22, 36, 0.78);
+  inner-border: 1px solid rgba(255, 255, 255, 0.65);
+}
+
+button.active {
+  background: linear-gradient(
+    rgba(255, 255, 255, 0.42),
+    rgba(255, 255, 255, 0.14) 50%,
+    rgba(255, 255, 255, 0.10) 50%,
+    rgba(255, 255, 255, 0.20)
+  );
+  inner-border: 1px solid rgba(255, 255, 255, 0.90);
+}
+
+button.flashing {
+  background: linear-gradient(rgba(242, 140, 26, 0.85), rgba(242, 140, 26, 0.55));
+}
