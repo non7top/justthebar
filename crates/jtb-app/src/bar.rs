@@ -642,22 +642,38 @@ fn moved_rows(
     rows: &[Rect],
     moving: &[(Range<usize>, Motion)],
 ) -> Vec<Rect> {
+    let views = crate::bar_views(bar_ref(hwnd));
+    if views.len() != rows.len() {
+        return rows.to_vec();
+    }
+    let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
+    // The rows as drawn: a window that is a whole row is indented.
+    let drawn = |views: &[ButtonView]| {
+        let raw = layout_with(hwnd, bar, views.len(), views).rows;
+        raw.iter()
+            .zip(views)
+            .enumerate()
+            .map(|(i, (row, view))| {
+                let child = view.child && !is_tile(bar.edge(), &raw, i);
+                row_rect(bar.edge(), *row, child, scale)
+            })
+            .collect::<Vec<_>>()
+    };
+    let open = drawn(&views);
     let groups: Vec<_> = moving
         .iter()
-        .filter(|(g, _)| g.end <= rows.len())
-        .map(|(g, motion)| (g.clone(), motion.closed(g.len())))
+        .filter(|(g, _)| g.end <= views.len())
+        .map(|(g, motion)| {
+            let mut rest = views.clone();
+            rest.drain(g.clone());
+            (g.clone(), drawn(&rest), motion.closed(g.len()))
+        })
         .collect();
-    let left = jtb_core::intro::rows_left(rows.len(), &groups);
-    let layout = |count: f32| layout_for(hwnd, bar, (count as usize).max(2)).rows;
-    // Between two whole layouts, so that a squeezed bar resizes without a step.
-    let sample: Vec<_> = layout(left.floor())
-        .into_iter()
-        .zip(layout(left.ceil()))
-        .map(|(a, b)| jtb_core::intro::between(a, b, left.fract()))
-        .collect();
-    let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
-    let gap = button_style(hwnd).gap() * scale;
-    jtb_core::intro::squeeze(rows, &sample, &groups, gap, bar.edge().is_horizontal())
+    let moved = jtb_core::intro::squeeze(&open, &groups);
+    rows.iter()
+        .zip(open.into_iter().zip(moved))
+        .map(|(row, (from, to))| jtb_core::intro::carried(*row, from, to))
+        .collect()
 }
 
 /// True when reserving again has not given a bar its space back.
@@ -1525,9 +1541,14 @@ fn layout_of(hwnd: HWND, bar: AppBar) -> BarLayout {
 
 /// The layout the bar would have with `count` buttons.
 fn layout_for(hwnd: HWND, bar: AppBar, count: usize) -> BarLayout {
+    let views = crate::bar_views(bar_ref(hwnd));
+    layout_with(hwnd, bar, count, &views)
+}
+
+/// `layout_for` with the given buttons.
+fn layout_with(hwnd: HWND, bar: AppBar, count: usize, views: &[ButtonView]) -> BarLayout {
     let (width, height) = client_size(hwnd);
     let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
-    let views = crate::bar_views(bar_ref(hwnd));
     let index = bar_index(hwnd);
     let tray = crate::tray_views(index, None);
     let widgets = crate::widget_views(index, tray.len(), None);
@@ -1539,14 +1560,14 @@ fn layout_for(hwnd: HWND, bar: AppBar, count: usize) -> BarLayout {
         height as f32,
         scale,
         count,
-        start_art_size(&views),
+        start_art_size(views),
         tray.len(),
         &plan,
         clock_extent,
         button_style(hwnd).gap(),
     );
     let children: Vec<bool> = views.iter().map(|v| v.child).collect();
-    let fixed = usize::from(start_art_size(&views).is_some());
+    let fixed = usize::from(start_art_size(views).is_some());
     let gap = button_style(hwnd).gap();
     tile_rows(bar.edge(), &mut layout.rows, &children, fixed, scale, gap);
     layout
