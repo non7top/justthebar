@@ -134,8 +134,9 @@ impl Appearance {
     /// The built-in style under the theme.
     pub fn button_style(&self) -> ButtonStyle {
         match self.theme.as_str() {
-            "flat" => ButtonStyle::Flat,
-            "glossy" | "win7" => ButtonStyle::Raised,
+            // Win7 keeps its tiles apart as the flat buttons are.
+            "flat" | "win7" => ButtonStyle::Flat,
+            "glossy" => ButtonStyle::Raised,
             _ => self.buttons,
         }
     }

@@ -11,7 +11,7 @@ button {
     rgba(255, 255, 255, 0.08)
   );
   border: 1px solid rgba(12, 22, 36, 0.78);
-  inner-border: 1px solid rgba(255, 255, 255, 0.65);
+  inner-border: 1px solid rgba(255, 255, 255, 0.35);
 }
 
 button.active {
@@ -21,7 +21,7 @@ button.active {
     rgba(255, 255, 255, 0.10) 50%,
     rgba(255, 255, 255, 0.20)
   );
-  inner-border: 1px solid rgba(255, 255, 255, 0.90);
+  inner-border: 1px solid rgba(255, 255, 255, 0.70);
 }
 
 button:hover {

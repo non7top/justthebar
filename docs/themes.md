@@ -4,7 +4,7 @@
 
 - `glossy`: lit from above with a bevel, the default
 - `flat`: no depth, a little further apart, as the first versions looked
-- `win7`: clear Windows 7 glass tiles, made for `appearance.aero`
+- `win7`: clear Windows 7 glass tiles, spaced like `flat`, made for `appearance.aero`
 - any other name: the file `themes/<name>.css` next to `prybar.json`
 
 ```json
