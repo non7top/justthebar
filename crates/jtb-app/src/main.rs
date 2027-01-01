@@ -914,6 +914,18 @@ fn toggle_on_bar(section: &str, key: &str, now: &OnBars, bar: usize) {
     });
 }
 
+/// Whether the widget in cell `at` is expanded on bar `bar`.
+pub fn panel_open(at: usize, bar: usize) -> bool {
+    let config = current_config();
+    match widget_at(at) {
+        Some("media") => config.media.big_cover.on(bar),
+        Some("weather") => !config.weather.collapsed.on(bar),
+        Some("memory") => config.memory.expanded.on(bar),
+        Some("ai-usage") => config.ai_usage.expanded.on(bar),
+        _ => false,
+    }
+}
+
 /// Shows or hides the big cover of the now playing widget on bar `bar`.
 pub fn toggle_big_cover(bar: usize) {
     toggle_on_bar("media", "big_cover", &current_config().media.big_cover, bar);
