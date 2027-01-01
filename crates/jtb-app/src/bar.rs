@@ -2393,6 +2393,9 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
             WM_MBUTTONUP => {
                 if let Some(bar) = bar {
                     if let Hit::Tray(at) = hit_at(hwnd, bar, lparam) {
+                        if crate::widget_input(at, jtb_win::plugin::Input::Middle) {
+                            return LRESULT(0);
+                        }
                         let toggle: Option<fn()> = match crate::widget_at(at) {
                             Some("media") => Some(crate::toggle_big_cover),
                             Some("weather") => Some(crate::toggle_weather_panel),
