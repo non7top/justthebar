@@ -180,6 +180,8 @@ pub struct WidgetView {
     pub icon_aspect: f32,
     /// The label goes on the icon, centered, instead of beside or under it.
     pub label_on_icon: bool,
+    /// Draws the line naming the place in red: the panel's title, else the second line.
+    pub warn: bool,
     /// The icon goes before the first line, and `detail` under that line.
     pub listed: bool,
     pub hovered: bool,
@@ -702,6 +704,7 @@ fn start_mark(mark: Rect, scale: f32) -> [Fill; 4] {
 }
 
 /// Segoe UI's digits are about this wide, in ems; small text is shrunk by it to fit its column.
+const WARN_TEXT: Color = Color::rgb(1.0, 0.42, 0.42);
 const DIGIT_EM: f32 = 0.55;
 const HOUR_FONT: f32 = 0.85;
 const FONT_PX: f32 = 14.0;
@@ -1069,7 +1072,11 @@ pub fn build_scene_with_widgets(
             continue;
         };
         if let Some(panel) = panel {
+            let title = labels.len();
             draw_panel(&mut icons, &mut labels, *cell, scale, symbol, panel);
+            if view.warn {
+                labels[title].color = WARN_TEXT;
+            }
             continue;
         }
         if view.listed && tier != WidgetTier::GlyphOnly {
@@ -1129,7 +1136,11 @@ pub fn build_scene_with_widgets(
                         bottom: top + line,
                     },
                     text: text.to_string(),
-                    color: white,
+                    color: if view.warn && i == 1 {
+                        WARN_TEXT
+                    } else {
+                        white
+                    },
                     align: Align::Left,
                     font_scale: 1.0,
                     scroll_x: 0.0,
@@ -1555,6 +1566,7 @@ mod tests {
             icon_size: widget::ICON,
             icon_aspect: 1.0,
             label_on_icon: false,
+            warn: false,
             listed: false,
             hovered: false,
             clock: state.clock,

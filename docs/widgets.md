@@ -184,7 +184,7 @@ writer replaces only the lines of its own tool, at most once a minute.
 ## Weather
 
 ```json
-"weather": { "place": "", "units": "celsius", "collapsed": false }
+"weather": { "place": "", "units": "celsius", "collapsed": false, "token": "" }
 ```
 
 `units` is `celsius` (wind in km/h) or `fahrenheit` (wind in mph).
@@ -200,11 +200,14 @@ another one expands it again. The choice is saved as `"collapsed"` under `weathe
 widget's settings keeps it. Top and bottom bars have no panel, and a middle click does nothing there.
 
 With `place` empty the widget finds the location from the IP address, with no setting needed. The
-`exit-flag` lookup (Cloudflare) tells when the address changes, and
-[GeoJS](https://www.geojs.io/) turns the address into a city and coordinates. The result is the
-place the internet sees, so a VPN moves it; the tooltip names it. A `place` such as `Paris` or
-`Paris, France` is looked up with Open-Meteo's geocoding instead, and then neither Cloudflare nor
-GeoJS is asked.
+`exit-flag` lookup (Cloudflare) tells when the address changes, and [ipinfo.io](https://ipinfo.io/)
+turns the address into a city and coordinates; when it gives none, [GeoJS](https://www.geojs.io/) is
+asked. The result is the place the internet sees, so a VPN moves it; the tooltip names it and who
+said so. A `place` such as `Paris` or `Paris, France` is looked up with Open-Meteo's geocoding and
+the weather is read for it. The IP address is still looked up the same way, and when it is more than
+100 km from `place` the town's name turns red and the tooltip says where the address is.
+
+`"token"` under `weather` is an ipinfo.io token, sent with the lookup. It may be empty.
 
 The weather is fetched over HTTPS every 15 minutes, and at once when the settings or the exit
 address change. After a failure the last reading stays, faded once it is 45 minutes old, and the
