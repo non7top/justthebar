@@ -420,6 +420,15 @@ impl Default for ActivityConfig {
 pub struct AiUsageConfig {
     /// The file the agents' status lines write their limits to.
     pub file: String,
+    /// The widget shows its bars with their figures; a middle click on it writes this.
+    pub expanded: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct MemoryConfig {
+    /// As `ai_usage.expanded`, for the memory widget.
+    pub expanded: bool,
 }
 
 /// Where the weather widget reads for, and how it says it.
@@ -486,11 +495,29 @@ pub struct Config {
     pub removed_parts: Vec<String>,
     pub throne: ThroneConfig,
     pub ai_usage: AiUsageConfig,
+    pub memory: MemoryConfig,
     pub weather: WeatherConfig,
     pub media: MediaConfig,
     pub pins: Vec<PinConfig>,
     pub groups: Vec<GroupConfig>,
     pub activity: ActivityConfig,
+}
+
+impl Config {
+    /// Whether `new` can be applied by rebuilding the widgets, leaving the bars as they are.
+    /// Every section a click on a widget saves must be listed here.
+    pub fn differs_only_in_widgets(&self, new: &Config) -> bool {
+        let mut rest = self.clone();
+        rest.widgets.clone_from(&new.widgets);
+        rest.containers.clone_from(&new.containers);
+        rest.throne.clone_from(&new.throne);
+        rest.weather.clone_from(&new.weather);
+        rest.removed_parts.clone_from(&new.removed_parts);
+        rest.media.clone_from(&new.media);
+        rest.memory.clone_from(&new.memory);
+        rest.ai_usage.clone_from(&new.ai_usage);
+        rest == *new
+    }
 }
 
 impl Default for Config {
@@ -517,6 +544,7 @@ impl Default for Config {
             removed_parts: Vec::new(),
             throne: ThroneConfig::default(),
             ai_usage: AiUsageConfig::default(),
+            memory: MemoryConfig::default(),
             weather: WeatherConfig::default(),
             media: MediaConfig::default(),
             pins: Vec::new(),
@@ -767,6 +795,31 @@ mod tests {
         assert!(!Config::parse("{}").unwrap().weather.collapsed);
         let saved = Config::parse(r#"{"weather": {"collapsed": true}}"#).unwrap();
         assert!(saved.weather.collapsed);
+    }
+
+    #[test]
+    fn the_memory_and_usage_panels_are_collapsed_until_saved_expanded() {
+        let defaults = Config::parse("{}").unwrap();
+        assert!(!defaults.memory.expanded && !defaults.ai_usage.expanded);
+        let saved = r#"{"memory": {"expanded": true}, "ai_usage": {"expanded": true}}"#;
+        let saved = Config::parse(saved).unwrap();
+        assert!(saved.memory.expanded && saved.ai_usage.expanded);
+    }
+
+    #[test]
+    fn a_click_on_a_widget_does_not_rebuild_the_bars() {
+        let old = Config::parse("{}").unwrap();
+        for saved in [
+            r#"{"memory": {"expanded": true}}"#,
+            r#"{"ai_usage": {"expanded": true}}"#,
+            r#"{"weather": {"collapsed": true}}"#,
+            r#"{"media": {"big_cover": true}}"#,
+        ] {
+            let new = Config::parse(saved).unwrap();
+            assert!(old.differs_only_in_widgets(&new), "{saved}");
+        }
+        let bars = Config::parse(r#"{"bars": [{"edge": "top", "size": 48}]}"#).unwrap();
+        assert!(!old.differs_only_in_widgets(&bars));
     }
 
     #[test]

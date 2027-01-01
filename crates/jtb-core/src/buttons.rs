@@ -251,6 +251,8 @@ fn layout_from(
 pub struct BarLayout {
     pub rows: Vec<Rect>,
     pub tray: Vec<Rect>,
+    /// The flags of the plan, each with the place in `tray` of the cell it flies from.
+    pub flags: Vec<(usize, Rect)>,
 }
 
 /// How the widgets on a side bar are laid out: icon and label side by side, the label under the
@@ -284,6 +286,8 @@ pub struct WidgetPlan {
     pub rows: Vec<(f32, usize)>,
     /// Each widget's tier in containers; empty when all have `tier`.
     pub tiers: Vec<WidgetTier>,
+    /// Widgets that also get a full row next to their own, towards the task list, with its height.
+    pub flags: Vec<(usize, f32)>,
     /// Widgets that get a square row of their own, as wide as a side bar's rows.
     pub squares: Vec<usize>,
     /// The widget standing for the notification area, whose icons are then laid out in its place.
@@ -307,6 +311,7 @@ pub fn plan_widgets(edge: Edge, width: f32, scale: f32, sizes: &[[f32; 3]]) -> W
             lines: Vec::new(),
             rows: Vec::new(),
             tiers: Vec::new(),
+            flags: Vec::new(),
             squares: Vec::new(),
             tray_at: None,
             tasks_at: None,
@@ -327,6 +332,7 @@ pub fn plan_widgets(edge: Edge, width: f32, scale: f32, sizes: &[[f32; 3]]) -> W
             lines: Vec::new(),
             rows: Vec::new(),
             tiers: Vec::new(),
+            flags: Vec::new(),
             squares: Vec::new(),
             tray_at: None,
             tasks_at: None,
@@ -342,6 +348,7 @@ pub fn plan_widgets(edge: Edge, width: f32, scale: f32, sizes: &[[f32; 3]]) -> W
             lines: Vec::new(),
             rows: Vec::new(),
             tiers: Vec::new(),
+            flags: Vec::new(),
             squares: Vec::new(),
             tray_at: None,
             tasks_at: None,
@@ -355,6 +362,7 @@ pub fn plan_widgets(edge: Edge, width: f32, scale: f32, sizes: &[[f32; 3]]) -> W
         lines: Vec::new(),
         rows: Vec::new(),
         tiers: Vec::new(),
+        flags: Vec::new(),
         squares: Vec::new(),
         tray_at: None,
         tasks_at: None,
@@ -407,6 +415,7 @@ pub fn plan_containers(
         lines: Vec::new(),
         rows: Vec::new(),
         tiers: Vec::new(),
+        flags: Vec::new(),
         squares: Vec::new(),
         tray_at: None,
         tasks_at: None,
@@ -485,6 +494,7 @@ pub fn bar_layout_with_widgets(
         lines: Vec::new(),
         rows: Vec::new(),
         tiers: Vec::new(),
+        flags: Vec::new(),
         squares: Vec::new(),
         tray_at: None,
         tasks_at: None,
@@ -541,6 +551,7 @@ pub fn bar_layout_with_plan(
     let pad = PAD * scale;
     let gap = GAP * scale;
     let mut reserved = extent;
+    let mut flags = Vec::new();
     if !widgets.is_empty() {
         let after_start =
             pad + start_lead(edge, width, height, scale, buttons, start_size, button_gap);
@@ -637,6 +648,19 @@ pub fn bar_layout_with_plan(
                     }
                 }
             }
+            // A flag is a row of its own, numbered past the widgets.
+            for (n, &(at, height)) in plan.flags.iter().enumerate() {
+                let find = |rows: &[(f32, Vec<(usize, f32)>)], at| {
+                    rows.iter().position(|(_, r)| r.iter().any(|c| c.0 == at))
+                };
+                if let Some(own) = find(&rows, at) {
+                    let tasks = tasks_at.and_then(|at| find(&rows, at));
+                    let below = tasks.is_some_and(|tasks| own < tasks);
+                    let row = (height * scale, vec![(widgets.len() + n, room)]);
+                    rows.insert(own + usize::from(below), row);
+                    placed.push(none);
+                }
+            }
             let tasks_row =
                 tasks_at.and_then(|at| rows.iter().position(|(_, r)| r.iter().any(|c| c.0 == at)));
             let (upper, lower) = match tasks_row {
@@ -704,6 +728,13 @@ pub fn bar_layout_with_plan(
                 };
             }
         }
+        let flown = placed.split_off(widgets.len());
+        flags = plan
+            .flags
+            .iter()
+            .zip(flown)
+            .map(|(flag, rect)| (cells.len() + flag.0, rect))
+            .collect();
         cells.extend(placed);
     }
     BarLayout {
@@ -720,6 +751,7 @@ pub fn bar_layout_with_plan(
             button_gap,
         ),
         tray: cells,
+        flags,
     }
 }
 

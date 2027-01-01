@@ -1590,7 +1590,14 @@ fn hit_at(hwnd: HWND, bar: AppBar, lparam: LPARAM) -> Hit {
     let (x, y) = (bx as f32, by as f32);
     let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
     let layout = layout_of(hwnd, bar);
+    let flag = || {
+        let flown = layout.flags.iter();
+        flown
+            .map(|&(at, rect)| (at, hit_test(&[rect], x, y)))
+            .find_map(|(at, hit)| hit.map(|_| at))
+    };
     let cell = hit_test(&layout.tray, x, y)
+        .or_else(flag)
         .and_then(|at| crate::bar_cells(bar_index(hwnd)).get(at).copied())
         // The buttons lie on the task list widget; arranging picks the widget instead.
         .filter(|&at| {
@@ -2399,6 +2406,8 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                         let toggle: Option<fn()> = match crate::widget_at(at) {
                             Some("media") => Some(crate::toggle_big_cover),
                             Some("weather") => Some(crate::toggle_weather_panel),
+                            Some("memory") => Some(crate::toggle_memory_panel),
+                            Some("ai-usage") => Some(crate::toggle_usage_panel),
                             _ => None,
                         };
                         match toggle {

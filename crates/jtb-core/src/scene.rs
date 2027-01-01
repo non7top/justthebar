@@ -197,10 +197,10 @@ pub struct WidgetView {
     pub part: Option<Part>,
 }
 
-/// The weather panel and the bitmaps of its hours, in order.
+/// A widget's panel and the bitmaps of the weather's hours, in order.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PanelView {
-    pub face: weather::Panel,
+    pub face: widget::Panel,
     pub icons: Vec<Arc<Icon>>,
 }
 
@@ -610,8 +610,10 @@ pub fn widget_plan(edge: Edge, width: f32, scale: f32, widgets: &[WidgetView]) -
         let lines: Vec<f32> = widgets
             .iter()
             .map(|w| {
-                if w.panel.is_some() && room >= widget::MIN_PANEL_WIDTH * scale {
-                    widget::PANEL_THICK
+                let panel = w.panel.as_ref();
+                let panel = panel.filter(|_| room >= widget::MIN_PANEL_WIDTH * scale);
+                if let Some(panel) = panel {
+                    panel.face.thick()
                 } else if w.listed || w.clock.is_some() || w.start.is_some() {
                     widget::LINE_THICK
                 } else {
@@ -645,12 +647,22 @@ pub fn widget_plan(edge: Edge, width: f32, scale: f32, widgets: &[WidgetView]) -
         if let Some(clock) = &view.clock {
             plan.rows[at].0 = plan.rows[at].0.max(clock.tall as f32);
         }
-        if view.panel.is_some() {
+        if let Some(panel) = &view.panel {
+            let thick = panel.face.thick();
             let cells = plan.rows[at].1.max(1) as f32;
             let gaps = widget::GAP * scale * (cells - 1.0);
             let cell = (width - 2.0 * widget::PAD * scale - gaps) / cells;
-            if cell >= widget::MIN_PANEL_WIDTH * scale {
-                plan.rows[at].0 = plan.rows[at].0.max(widget::PANEL_THICK);
+            let wide = |room: f32| room >= widget::MIN_PANEL_WIDTH * scale;
+            if cells == 1.0 {
+                if wide(cell) {
+                    plan.rows[at].0 = plan.rows[at].0.max(thick);
+                }
+            // Beside others the panel flies over them, but not while cells are being dragged.
+            } else if !edge.is_horizontal()
+                && !view.outlined
+                && wide(width - 2.0 * widget::PAD * scale)
+            {
+                plan.flags.push((i, thick));
             }
         }
         if let Some(start) = &view.start {
@@ -705,26 +717,146 @@ fn start_mark(mark: Rect, scale: f32) -> [Fill; 4] {
 
 /// Segoe UI's digits are about this wide, in ems; small text is shrunk by it to fit its column.
 const WARN_TEXT: Color = Color::rgb(1.0, 0.42, 0.42);
+const METER_FILL: Color = Color::rgb(0.3, 0.75, 1.0);
+const METER_OVER: Color = Color::rgb(1.0, 0.72, 0.2);
+const METER_FULL: Color = Color::rgb(1.0, 0.42, 0.42);
 const DIGIT_EM: f32 = 0.55;
 const HOUR_FONT: f32 = 0.85;
 const FONT_PX: f32 = 14.0;
 
-/// Whether `cell` on a side bar holds the weather panel.
-fn holds_panel(edge: Edge, cell: Rect, scale: f32) -> bool {
+/// Whether `cell` on a side bar holds a panel `thick` pixels high at 100% scale.
+fn holds_panel(edge: Edge, cell: Rect, scale: f32, thick: f32) -> bool {
     !edge.is_horizontal()
         && cell.right - cell.left >= widget::MIN_PANEL_WIDTH * scale
         // Rounding in the layout must not cost the panel its place.
-        && cell.bottom - cell.top >= widget::PANEL_THICK * scale - 0.5
+        && cell.bottom - cell.top >= thick * scale - 0.5
 }
 
-/// The icon with the temperature and town beside it, and the hours in columns below.
 fn draw_panel(
+    fills: &mut Vec<Fill>,
     icons: &mut Vec<IconDraw>,
     labels: &mut Vec<Label>,
     cell: Rect,
     scale: f32,
     symbol: &Arc<Icon>,
     panel: &PanelView,
+) {
+    match &panel.face {
+        widget::Panel::Weather(face) => {
+            let hours = (face, panel.icons.as_slice());
+            draw_weather(icons, labels, cell, scale, symbol, hours);
+        }
+        widget::Panel::Meters(meters) => draw_meters(fills, labels, cell, scale, meters),
+    }
+}
+
+/// Each meter's name and figure over its bar, with its note under it.
+fn draw_meters(
+    fills: &mut Vec<Fill>,
+    labels: &mut Vec<Label>,
+    cell: Rect,
+    scale: f32,
+    meters: &[widget::Meter],
+) {
+    let height: f32 = meters
+        .iter()
+        .map(|m| {
+            widget::METER_ROW
+                + if m.note.is_empty() {
+                    0.0
+                } else {
+                    widget::HOUR_LINE
+                }
+        })
+        .sum();
+    let mut top = (cell.top + cell.bottom - height * scale) / 2.0;
+    let pad = 2.0 * widget::PAD * scale;
+    let (left, right) = (cell.left + pad, cell.right - pad);
+    let line = widget::HOUR_LINE * scale;
+    for meter in meters {
+        let opacity = if meter.stale { 0.5 } else { 1.0 };
+        let text = |top: f32, words: &str, align| Label {
+            rect: Rect {
+                left,
+                right,
+                top,
+                bottom: top + line,
+            },
+            text: words.to_string(),
+            color: Color::rgb(1.0, 1.0, 1.0),
+            align,
+            font_scale: HOUR_FONT,
+            scroll_x: 0.0,
+            marquee: None,
+            opacity,
+            button: None,
+        };
+        labels.push(text(top, &meter.name, Align::Left));
+        labels.push(text(top, &meter.value, Align::Right));
+        let bar = Rect {
+            left,
+            right,
+            top: top + line + scale,
+            bottom: top + line + 5.0 * scale,
+        };
+        let part = |percent: u8| left + (right - left) * f32::from(percent.min(100)) / 100.0;
+        let color = match meter.mark {
+            _ if meter.fill >= 90 => METER_FULL,
+            Some(mark) if meter.fill > mark => METER_OVER,
+            _ => METER_FILL,
+        };
+        let mut fill = |rect: Rect, color: Color| {
+            fills.push(Fill {
+                rect,
+                color: Color {
+                    a: color.a * opacity,
+                    ..color
+                },
+                round: None,
+            });
+        };
+        fill(
+            bar,
+            Color {
+                a: 0.2,
+                ..Color::rgb(1.0, 1.0, 1.0)
+            },
+        );
+        fill(
+            Rect {
+                right: part(meter.fill),
+                ..bar
+            },
+            color,
+        );
+        if let Some(mark) = meter.mark {
+            let at = part(mark);
+            fill(
+                Rect {
+                    left: at - scale,
+                    right: at + scale,
+                    top: bar.top - scale,
+                    bottom: bar.bottom + scale,
+                },
+                Color::rgb(1.0, 1.0, 1.0),
+            );
+        }
+        top += widget::METER_ROW * scale;
+        if !meter.note.is_empty() {
+            labels.push(text(top - 2.0 * scale, &meter.note, Align::Left));
+            top += line;
+        }
+    }
+}
+
+/// The icon with the temperature and town beside it, and the hours in columns below.
+fn draw_weather(
+    icons: &mut Vec<IconDraw>,
+    labels: &mut Vec<Label>,
+    cell: Rect,
+    scale: f32,
+    symbol: &Arc<Icon>,
+    (face, frames): (&weather::Panel, &[Arc<Icon>]),
 ) {
     let pad = widget::PAD * scale;
     let line = widget::LABEL_LINE * scale;
@@ -754,7 +886,7 @@ fn draw_panel(
         icon: Arc::clone(symbol),
         opacity: 1.0,
     });
-    let words = &panel.face.title;
+    let words = &face.title;
     let rect = Rect {
         left: left + size + widget::GAP * scale,
         right,
@@ -772,7 +904,7 @@ fn draw_panel(
         let wide = words.chars().count() as f32 * DIGIT_EM * FONT_PX * scale;
         (column / wide.max(1.0)).min(HOUR_FONT)
     };
-    let hours = panel.face.hours.iter().zip(&panel.icons);
+    let hours = face.hours.iter().zip(frames);
     for (i, (hour, icon)) in hours.take(shown).enumerate() {
         let left = left + i as f32 * column;
         let right = left + column;
@@ -885,24 +1017,61 @@ pub fn build_scene_with_widgets(
         let panel = view
             .panel
             .as_ref()
-            .filter(|_| holds_panel(edge, *cell, scale));
+            .filter(|panel| holds_panel(edge, *cell, scale, panel.face.thick()));
         let faced = (view.listed || panel.is_some()) && view.row.is_some();
         // A rounded face like a task button's, so that it gets the same edges and hover glow.
-        if faced {
+        let radius = BUTTON_RADIUS * scale;
+        let face = Color {
+            a: if view.hovered {
+                PANEL_HOVERED
+            } else {
+                PANEL_FILL
+            },
+            ..white
+        };
+        let flag = layout.flags.iter().find(|f| f.0 == first_widget + at);
+        if let Some(&(_, flag)) = flag {
+            // The pole runs into the flag, square where they meet.
+            let (mut pole, mut bounds) = (*cell, *cell);
+            let near = 2.0 * widget::CELL_GAP * scale;
+            if flag.bottom <= cell.top && cell.top - flag.bottom <= near {
+                pole.top = flag.bottom;
+                bounds.top = flag.bottom - radius;
+            } else if flag.top >= cell.bottom && flag.top - cell.bottom <= near {
+                pole.bottom = flag.top;
+                bounds.bottom = flag.top + radius;
+            }
+            panels.extend([*cell, flag]);
+            for (rect, bounds) in [(pole, bounds), (flag, flag)] {
+                fills.push(Fill {
+                    rect,
+                    color: face,
+                    round: Some(Round { bounds, radius }),
+                });
+            }
+            if let (Some(symbol), Some(panel)) = (&view.symbol, &view.panel) {
+                let title = labels.len();
+                draw_panel(
+                    &mut fills,
+                    &mut icons,
+                    &mut labels,
+                    flag,
+                    scale,
+                    symbol,
+                    panel,
+                );
+                if view.warn {
+                    labels[title].color = WARN_TEXT;
+                }
+            }
+        } else if faced {
             panels.push(*cell);
             fills.push(Fill {
                 rect: *cell,
-                color: Color {
-                    a: if view.hovered {
-                        PANEL_HOVERED
-                    } else {
-                        PANEL_FILL
-                    },
-                    ..white
-                },
+                color: face,
                 round: Some(Round {
                     bounds: *cell,
-                    radius: BUTTON_RADIUS * scale,
+                    radius,
                 }),
             });
         }
@@ -932,6 +1101,7 @@ pub fn build_scene_with_widgets(
             }
         } else if view.hovered
             && !faced
+            && flag.is_none()
             && view.part.is_none()
             && view.start.as_ref().is_none_or(|s| s.frames.is_none())
         {
@@ -1071,9 +1241,17 @@ pub fn build_scene_with_widgets(
             }
             continue;
         };
-        if let Some(panel) = panel {
+        if let Some(panel) = panel.filter(|_| flag.is_none()) {
             let title = labels.len();
-            draw_panel(&mut icons, &mut labels, *cell, scale, symbol, panel);
+            draw_panel(
+                &mut fills,
+                &mut icons,
+                &mut labels,
+                *cell,
+                scale,
+                symbol,
+                panel,
+            );
             if view.warn {
                 labels[title].color = WARN_TEXT;
             }
@@ -1151,6 +1329,10 @@ pub fn build_scene_with_widgets(
             }
             continue;
         }
+        // A wide icon shrinks to a narrow cell instead of running over its neighbours.
+        let wide = view.icon_size * scale * factor * view.icon_aspect;
+        let room = cell.right - cell.left - 2.0 * widget::PAD * scale;
+        let factor = factor * (room / wide.max(1.0)).min(1.0);
         let size = view.icon_size * scale * factor;
         let icon_width = size * view.icon_aspect;
         let middle = (cell.top + cell.bottom - size) / 2.0;
@@ -1551,6 +1733,7 @@ pub fn build_scene_with_widgets(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::buttons::BarLayout;
 
     fn clock_view(row: Option<(usize, usize)>, format: &str) -> WidgetView {
         let state = widget::clock_state(format, &Time::hm(9, 5));
@@ -1793,10 +1976,10 @@ mod tests {
                 compact: 30.0,
             },
             panel: Some(PanelView {
-                face: weather::Panel {
+                face: widget::Panel::Weather(weather::Panel {
                     title: "-12\u{B0} A town with a very long name".to_string(),
                     hours: (1..=5).map(hour).collect(),
-                },
+                }),
                 icons: (2..7).map(frame).collect(),
             }),
             clock: None,
@@ -1892,7 +2075,7 @@ mod tests {
 
     #[test]
     fn a_narrow_cell_or_a_bottom_bar_shows_the_weather_icon_and_temperature() {
-        let narrow = weather_scene(Edge::Right, 190.0, 1.0, &vec![weather_view(2); 2]);
+        let narrow = weather_scene(Edge::Right, 100.0, 1.0, &vec![weather_view(2); 2]);
         let slim = weather_scene(Edge::Right, 100.0, 1.0, &[weather_view(1)]);
         let bottom = weather_scene(Edge::Bottom, 48.0, 1.0, &[weather_view(1)]);
         for (scene, widgets) in [(narrow, 2), (slim, 1), (bottom, 1)] {
@@ -1903,6 +2086,120 @@ mod tests {
         }
         let plan = widget_plan(Edge::Right, 100.0, 1.0, &[weather_view(1)]);
         assert_eq!(plan.rows, [(widget::STACKED_THICK, 1)]);
+    }
+
+    fn neighbour(row: usize, cells: usize) -> WidgetView {
+        WidgetView {
+            panel: None,
+            row: Some((row, cells)),
+            ..weather_view(cells)
+        }
+    }
+
+    fn side_layout(views: &[WidgetView]) -> BarLayout {
+        let plan = widget_plan(Edge::Left, 120.0, 1.0, views);
+        bar_layout_with_plan(Edge::Left, 120.0, 900.0, 1.0, 1, None, 0, &plan, 0.0, 1.0)
+    }
+
+    #[test]
+    fn a_weather_panel_beside_others_flies_over_them_towards_the_task_list() {
+        let weather = weather_view(2);
+        let tasks = WidgetView {
+            part: Some(Part::Tasks),
+            panel: None,
+            ..neighbour(1, 1)
+        };
+        // Without a task list widget the buttons are before the widgets, so it flies up.
+        let up = side_layout(&[weather.clone(), neighbour(0, 2)]);
+        let down = side_layout(&[weather.clone(), neighbour(0, 2), tasks]);
+        for (layout, upward) in [(up, true), (down, false)] {
+            let [(at, flag)] = layout.flags[..] else {
+                panic!("{:?}", layout.flags);
+            };
+            let (pole, other) = (layout.tray[0], layout.tray[1]);
+            assert_eq!(at, 0);
+            assert_eq!((flag.left, flag.right), (4.0, 116.0));
+            assert!((flag.bottom - flag.top - widget::PANEL_THICK).abs() < 0.01);
+            // The row itself keeps its height.
+            assert_eq!(pole.bottom - pole.top, widget::STACKED_THICK);
+            assert_eq!((pole.top, pole.bottom), (other.top, other.bottom));
+            assert_eq!(flag.bottom < pole.top, upward);
+            if let Some(list) = layout.tray.get(2) {
+                assert!(list.top >= flag.bottom);
+            }
+        }
+        let outlined = WidgetView {
+            outlined: true,
+            ..weather
+        };
+        let edited = side_layout(&[outlined, neighbour(0, 2)]);
+        assert!(edited.flags.is_empty());
+    }
+
+    #[test]
+    fn a_flag_holds_the_panel_and_its_pole_the_icon() {
+        let scene = weather_scene(Edge::Left, 120.0, 1.0, &[weather_view(2), neighbour(0, 2)]);
+        // The pole's and the flag's faces.
+        assert_eq!(scene.panels.len(), 2);
+        let flag = scene.panels[1];
+        assert!(scene
+            .labels
+            .iter()
+            .any(|l| l.text.starts_with("-12\u{B0} A town")));
+        assert!(scene.icons.len() > 4);
+        assert!(scene.icons.iter().any(|i| i.rect.top > flag.bottom));
+    }
+
+    #[test]
+    fn three_panels_in_one_row_fly_as_stacked_flags() {
+        let meters = |cells| WidgetView {
+            panel: Some(PanelView {
+                face: widget::Panel::Meters(vec![widget::Meter {
+                    name: "RAM".to_string(),
+                    value: "9.0/16.0 GB".to_string(),
+                    note: String::new(),
+                    fill: 56,
+                    mark: None,
+                    stale: false,
+                }]),
+                icons: Vec::new(),
+            }),
+            ..neighbour(0, cells)
+        };
+        let views = [weather_view(3), meters(3), meters(3)];
+        let layout = side_layout(&views);
+        let mut flags: Vec<Rect> = layout.flags.iter().map(|f| f.1).collect();
+        flags.sort_by(|a, b| a.top.total_cmp(&b.top));
+        assert_eq!(flags.len(), 3);
+        assert!(flags.windows(2).all(|pair| pair[0].bottom < pair[1].top));
+        assert!(flags[2].bottom < layout.tray[0].top);
+        let scene = weather_scene(Edge::Left, 120.0, 1.0, &views);
+        assert_eq!(scene.labels.iter().filter(|l| l.text == "RAM").count(), 2);
+        // Alone in its row the panel is the row.
+        let alone = side_layout(&[meters(1)]);
+        assert!(alone.flags.is_empty());
+        let height = alone.tray[0].bottom - alone.tray[0].top;
+        assert_eq!(height, widget::STACKED_THICK);
+        // A pole wide enough for the panel still leaves it to the flag.
+        let wide = weather_scene(Edge::Left, 260.0, 1.0, &[meters(2), neighbour(0, 2)]);
+        assert_eq!(wide.labels.iter().filter(|l| l.text == "RAM").count(), 1);
+    }
+
+    #[test]
+    fn wide_icons_stay_in_their_narrow_cells() {
+        let wide = WidgetView {
+            icon_aspect: 4.0,
+            icon_size: 26.0,
+            label: String::new(),
+            ..neighbour(0, 3)
+        };
+        let views = vec![wide; 3];
+        let cells = side_layout(&views).tray;
+        let scene = weather_scene(Edge::Left, 120.0, 1.0, &views);
+        assert_eq!(scene.icons.len(), 3);
+        for (icon, cell) in scene.icons.iter().zip(cells) {
+            assert!(icon.rect.left >= cell.left && icon.rect.right <= cell.right);
+        }
     }
 
     #[test]

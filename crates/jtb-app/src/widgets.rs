@@ -599,7 +599,11 @@ impl Widget for Memory {
             })
         });
         let vram = video.as_ref().ok().and_then(|v| v.read().ok());
-        Some(widget::memory_state(ram, vram))
+        let mut state = widget::memory_state(ram, vram);
+        if !crate::current_config().memory.expanded {
+            state.panel = None;
+        }
+        Some(state)
     }
 }
 
@@ -636,7 +640,8 @@ impl Widget for AiUsage {
     fn state(&mut self) -> Option<WidgetState> {
         /// The status lines write no more often than this.
         const EVERY: Duration = Duration::from_secs(60);
-        let path = crate::current_config().ai_usage.file;
+        let config = crate::current_config().ai_usage;
+        let path = config.file;
         let fresh = |(of, at, _): &(String, Instant, _)| *of == path && at.elapsed() < EVERY;
         if !self.read.as_ref().is_some_and(fresh) {
             let text = if path.is_empty() {
@@ -651,11 +656,15 @@ impl Widget for AiUsage {
             .duration_since(SystemTime::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
         // Whole minutes, so that the widget is drawn again only once a minute.
-        Some(usage::usage_state(
+        let mut state = usage::usage_state(
             text.as_deref().unwrap_or_default(),
             now / 60 * 60,
             text.as_ref().err().map(String::as_str),
-        ))
+        );
+        if !config.expanded {
+            state.panel = None;
+        }
+        Some(state)
     }
 }
 
@@ -981,7 +990,7 @@ fn show(
         label_width,
         start,
         panel: state.panel.clone().map(|face| PanelView {
-            icons: face.hours.iter().map(|hour| bitmap(&hour.icon)).collect(),
+            icons: hours(&face).iter().map(|hour| bitmap(&hour.icon)).collect(),
             face,
         }),
         expanded: None,
@@ -1242,7 +1251,7 @@ pub fn animation(at: usize) -> Vec<(widgeticon::Sky, bool)> {
         let Some(shown) = nth_shown(cells, at).and_then(|cell| cell.shown.as_ref()) else {
             return Vec::new();
         };
-        let hours = shown.state.panel.iter().flat_map(|panel| &panel.hours);
+        let hours = shown.state.panel.iter().flat_map(hours);
         let mut skies = Vec::new();
         for sky in shown
             .state
@@ -1274,9 +1283,17 @@ fn frame(icon: widgeticon::WidgetIcon) -> Option<Arc<Icon>> {
     moving(icon).and_then(|(sky, night)| crate::animate::frame(sky, night))
 }
 
+/// The hours of a weather panel, which have pictures; other panels have none.
+fn hours(panel: &widget::Panel) -> &[weather::PanelHour] {
+    match panel {
+        widget::Panel::Weather(face) => &face.hours,
+        widget::Panel::Meters(_) => &[],
+    }
+}
+
 /// The panel with its hours' pictures on their current frames.
 fn moving_panel(mut panel: PanelView) -> PanelView {
-    for (hour, picture) in panel.face.hours.iter().zip(&mut panel.icons) {
+    for (hour, picture) in hours(&panel.face).iter().zip(&mut panel.icons) {
         if let Some(next) = frame(hour.icon) {
             *picture = next;
         }
@@ -1484,12 +1501,15 @@ fn sample_weather() -> WidgetState {
 /// The widget `name` as a bar shows it, with made-up readings.
 pub fn sample(name: &str) -> Option<WidgetView> {
     let state = match name {
-        "ai-usage" => usage::usage_state(
-            "claude 5h 42 1009000 1000000\nclaude 7d 63 1300000 1000000\n\
-             agy 5h 15 1012000 1000000\nagy 7d 30 1200000 1000000\n",
-            1_000_000,
-            None,
-        ),
+        "ai-usage" => WidgetState {
+            panel: None,
+            ..usage::usage_state(
+                "claude 5h 42 1009000 1000000\nclaude 7d 63 1300000 1000000\n\
+                 agy 5h 15 1012000 1000000\nagy 7d 30 1200000 1000000\n",
+                1_000_000,
+                None,
+            )
+        },
         "battery" => widget::battery_state(72, widget::Power::Charging),
         containers::CLOCK => widget::clock_state(
             &crate::clock_format(),
@@ -1525,7 +1545,10 @@ pub fn sample(name: &str) -> Option<WidgetView> {
         })?,
         "language" => widget::language_state("en"),
         "media" => widget::media_state("Sample Song", "Example Band", false),
-        "memory" => widget::memory_state((9 << 30, 16 << 30), Some((3 << 30, 8 << 30))),
+        "memory" => WidgetState {
+            panel: None,
+            ..widget::memory_state((9 << 30, 16 << 30), Some((3 << 30, 8 << 30)))
+        },
         "network" => widget::network_state(&widget::Network::Wifi {
             name: "Home".into(),
             quality: 100,
