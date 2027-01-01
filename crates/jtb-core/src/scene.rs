@@ -1329,6 +1329,10 @@ pub fn build_scene_with_widgets(
             }
             continue;
         }
+        // A wide icon shrinks to a narrow cell instead of running over its neighbours.
+        let wide = view.icon_size * scale * factor * view.icon_aspect;
+        let room = cell.right - cell.left - 2.0 * widget::PAD * scale;
+        let factor = factor * (room / wide.max(1.0)).min(1.0);
         let size = view.icon_size * scale * factor;
         let icon_width = size * view.icon_aspect;
         let middle = (cell.top + cell.bottom - size) / 2.0;
@@ -2179,6 +2183,23 @@ mod tests {
         // A pole wide enough for the panel still leaves it to the flag.
         let wide = weather_scene(Edge::Left, 260.0, 1.0, &[meters(2), neighbour(0, 2)]);
         assert_eq!(wide.labels.iter().filter(|l| l.text == "RAM").count(), 1);
+    }
+
+    #[test]
+    fn wide_icons_stay_in_their_narrow_cells() {
+        let wide = WidgetView {
+            icon_aspect: 4.0,
+            icon_size: 26.0,
+            label: String::new(),
+            ..neighbour(0, 3)
+        };
+        let views = vec![wide; 3];
+        let cells = side_layout(&views).tray;
+        let scene = weather_scene(Edge::Left, 120.0, 1.0, &views);
+        assert_eq!(scene.icons.len(), 3);
+        for (icon, cell) in scene.icons.iter().zip(cells) {
+            assert!(icon.rect.left >= cell.left && icon.rect.right <= cell.right);
+        }
     }
 
     #[test]
