@@ -3,8 +3,8 @@ use std::sync::Arc;
 use crate::activity::ActivityState;
 use crate::buttons::{
     bar_layout_with_plan, bare_title_left, clock_rect_sized, close_rect, default_clock_extent,
-    icon_rect, plan_containers, plan_widgets_with_lines, row_rect, stripe_split, title_left,
-    tray_icon_rect, without_close, WidgetPlan, WidgetTier,
+    icon_rect, is_tile, plan_containers, plan_widgets_with_lines, row_rect, stripe_split,
+    tile_rows, title_left, tray_icon_rect, without_close, WidgetPlan, WidgetTier,
 };
 use crate::clock::{self, Align, Line, Time};
 use crate::config::ButtonStyle;
@@ -687,6 +687,68 @@ pub fn widget_plan(edge: Edge, width: f32, scale: f32, widgets: &[WidgetView]) -
     plan
 }
 
+/// A window as a square tile: its icon, or the start of its title when the group hides icons.
+fn draw_tile(
+    fills: &mut Vec<Fill>,
+    icons: &mut Vec<IconDraw>,
+    labels: &mut Vec<Label>,
+    rect: Rect,
+    scale: f32,
+    button: &ButtonView,
+    at: usize,
+) {
+    let marker = match (button.status_changed, button.title_changed) {
+        (true, _) => Some(Color::rgb(0.20, 0.82, 0.38)),
+        (_, true) => Some(Color::rgb(1.0, 0.35, 0.0)),
+        _ => None,
+    };
+    if let Some(color) = marker {
+        fills.push(Fill {
+            rect: Rect {
+                top: rect.bottom - 4.0 * scale,
+                ..rect
+            },
+            color,
+            round: None,
+        });
+    }
+    let opacity = if button.minimized {
+        MINIMIZED_OPACITY
+    } else {
+        1.0
+    };
+    if let Some(icon) = &button.icon {
+        let side = (16.0 * scale).min(rect.bottom - rect.top);
+        let left = (rect.left + rect.right - side) / 2.0;
+        let top = (rect.top + rect.bottom - side) / 2.0;
+        icons.push(IconDraw {
+            rect: Rect {
+                left,
+                top,
+                right: left + side,
+                bottom: top + side,
+            },
+            icon: Arc::clone(icon),
+            opacity,
+        });
+        return;
+    }
+    labels.push(Label {
+        rect,
+        text: button.title.trim_start().chars().take(2).collect(),
+        color: Color {
+            a: opacity,
+            ..Color::rgb(1.0, 1.0, 1.0)
+        },
+        align: Align::Center,
+        font_scale: 1.0,
+        scroll_x: 0.0,
+        marquee: None,
+        opacity: 1.0,
+        button: Some(at),
+    });
+}
+
 /// The Start art in `rect`: pressed, or the hot frame mixed over the normal one.
 fn draw_start(icons: &mut Vec<IconDraw>, rect: Rect, start: &StartView, frames: &[Arc<Icon>; 3]) {
     let mut draw = |frame: &Arc<Icon>, opacity: f32| {
@@ -996,7 +1058,7 @@ pub fn build_scene_with_widgets(
     let mut labels: Vec<Label> = clock_labels(clock_box, clock, 1.0).collect();
     let plan = widget_plan(edge, width, scale, widgets);
     let mut panels = Vec::new();
-    let layout = bar_layout_with_plan(
+    let mut layout = bar_layout_with_plan(
         edge,
         width,
         height,
@@ -1008,6 +1070,9 @@ pub fn build_scene_with_widgets(
         clock_extent,
         style.gap(),
     );
+    let children: Vec<bool> = buttons.iter().map(|b| b.child).collect();
+    let fixed = usize::from(start_art_size(buttons).is_some());
+    tile_rows(edge, &mut layout.rows, &children, fixed, scale, style.gap());
     for (cell, view) in layout.tray.iter().zip(tray) {
         if view.hovered {
             fills.push(Fill {
@@ -1630,6 +1695,17 @@ pub fn build_scene_with_widgets(
                 color: DROP_LINE,
                 round: None,
             });
+        }
+        if is_tile(edge, rect, scale) {
+            draw_tile(&mut fills, &mut icons, &mut labels, rect, scale, button, i);
+            for fill in &mut fills[first_fill..] {
+                fill.round = Some(Round {
+                    bounds: rect,
+                    radius: BUTTON_RADIUS * scale,
+                    face: None,
+                });
+            }
+            continue;
         }
         let close = (button.closable && button.close_slide > 0.0)
             .then(|| close_rect(edge, rect, button.close_slide));

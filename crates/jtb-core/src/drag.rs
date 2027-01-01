@@ -127,6 +127,15 @@ impl DragSprings {
             ),
             None => (0..0, 0.0, false),
         };
+        // Sliding along the bar means nothing inside a grid of tiles.
+        let from = from.filter(|&at| {
+            edge.is_horizontal()
+                || rows
+                    .iter()
+                    .filter(|r| Some(r.top) == rows.get(at).map(|a| a.top))
+                    .count()
+                    < 2
+        });
         let target_unit = target.map(|to| unit_range(views, to));
         for (i, slot) in self.slots.iter_mut().enumerate() {
             let next_target = match (from, &target_unit, link_drag) {

@@ -2,7 +2,8 @@ use std::cell::{Cell, RefCell};
 use std::ops::Range;
 
 use jtb_core::buttons::{
-    bar_layout_with_plan, close_rect, hit_test, row_rect, tray_icon_rect, BarLayout,
+    bar_layout_with_plan, close_rect, hit_test, is_tile, row_rect, tile_rows, tray_icon_rect,
+    BarLayout,
 };
 use jtb_core::config::{
     Appearance, BarConfig, Button, ButtonStyle, Config, GlassKind, RendererKind, TitleScroll,
@@ -1524,7 +1525,7 @@ fn layout_for(hwnd: HWND, bar: AppBar, count: usize) -> BarLayout {
     let widgets = crate::widget_views(index, tray.len(), None);
     let plan = widget_plan(bar.edge(), width as f32, scale, &widgets);
     let clock_extent = crate::fixed_clock_extent(bar.edge().is_horizontal());
-    bar_layout_with_plan(
+    let mut layout = bar_layout_with_plan(
         bar.edge(),
         width as f32,
         height as f32,
@@ -1535,7 +1536,12 @@ fn layout_for(hwnd: HWND, bar: AppBar, count: usize) -> BarLayout {
         &plan,
         clock_extent,
         button_style(hwnd).gap(),
-    )
+    );
+    let children: Vec<bool> = views.iter().map(|v| v.child).collect();
+    let fixed = usize::from(start_art_size(&views).is_some());
+    let gap = button_style(hwnd).gap();
+    tile_rows(bar.edge(), &mut layout.rows, &children, fixed, scale, gap);
+    layout
 }
 
 fn clock_anchor(hwnd: HWND, bar: AppBar) -> Option<jtb_win::flyout::Anchor> {
@@ -2175,6 +2181,16 @@ fn drop_preview(hwnd: HWND) {
     jtb_win::preview::hide();
 }
 
+fn row_is_tile(hwnd: HWND, row: usize) -> bool {
+    let Some(bar) = BARS.with_borrow(|bars| bars.iter().find(|b| b.hwnd == hwnd).map(|b| b.bar))
+    else {
+        return false;
+    };
+    let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
+    let rect = layout_of(hwnd, bar).rows.get(row).copied();
+    rect.is_some_and(|rect| is_tile(bar.edge(), rect, scale))
+}
+
 /// Moves the hover highlight, and asks for `WM_MOUSELEAVE` once per entry into the window.
 fn hover_to(hwnd: HWND, hover: Option<usize>, tray: Option<usize>) -> Option<usize> {
     let moved = BARS.with_borrow(|bars| {
@@ -2182,7 +2198,8 @@ fn hover_to(hwnd: HWND, hover: Option<usize>, tray: Option<usize>) -> Option<usi
             .find(|b| b.hwnd == hwnd)
             .is_some_and(|b| b.hover != hover)
     });
-    let closable = moved.then(|| hover.is_some_and(|i| row_is_closable(hwnd, i)));
+    let closable =
+        moved.then(|| hover.is_some_and(|i| row_is_closable(hwnd, i) && !row_is_tile(hwnd, i)));
     let was = BARS.with_borrow(|bars| bars.iter().find(|b| b.hwnd == hwnd)?.tray_hover);
     let widget_changed =
         was.is_some_and(crate::is_start_cell) != tray.is_some_and(crate::is_start_cell);
