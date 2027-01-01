@@ -119,7 +119,7 @@ impl Gradient {
 
     fn fade(mut self, opacity: f32) -> Gradient {
         for (_, color) in &mut self.stops {
-            color.a *= opacity;
+            color.a = (color.a * opacity).min(1.0);
         }
         self
     }
@@ -153,6 +153,14 @@ impl Face {
     /// Whether it is drawn instead of the built-in face and edges.
     pub fn replaces(&self) -> bool {
         self.background.is_some() || self.border.is_some() || self.inner.is_some()
+    }
+
+    /// Makes all it draws fainter, or brighter up to opaque.
+    pub fn fade(&mut self, opacity: f32) {
+        self.background = self.background.map(|g| g.fade(opacity));
+        for border in [&mut self.border, &mut self.inner].into_iter().flatten() {
+            border.color.a = (border.color.a * opacity).min(1.0);
+        }
     }
 }
 

@@ -345,6 +345,10 @@ pub fn ripple_spread(scene: &mut Scene, buttons: &[Rect], count: usize, elapsed:
             fill.rect = grow(fill.rect, button, by);
             if let Some(round) = fill.round.as_mut() {
                 round.bounds = grow(round.bounds, button, by);
+                // A theme draws its face in its own colors, not the fill's.
+                if let Some(face) = round.face.as_mut() {
+                    face.fade(background * flash);
+                }
             }
         }
         for draw in scene.icons.iter_mut().filter(|d| contains(button, d.rect)) {
@@ -419,6 +423,30 @@ mod tests {
         assert!(s.fills[1].color.a > 0.0);
         assert_eq!(s.fills[2].color.a, 0.0);
         assert!(s.hot.is_none());
+    }
+
+    #[test]
+    fn a_themed_face_goes_with_its_button() {
+        let (mut s, buttons) = scene();
+        let border = crate::theme::Border {
+            width: 1.0,
+            color: Color::rgb(0.0, 0.0, 0.0),
+        };
+        for fill in &mut s.fills {
+            if let Some(round) = fill.round.as_mut() {
+                round.face = Some(crate::theme::Face {
+                    border: Some(border),
+                    ..Default::default()
+                });
+            }
+        }
+        ripple_over(&mut s, &buttons[1..], 0.0, 1.0);
+        let alpha = |at: usize| {
+            let face = s.fills[at].round.and_then(|r| r.face);
+            face.and_then(|f| f.border).map(|b| b.color.a)
+        };
+        assert_eq!(alpha(2), Some(0.0));
+        assert_eq!(alpha(1), Some(1.0));
     }
 
     #[test]
