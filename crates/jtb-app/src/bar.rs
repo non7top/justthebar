@@ -1018,7 +1018,22 @@ pub fn local_time() -> jtb_core::clock::Time {
     }
 }
 
+/// Logs the first repaints that took long enough to make the pointer feel slow.
+fn note_slow_paint(build: std::time::Duration, draw: std::time::Duration) {
+    const SEEN: std::time::Duration = std::time::Duration::from_millis(8);
+    const MOST: u32 = 40;
+    thread_local! {
+        static SAID: Cell<u32> = const { Cell::new(0) };
+    }
+    if build + draw >= SEEN && SAID.get() < MOST {
+        SAID.set(SAID.get() + 1);
+        let (build, draw) = (build.as_millis(), draw.as_millis());
+        log(&format!("slow: paint: build {build} ms, draw {draw} ms"));
+    }
+}
+
 fn paint(hwnd: HWND, bar: AppBar) {
+    let began = std::time::Instant::now();
     let (width, height) = client_size(hwnd);
     let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
     let clock_extent = crate::fixed_clock_extent(bar.edge().is_horizontal());
@@ -1334,7 +1349,10 @@ fn paint(hwnd: HWND, bar: AppBar) {
                 None
             }
         });
-        r.draw(&scene)
+        let built = began.elapsed();
+        let drawn = r.draw(&scene);
+        note_slow_paint(built, began.elapsed() - built);
+        drawn
     });
     match timer_edge {
         Some(true) => unsafe {

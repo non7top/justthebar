@@ -1,3 +1,4 @@
+use jtb_core::damage::{Damage, Tracker};
 use jtb_core::scene::Round;
 use jtb_core::theme::{Face, Gradient};
 use std::collections::HashMap;
@@ -19,7 +20,7 @@ use windows::Win32::Graphics::Direct2D::{
     D2D1_BITMAP_PROPERTIES, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_DRAW_TEXT_OPTIONS_NONE,
     D2D1_EXTEND_MODE_CLAMP, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_GAMMA_2_2,
     D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_LAYER_PARAMETERS,
-    D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_PRESENT_OPTIONS_NONE,
+    D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_PRESENT_OPTIONS_RETAIN_CONTENTS,
     D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES, D2D1_RENDER_TARGET_PROPERTIES, D2D1_ROUNDED_RECT,
     D2D1_TEXT_ANTIALIAS_MODE_DEFAULT, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
 };
@@ -504,7 +505,13 @@ impl ScenePainter {
         Ok(())
     }
 
-    pub(crate) fn draw_onto(&mut self, target: &ID2D1RenderTarget, scene: &Scene) -> Result<()> {
+    /// Draws the part `damage` of `scene`; the rest stays as the target has it.
+    pub(crate) fn draw_onto(
+        &mut self,
+        target: &ID2D1RenderTarget,
+        scene: &Scene,
+        damage: Damage,
+    ) -> Result<()> {
         self.sync_bitmaps(target, scene)?;
         unsafe {
             target.BeginDraw();
@@ -514,23 +521,32 @@ impl ScenePainter {
             } else {
                 D2D1_TEXT_ANTIALIAS_MODE_DEFAULT
             });
+            if let Damage::Area(area) = damage {
+                target.PushAxisAlignedClip(&rect(area), D2D1_ANTIALIAS_MODE_ALIASED);
+            }
+            // Clears the clipped area only.
             target.Clear(Some(&color(scene.background)));
-            self.paint(target, scene)?;
+            let mut painted = self.paint(target, scene, damage);
             for (clip, pane) in &scene.panes {
                 target.PushAxisAlignedClip(&rect(*clip), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-                let painted = self.paint(target, pane);
+                painted = painted.and(self.paint(target, pane, damage));
                 target.PopAxisAlignedClip();
-                painted?;
             }
-            target.EndDraw(None, None)
+            if let Damage::Area(_) = damage {
+                target.PopAxisAlignedClip();
+            }
+            painted.and(target.EndDraw(None, None))
         }
     }
 
     /// Everything of `scene` but its background and panes.
-    fn paint(&mut self, target: &ID2D1RenderTarget, scene: &Scene) -> Result<()> {
+    fn paint(&mut self, target: &ID2D1RenderTarget, scene: &Scene, damage: Damage) -> Result<()> {
         let ss = self.supersample;
         unsafe {
             for (index, fill) in scene.fills.iter().enumerate() {
+                if !damage.reaches(fill.rect) {
+                    continue;
+                }
                 let face = fill.round.and_then(|r| r.face.filter(|f| f.replaces()));
                 let brush = target.CreateSolidColorBrush(&color(fill.color), None)?;
                 match fill.round {
@@ -569,7 +585,7 @@ impl ScenePainter {
                     draw_hot_track(target, &hot)?;
                 }
             }
-            for stroke in &scene.strokes {
+            for stroke in scene.strokes.iter().filter(|s| damage.reaches(s.rect)) {
                 let half = stroke.width / 2.0;
                 let shape = D2D1_ROUNDED_RECT {
                     rect: D2D_RECT_F {
@@ -584,7 +600,7 @@ impl ScenePainter {
                 let brush = target.CreateSolidColorBrush(&color(stroke.color), None)?;
                 target.DrawRoundedRectangle(&shape, &brush, stroke.width, None);
             }
-            for draw in &scene.icons {
+            for draw in scene.icons.iter().filter(|i| damage.reaches(i.rect)) {
                 if let Some(bitmap) = self.bitmaps.get(&bitmap_key(draw, ss)) {
                     target.DrawBitmap(
                         bitmap,
@@ -595,12 +611,12 @@ impl ScenePainter {
                     );
                 }
             }
-            for shade in &scene.shades {
+            for shade in scene.shades.iter().filter(|s| damage.reaches(s.rect)) {
                 let brush = target.CreateSolidColorBrush(&color(shade.color), None)?;
                 target.FillRectangle(&rect(shade.rect), &brush);
             }
             for label in &scene.labels {
-                if label.opacity <= 0.0 {
+                if label.opacity <= 0.0 || !damage.reaches(label.rect) {
                     continue;
                 }
                 let faded = label.opacity < 1.0;
@@ -695,6 +711,8 @@ impl ScenePainter {
 pub struct D2dRenderer {
     target: ID2D1HwndRenderTarget,
     painter: ScenePainter,
+    size: (u32, u32),
+    tracker: Tracker,
 }
 
 impl D2dRenderer {
@@ -714,7 +732,7 @@ impl D2dRenderer {
                 &D2D1_HWND_RENDER_TARGET_PROPERTIES {
                     hwnd,
                     pixelSize: D2D_SIZE_U { width, height },
-                    presentOptions: D2D1_PRESENT_OPTIONS_NONE,
+                    presentOptions: D2D1_PRESENT_OPTIONS_RETAIN_CONTENTS,
                 },
             )?;
             // Scene coordinates are physical pixels, so make one DIP equal one pixel.
@@ -722,6 +740,8 @@ impl D2dRenderer {
             Ok(D2dRenderer {
                 target,
                 painter: ScenePainter::new(1.0)?,
+                size: (width, height),
+                tracker: Tracker::new(1),
             })
         }
     }
@@ -729,6 +749,11 @@ impl D2dRenderer {
 
 impl Renderer for D2dRenderer {
     fn resize(&mut self, width: u32, height: u32) -> Result<()> {
+        if self.size == (width, height) {
+            return Ok(());
+        }
+        self.size = (width, height);
+        self.tracker.reset();
         unsafe { self.target.Resize(&D2D_SIZE_U { width, height }) }
     }
 
@@ -737,6 +762,14 @@ impl Renderer for D2dRenderer {
     }
 
     fn draw(&mut self, scene: &Scene) -> Result<()> {
-        self.painter.draw_onto(&self.target, scene)
+        let damage = self.tracker.next(scene);
+        if damage == Damage::None {
+            return Ok(());
+        }
+        let drawn = self.painter.draw_onto(&self.target, scene, damage);
+        if drawn.is_err() {
+            self.tracker.reset();
+        }
+        drawn
     }
 }
