@@ -905,11 +905,13 @@ pub fn stripe_split(edge: Edge, button: Rect, scale: f32) -> (Rect, Rect) {
 const MIN_ROW: f32 = 22.0;
 /// The side of a tile.
 const TILE: f32 = 26.0;
-/// Nothing narrower than this on a side bar is a whole row.
-const TILE_MAX: f32 = 40.0;
 
-pub fn is_tile(edge: Edge, rect: Rect, scale: f32) -> bool {
-    !edge.is_horizontal() && rect.right - rect.left < TILE_MAX * scale
+/// Whether button `at` is a tile: on a side bar only tiles share a line.
+pub fn is_tile(edge: Edge, rows: &[Rect], at: usize) -> bool {
+    !edge.is_horizontal()
+        && rows
+            .get(at)
+            .is_some_and(|row| rows.iter().filter(|r| r.top == row.top).count() > 1)
 }
 
 /// When the rows of a side bar are too thin to read, turns the windows of the largest groups into
@@ -947,6 +949,10 @@ pub fn tile_rows(
         }
     }
     groups.sort_by_key(|&(_, len)| std::cmp::Reverse(len));
+    // Fewer than three across could leave a tile alone on its line.
+    if columns < 3 {
+        return;
+    }
     let mut tiled: Vec<(usize, usize)> = Vec::new();
     let mut single = rows.len() - first;
     let mut lines = 0;
@@ -978,18 +984,23 @@ pub fn tile_rows(
     let mut at = first;
     while at < rows.len() {
         if let Some(&(_, len)) = tiled.iter().find(|g| g.0 == at) {
-            for (i, rect) in rows[at..at + len].iter_mut().enumerate() {
-                let x = left + (i % columns) as f32 * (tile + gap);
-                let line = y + (i / columns) as f32 * (high + gap);
-                *rect = Rect {
-                    left: x,
-                    top: line,
-                    right: x + tile,
-                    bottom: line + high,
-                };
+            // Lines as equal as the count allows, each stretched to the full width.
+            let count = len.div_ceil(columns);
+            for line in 0..count {
+                let here = len / count + usize::from(line < len % count);
+                let wide = (right - left - gap * (here - 1) as f32) / here as f32;
+                for (i, rect) in rows[at..at + here].iter_mut().enumerate() {
+                    let x = left + i as f32 * (wide + gap);
+                    *rect = Rect {
+                        left: x,
+                        top: y,
+                        right: x + wide,
+                        bottom: y + high,
+                    };
+                }
+                y += high + gap;
+                at += here;
             }
-            y += len.div_ceil(columns) as f32 * (high + gap);
-            at += len;
         } else {
             rows[at] = Rect {
                 left,
@@ -1005,7 +1016,7 @@ pub fn tile_rows(
 
 /// A task button as drawn: a window under a group header is indented on side bars.
 pub fn row_rect(edge: Edge, rect: Rect, child: bool, scale: f32) -> Rect {
-    if child && !edge.is_horizontal() && !is_tile(edge, rect, scale) {
+    if child && !edge.is_horizontal() {
         Rect {
             left: rect.left + CHILD_INDENT * scale,
             ..rect
@@ -1078,14 +1089,17 @@ mod tests {
         let (mut rows, child) = grouped(300.0, 20);
         assert!(rows[0].bottom - rows[0].top < MIN_ROW);
         tile_rows(Edge::Right, &mut rows, &child, 0, 1.0, 1.0);
-        let tiles = rows[1..21].iter().all(|r| is_tile(Edge::Right, *r, 1.0));
-        assert!(tiles && !is_tile(Edge::Right, rows[0], 1.0));
-        // Seven fit across, and the rows after the grid are thick again.
+        assert!((1..21).all(|at| is_tile(Edge::Right, &rows, at)));
+        assert!(!is_tile(Edge::Right, &rows, 0));
+        // Seven fit across: three lines of 7, 7 and 6, each filling the width.
         assert_eq!(rows[1].top, rows[7].top);
         assert!(rows[8].top > rows[1].top);
+        assert!(rows[20].right - rows[20].left > rows[1].right - rows[1].left);
+        for last in [7, 14, 20] {
+            assert!((rows[last].right - rows[0].right).abs() < 0.01);
+        }
         assert!(rows[22].bottom - rows[22].top >= MIN_ROW);
         assert!(rows[21].top >= rows[20].bottom);
-        assert_eq!(row_rect(Edge::Right, rows[1], true, 1.0), rows[1]);
     }
 
     #[test]

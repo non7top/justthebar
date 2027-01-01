@@ -1073,6 +1073,9 @@ pub fn build_scene_with_widgets(
     let children: Vec<bool> = buttons.iter().map(|b| b.child).collect();
     let fixed = usize::from(start_art_size(buttons).is_some());
     tile_rows(edge, &mut layout.rows, &children, fixed, scale, style.gap());
+    let tiled: Vec<bool> = (0..layout.rows.len())
+        .map(|at| is_tile(edge, &layout.rows, at))
+        .collect();
     for (cell, view) in layout.tray.iter().zip(tray) {
         if view.hovered {
             fills.push(Fill {
@@ -1529,11 +1532,11 @@ pub fn build_scene_with_widgets(
     // lifted shadows before any lifted button fill so a dragged group shares a clean shadow.
     order.sort_by_key(|(_, _, button)| button.lifted);
     let pad = 3.0 * scale;
-    for (_, rect, button) in order
+    for (i, rect, button) in order
         .iter()
         .filter(|(_, _, b)| b.lifted && b.start.is_none())
     {
-        let base_rect = row_rect(edge, *rect, button.child, scale);
+        let base_rect = row_rect(edge, *rect, button.child && !tiled[*i], scale);
         let mut shadow = Fill {
             rect: Rect {
                 left: base_rect.left + button.offset_x - pad,
@@ -1562,7 +1565,7 @@ pub fn build_scene_with_widgets(
             draw_start(&mut icons, rect, start, frames);
             continue;
         }
-        let base_rect = row_rect(edge, rect, button.child, scale);
+        let base_rect = row_rect(edge, rect, button.child && !tiled[i], scale);
         let rect = Rect {
             left: base_rect.left + button.offset_x,
             top: base_rect.top + button.offset_y,
@@ -1696,7 +1699,7 @@ pub fn build_scene_with_widgets(
                 round: None,
             });
         }
-        if is_tile(edge, rect, scale) {
+        if tiled[i] {
             draw_tile(&mut fills, &mut icons, &mut labels, rect, scale, button, i);
             for fill in &mut fills[first_fill..] {
                 fill.round = Some(Round {

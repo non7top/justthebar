@@ -1,6 +1,6 @@
 //! A theme file: a small subset of CSS. [`SCHEMA`] lists all that is understood.
 
-use crate::buttons::row_rect;
+use crate::buttons::{is_tile, row_rect};
 use crate::scene::{ButtonView, Color, Drag, Rect, Scene, DRAGGED_OPACITY, PANEL_HOVERED};
 use crate::Edge;
 
@@ -516,7 +516,7 @@ impl Scene {
             if style == Style::default() {
                 continue;
             }
-            let base = row_rect(edge, *row, view.child, scale);
+            let base = row_rect(edge, *row, view.child && !is_tile(edge, rows, i), scale);
             let rect = Rect {
                 left: base.left + view.offset_x,
                 top: base.top + view.offset_y,

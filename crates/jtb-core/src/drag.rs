@@ -1,4 +1,5 @@
 //! Springs that move buttons out of the way of a dragged one.
+use crate::buttons::is_tile;
 use crate::scene::{ButtonView, Rect};
 use crate::Edge;
 
@@ -128,14 +129,7 @@ impl DragSprings {
             None => (0..0, 0.0, false),
         };
         // Sliding along the bar means nothing inside a grid of tiles.
-        let from = from.filter(|&at| {
-            edge.is_horizontal()
-                || rows
-                    .iter()
-                    .filter(|r| Some(r.top) == rows.get(at).map(|a| a.top))
-                    .count()
-                    < 2
-        });
+        let from = from.filter(|&at| !is_tile(edge, rows, at));
         let target_unit = target.map(|to| unit_range(views, to));
         for (i, slot) in self.slots.iter_mut().enumerate() {
             let next_target = match (from, &target_unit, link_drag) {

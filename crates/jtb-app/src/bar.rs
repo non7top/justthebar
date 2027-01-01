@@ -1222,7 +1222,11 @@ fn paint(hwnd: HWND, bar: AppBar) {
         let bounds: Vec<_> = views
             .iter()
             .zip(&row_rects)
-            .map(|(view, row)| row_rect(bar.edge(), *row, view.child, scale))
+            .enumerate()
+            .map(|(i, (view, row))| {
+                let child = view.child && !is_tile(bar.edge(), &row_rects, i);
+                row_rect(bar.edge(), *row, child, scale)
+            })
             .collect();
         jtb_core::intro::ripple(&mut scene, &bounds, elapsed, scale);
     }
@@ -1236,7 +1240,11 @@ fn paint(hwnd: HWND, bar: AppBar) {
         let from: Vec<_> = views
             .iter()
             .zip(&row_rects)
-            .map(|(view, row)| row_rect(bar.edge(), *row, view.child, scale))
+            .enumerate()
+            .map(|(i, (view, row))| {
+                let child = view.child && !is_tile(bar.edge(), &row_rects, i);
+                row_rect(bar.edge(), *row, child, scale)
+            })
             .collect();
         for (children, motion) in &moving {
             let Some(bounds) = from.get(children.clone()) else {
@@ -2020,10 +2028,12 @@ fn close_hit(hwnd: HWND, bar: AppBar, lparam: LPARAM) -> Option<usize> {
         return None;
     }
     let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
-    let rect = *layout_of(hwnd, bar).rows.get(row)?;
+    let rows = layout_of(hwnd, bar).rows;
+    let rect = *rows.get(row)?;
     let child = crate::bar_views(bar_ref(hwnd))
         .get(row)
-        .is_some_and(|view| view.child);
+        .is_some_and(|view| view.child)
+        && !is_tile(bar.edge(), &rows, row);
     let close = close_rect(bar.edge(), row_rect(bar.edge(), rect, child, scale), slide);
     let (x, y) = point_of(lparam);
     let (x, y) = (x as f32, y as f32);
@@ -2186,9 +2196,7 @@ fn row_is_tile(hwnd: HWND, row: usize) -> bool {
     else {
         return false;
     };
-    let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
-    let rect = layout_of(hwnd, bar).rows.get(row).copied();
-    rect.is_some_and(|rect| is_tile(bar.edge(), rect, scale))
+    is_tile(bar.edge(), &layout_of(hwnd, bar).rows, row)
 }
 
 /// Moves the hover highlight, and asks for `WM_MOUSELEAVE` once per entry into the window.
