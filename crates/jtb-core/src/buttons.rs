@@ -916,6 +916,15 @@ pub fn is_tile(edge: Edge, rows: &[Rect], at: usize) -> bool {
             .is_some_and(|row| rows.iter().filter(|r| r.top == row.top).count() > 1)
 }
 
+/// A header is two tiles wide, unless that would take another line.
+fn header_places(windows: usize, columns: usize) -> usize {
+    if (windows + 2).div_ceil(columns) == (windows + 1).div_ceil(columns) {
+        2
+    } else {
+        1
+    }
+}
+
 /// When the rows of a side bar are too thin to read, turns the windows of the largest groups into
 /// rows of square tiles, until the other rows are thick enough. `child` says which buttons are
 /// windows under a group header, `first` how many at the start are left alone.
@@ -967,11 +976,15 @@ pub fn tile_rows(
         if thick(single, lines) >= min {
             break;
         }
-        // A grid no shorter than the rows saves nothing.
-        if len > len.div_ceil(columns) {
-            tiled.push((start, len));
-            single -= len;
-            lines += len.div_ceil(columns);
+        // The header heads the grid.
+        let header = usize::from(start > first && !child[start - 1]);
+        let slots = len + header * header_places(len, columns);
+        let count = slots.div_ceil(columns);
+        // A grid no shorter than the rows saves nothing, and the header must not be alone.
+        if len + header > count && (header == 0 || slots.div_ceil(count) > 2) {
+            tiled.push((start - header, len + header));
+            single -= len + header;
+            lines += count;
         }
     }
     let mut each = thick(single, lines).min(BUTTON_VERTICAL_LONG * scale);
@@ -988,21 +1001,28 @@ pub fn tile_rows(
     while at < rows.len() {
         if let Some(&(_, len)) = tiled.iter().find(|g| g.0 == at) {
             // Lines as equal as the count allows, each stretched to the full width.
-            let count = len.div_ceil(columns);
+            let header = usize::from(!child[at]);
+            let places = header_places(len - header, columns);
+            let slots = len + header * (places - 1);
+            let count = slots.div_ceil(columns);
             for line in 0..count {
-                let here = len / count + usize::from(line < len % count);
-                let wide = (right - left - across * (here - 1) as f32) / here as f32;
-                for (i, rect) in rows[at..at + here].iter_mut().enumerate() {
-                    let x = left + i as f32 * (wide + across);
+                let here = slots / count + usize::from(line < slots % count);
+                let wider = if line == 0 { header * (places - 1) } else { 0 };
+                let items = here - wider;
+                let unit = (right - left - across * (items - 1) as f32) / here as f32;
+                let mut x = left;
+                for (i, rect) in rows[at..at + items].iter_mut().enumerate() {
+                    let wide = if i < wider { 2.0 * unit } else { unit };
                     *rect = Rect {
                         left: x,
                         top: y,
                         right: x + wide,
                         bottom: y + high,
                     };
+                    x += wide + across;
                 }
                 y += high + gap;
-                at += here;
+                at += items;
             }
         } else {
             rows[at] = Rect {
@@ -1092,17 +1112,24 @@ mod tests {
         let (mut rows, child) = grouped(300.0, 20);
         assert!(rows[0].bottom - rows[0].top < MIN_ROW);
         tile_rows(Edge::Right, &mut rows, &child, 0, 1.0, 1.0);
-        assert!((1..21).all(|at| is_tile(Edge::Right, &rows, at)));
-        assert!(!is_tile(Edge::Right, &rows, 0));
-        // Seven fit across: three lines of 7, 7 and 6, each filling the width.
-        assert_eq!(rows[1].top, rows[7].top);
-        assert!(rows[8].top > rows[1].top);
-        assert!(rows[20].right - rows[20].left > rows[1].right - rows[1].left);
-        for last in [7, 14, 20] {
-            assert!((rows[last].right - rows[0].right).abs() < 0.01);
+        assert!((0..21).all(|at| is_tile(Edge::Right, &rows, at)));
+        // Seven fit across: the header and 20 windows fill three lines, so it is one tile wide.
+        assert_eq!(rows[0].top, rows[6].top);
+        assert!(rows[7].top > rows[0].top);
+        assert!((rows[0].right - rows[0].left - (rows[1].right - rows[1].left)).abs() < 0.01);
+        for last in [6, 13, 20] {
+            assert!((rows[last].right - rows[22].right).abs() < 0.01);
         }
         assert!(rows[22].bottom - rows[22].top >= MIN_ROW);
         assert!(rows[21].top >= rows[20].bottom);
+    }
+
+    #[test]
+    fn a_header_with_room_to_spare_is_two_tiles_wide() {
+        let (mut rows, child) = grouped(90.0, 3);
+        tile_rows(Edge::Right, &mut rows, &child, 0, 1.0, 1.0);
+        assert_eq!(rows[0].top, rows[3].top);
+        assert!(rows[0].right - rows[0].left > 1.9 * (rows[1].right - rows[1].left));
     }
 
     #[test]

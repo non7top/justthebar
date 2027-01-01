@@ -687,7 +687,9 @@ pub fn widget_plan(edge: Edge, width: f32, scale: f32, widgets: &[WidgetView]) -
     plan
 }
 
-/// A window as a square tile: its icon, or the start of its title when the group hides icons.
+/// A window as a tile: its icon, or the start of its title when the group hides icons. The tile of
+/// a group header has the group's icon and how many `windows` it holds.
+#[allow(clippy::too_many_arguments)]
 fn draw_tile(
     fills: &mut Vec<Fill>,
     icons: &mut Vec<IconDraw>,
@@ -696,6 +698,7 @@ fn draw_tile(
     scale: f32,
     button: &ButtonView,
     at: usize,
+    windows: Option<usize>,
 ) {
     let marker = match (button.status_changed, button.title_changed) {
         (true, _) => Some(Color::rgb(0.20, 0.82, 0.38)),
@@ -717,9 +720,27 @@ fn draw_tile(
     } else {
         1.0
     };
+    let text = |rect: Rect, text: String| Label {
+        rect,
+        text,
+        color: Color {
+            a: opacity,
+            ..Color::rgb(1.0, 1.0, 1.0)
+        },
+        align: Align::Center,
+        font_scale: 1.0,
+        scroll_x: 0.0,
+        marquee: None,
+        opacity: 1.0,
+        button: Some(at),
+    };
     if let Some(icon) = &button.icon {
         let side = (16.0 * scale).min(rect.bottom - rect.top);
-        let left = (rect.left + rect.right - side) / 2.0;
+        let middle = match windows {
+            Some(_) => rect.left + (rect.right - rect.left) * 0.3,
+            None => (rect.left + rect.right) / 2.0,
+        };
+        let left = middle - side / 2.0;
         let top = (rect.top + rect.bottom - side) / 2.0;
         icons.push(IconDraw {
             rect: Rect {
@@ -731,22 +752,20 @@ fn draw_tile(
             icon: Arc::clone(icon),
             opacity,
         });
+        if let Some(windows) = windows {
+            let rest = Rect {
+                left: left + side,
+                ..rect
+            };
+            labels.push(text(rest, windows.to_string()));
+        }
         return;
     }
-    labels.push(Label {
-        rect,
-        text: button.title.trim_start().chars().take(2).collect(),
-        color: Color {
-            a: opacity,
-            ..Color::rgb(1.0, 1.0, 1.0)
-        },
-        align: Align::Center,
-        font_scale: 1.0,
-        scroll_x: 0.0,
-        marquee: None,
-        opacity: 1.0,
-        button: Some(at),
-    });
+    let shown = match windows {
+        Some(windows) => windows.to_string(),
+        None => button.title.trim_start().chars().take(2).collect(),
+    };
+    labels.push(text(rect, shown));
 }
 
 /// The Start art in `rect`: pressed, or the hot frame mixed over the normal one.
@@ -1073,6 +1092,7 @@ pub fn build_scene_with_widgets(
     let children: Vec<bool> = buttons.iter().map(|b| b.child).collect();
     let fixed = usize::from(start_art_size(buttons).is_some());
     tile_rows(edge, &mut layout.rows, &children, fixed, scale, style.gap());
+    let layout_width: Vec<f32> = layout.rows.iter().map(|r| r.right - r.left).collect();
     let tiled: Vec<bool> = (0..layout.rows.len())
         .map(|at| is_tile(edge, &layout.rows, at))
         .collect();
@@ -1700,7 +1720,20 @@ pub fn build_scene_with_widgets(
             });
         }
         if tiled[i] {
-            draw_tile(&mut fills, &mut icons, &mut labels, rect, scale, button, i);
+            // Only a header two tiles wide has room for the count.
+            let width = |at: usize| layout_width.get(at).copied().unwrap_or_default();
+            let windows = (button.header && width(i) > 1.5 * width(i + 1))
+                .then(|| buttons[i + 1..].iter().take_while(|b| b.child).count());
+            draw_tile(
+                &mut fills,
+                &mut icons,
+                &mut labels,
+                rect,
+                scale,
+                button,
+                i,
+                windows,
+            );
             for fill in &mut fills[first_fill..] {
                 fill.round = Some(Round {
                     bounds: rect,
