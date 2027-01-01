@@ -905,6 +905,8 @@ pub fn stripe_split(edge: Edge, button: Rect, scale: f32) -> (Rect, Rect) {
 const MIN_ROW: f32 = 22.0;
 /// The side of a tile.
 const TILE: f32 = 26.0;
+/// The space between the tiles of a line.
+const TILE_GAP: f32 = 1.0;
 
 /// Whether button `at` is a tile: on a side bar only tiles share a line.
 pub fn is_tile(edge: Edge, rows: &[Rect], at: usize) -> bool {
@@ -935,11 +937,12 @@ pub fn tile_rows(
         bottom,
     } = rows[first];
     let (min, tile, gap) = (MIN_ROW * scale, TILE * scale, button_gap * scale);
+    let across = TILE_GAP * scale;
     if bottom - top >= min {
         return;
     }
     let room = rows[rows.len() - 1].bottom - top;
-    let columns = (((right - left + gap) / (tile + gap)).floor() as usize).max(1);
+    let columns = (((right - left + across) / (tile + across)).floor() as usize).max(1);
     // Each group's windows, as where they start and how many there are.
     let mut groups: Vec<(usize, usize)> = Vec::new();
     for at in (first..rows.len()).filter(|&at| child[at]) {
@@ -988,9 +991,9 @@ pub fn tile_rows(
             let count = len.div_ceil(columns);
             for line in 0..count {
                 let here = len / count + usize::from(line < len % count);
-                let wide = (right - left - gap * (here - 1) as f32) / here as f32;
+                let wide = (right - left - across * (here - 1) as f32) / here as f32;
                 for (i, rect) in rows[at..at + here].iter_mut().enumerate() {
-                    let x = left + i as f32 * (wide + gap);
+                    let x = left + i as f32 * (wide + across);
                     *rect = Rect {
                         left: x,
                         top: y,
