@@ -87,7 +87,7 @@ pub struct Fill {
 pub struct Round {
     pub bounds: Rect,
     pub radius: f32,
-    /// Set on a themed button's own fill.
+    /// Set on a themed button's own fill; an empty one marks a widget's face for the theme.
     pub face: Option<Face>,
 }
 
@@ -460,7 +460,7 @@ impl Scene {
 
 /// A widget panel's face.
 const PANEL_FILL: f32 = 0.10;
-const PANEL_HOVERED: f32 = 0.17;
+pub(crate) const PANEL_HOVERED: f32 = 0.17;
 
 /// The top, bottom, left and right lines inside `rect`.
 fn edges(rect: Rect, line: f32) -> [Rect; 4] {
@@ -1060,7 +1060,7 @@ pub fn build_scene_with_widgets(
                     round: Some(Round {
                         bounds,
                         radius,
-                        face: None,
+                        face: Some(Face::default()),
                     }),
                 });
             }
@@ -1087,7 +1087,7 @@ pub fn build_scene_with_widgets(
                 round: Some(Round {
                     bounds: *cell,
                     radius,
-                    face: None,
+                    face: Some(Face::default()),
                 }),
             });
         }

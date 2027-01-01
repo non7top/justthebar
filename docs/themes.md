@@ -23,9 +23,9 @@ error is not applied, and `prybar.log` names the line. What a file leaves out lo
 ## Selectors
 
 - `bar`: the bar itself
-- `button`: every task button
+- `button`: every task button and widget face
 - `button.active`: the focused window
-- `button:hover` and `button.active:hover`: under the pointer
+- `button:hover` and `button.active:hover`: under the pointer (widgets take `button:hover`)
 - `button.flashing`: a window that asks for attention, hovered or not
 
 Several can share a rule, separated by commas. A later selector in this list overrides an earlier
@@ -54,5 +54,5 @@ the built-in bevel, so set all three for a complete look.
 - `linear-gradient()`: top to bottom only, 2 to 8 stops, positions in percent.
 - Lengths: `px` at 100% display scale, up to 100.
 
-Not supported: other selectors, widget panels, menus, the calendar, layout properties such as
+Widgets keep their own text colors. Not supported: other selectors, menus, the calendar, layout properties such as
 `margin` or `padding`.

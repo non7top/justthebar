@@ -1,7 +1,7 @@
 //! A theme file: a small subset of CSS. [`SCHEMA`] lists all that is understood.
 
 use crate::buttons::row_rect;
-use crate::scene::{ButtonView, Color, Drag, Rect, Scene, DRAGGED_OPACITY};
+use crate::scene::{ButtonView, Color, Drag, Rect, Scene, DRAGGED_OPACITY, PANEL_HOVERED};
 use crate::Edge;
 
 const MAX_STOPS: usize = 8;
@@ -448,8 +448,53 @@ fn glow(text: &str) -> Option<Glow> {
     }
 }
 
+impl Style {
+    /// The face it gives, faded to `opacity`, its lines scaled to whole pixels.
+    fn face(self, scale: f32, opacity: f32) -> Face {
+        let line = |mut b: Border| {
+            if b.width > 0.0 {
+                b.width = (b.width * scale).round().max(1.0);
+            }
+            b.color.a *= opacity;
+            b
+        };
+        Face {
+            background: self.background.map(|g| g.fade(opacity)),
+            border: self.border.map(line),
+            inner: self.inner.map(line),
+            glow: self.glow.unwrap_or_default(),
+        }
+    }
+}
+
 impl Scene {
-    /// Restyles the bar and its task buttons; `rows` are the ones the scene was built from.
+    /// Widget faces take the rules of a button and of a hovered one.
+    fn theme_widgets(&mut self, theme: &Theme, scale: f32) {
+        for fill in &mut self.fills {
+            let hovered = fill.color.a >= PANEL_HOVERED;
+            let Some(round) = fill.round.as_mut().filter(|r| r.face.is_some()) else {
+                continue;
+            };
+            let style = theme.resolve(false, false, hovered);
+            if style == Style::default() {
+                continue;
+            }
+            if let Some(radius) = style.radius {
+                let radius = radius * scale;
+                // A pole's bounds run past it to hide the corners where it meets its flag.
+                if round.bounds.top < fill.rect.top {
+                    round.bounds.top = fill.rect.top - radius;
+                }
+                if round.bounds.bottom > fill.rect.bottom {
+                    round.bounds.bottom = fill.rect.bottom + radius;
+                }
+                round.radius = radius;
+            }
+            round.face = Some(style.face(scale, 1.0));
+        }
+    }
+
+    /// Restyles the bar, its widgets and its task buttons; `rows` are the ones the scene was built from.
     pub fn apply_theme(
         &mut self,
         theme: &Theme,
@@ -461,14 +506,7 @@ impl Scene {
         if let Some(bar) = theme.bar {
             self.background = bar;
         }
-        let line = |b: Border| Border {
-            width: if b.width > 0.0 {
-                (b.width * scale).round().max(1.0)
-            } else {
-                0.0
-            },
-            ..b
-        };
+        self.theme_widgets(theme, scale);
         for (i, (view, row)) in buttons.iter().zip(rows).enumerate() {
             // A pin with nothing open has no button until the pointer is on it.
             if view.start.is_some() || (view.idle && !view.hovered) {
@@ -487,17 +525,7 @@ impl Scene {
             };
             let dragged = view.drag == Drag::Source && !view.lifted;
             let opacity = if dragged { DRAGGED_OPACITY } else { 1.0 };
-            let fade = |b: Border| {
-                let mut b = line(b);
-                b.color.a *= opacity;
-                b
-            };
-            let face = Face {
-                background: style.background.map(|g| g.fade(opacity)),
-                border: style.border.map(fade),
-                inner: style.inner.map(fade),
-                glow: style.glow.unwrap_or_default(),
-            };
+            let face = style.face(scale, opacity);
             for fill in &mut self.fills {
                 let own = fill.rect == rect;
                 let Some(round) = fill.round.as_mut().filter(|r| r.bounds == rect) else {
@@ -619,6 +647,39 @@ mod tests {
     fn the_choices_are_the_builtins_and_then_the_files() {
         let files = ["b.css", "notes.txt", "win7.css", "a.css"].map(String::from);
         assert_eq!(choices(files), ["glossy", "flat", "win7", "a", "b"]);
+    }
+
+    #[test]
+    fn a_widget_face_takes_the_button_rules() {
+        use crate::scene::{Fill, Round};
+        let bounds = Rect {
+            left: 0.0,
+            top: 0.0,
+            right: 50.0,
+            bottom: 20.0,
+        };
+        let fill = |alpha| Fill {
+            rect: bounds,
+            color: white(alpha),
+            round: Some(Round {
+                bounds,
+                radius: 4.0,
+                face: Some(Face::default()),
+            }),
+        };
+        let mut scene =
+            crate::scene::build_scene(Edge::Left, 100.0, 100.0, 1.0, white(1.0), (0, 0), &[], &[]);
+        scene.fills = vec![fill(0.10), fill(PANEL_HOVERED)];
+        let theme = Theme::parse(
+            "button { border-radius: 2px; background: #000 }\n\
+             button:hover { background: #fff }",
+        )
+        .unwrap();
+        scene.apply_theme(&theme, Edge::Left, &[], &[], 1.0);
+        let face = |i: usize| scene.fills[i].round.and_then(|r| r.face).unwrap();
+        assert_eq!(scene.fills[0].round.map(|r| r.radius), Some(2.0));
+        assert_eq!(face(0).background, background("#000"));
+        assert_eq!(face(1).background, background("#fff"));
     }
 
     #[test]
