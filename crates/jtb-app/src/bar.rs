@@ -113,6 +113,8 @@ struct BarWindow {
     /// The button the close button is on (or sliding out of), and how far it has slid in, 0 to 1.
     close_row: Option<usize>,
     close_slide: f32,
+    /// When the slide last moved.
+    close_stepped: std::time::Instant,
     /// The button the close button should be on: the hovered one, when it is a window.
     close_want: Option<usize>,
     close_hot: bool,
@@ -256,6 +258,7 @@ pub fn build(planned: Vec<Planned>, flush: bool, config: &Config) {
                 start_blend: 0.0,
                 close_row: None,
                 close_slide: 0.0,
+                close_stepped: std::time::Instant::now(),
                 close_want: None,
                 close_hot: false,
                 close_press: None,
@@ -2052,6 +2055,7 @@ fn close_step(hwnd: HWND) {
         let Some(row) = bar.close_row else {
             return true;
         };
+        bar.close_stepped = std::time::Instant::now();
         if bar.close_want == Some(row) {
             bar.close_slide = (bar.close_slide + CLOSE_STEP).min(1.0);
             bar.close_slide >= 1.0
@@ -2070,6 +2074,23 @@ fn close_step(hwnd: HWND) {
         if settled {
             let _ = KillTimer(Some(hwnd), TIMER_CLOSE_SLIDE);
         }
+    }
+}
+
+/// Steps the close button from a mouse move: every move repaints, and a pending paint holds back
+/// `WM_TIMER`, so the slide would wait until the pointer rests.
+fn close_catch_up(hwnd: HWND) {
+    let tick = std::time::Duration::from_millis(CLOSE_TICK_MS.into());
+    let due = BARS.with_borrow(|bars| {
+        bars.iter().find(|b| b.hwnd == hwnd).is_some_and(|b| {
+            let moving = b
+                .close_row
+                .is_some_and(|row| b.close_want != Some(row) || b.close_slide < 1.0);
+            moving && b.close_stepped.elapsed() >= tick
+        })
+    });
+    if due {
+        close_step(hwnd);
     }
 }
 
@@ -2517,6 +2538,7 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                         follow_preview(hwnd, bar, button);
                     }
                     follow_pointer(hwnd, button.or(tray), lparam);
+                    close_catch_up(hwnd);
                     set_close_hot(hwnd, close_hit(hwnd, bar, lparam).is_some());
                     crate::tray_hover_events(before, tray);
                     if before != tray {
