@@ -503,6 +503,23 @@ pub struct Config {
     pub activity: ActivityConfig,
 }
 
+impl Config {
+    /// Whether `new` can be applied by rebuilding the widgets, leaving the bars as they are.
+    /// Every section a click on a widget saves must be listed here.
+    pub fn differs_only_in_widgets(&self, new: &Config) -> bool {
+        let mut rest = self.clone();
+        rest.widgets.clone_from(&new.widgets);
+        rest.containers.clone_from(&new.containers);
+        rest.throne.clone_from(&new.throne);
+        rest.weather.clone_from(&new.weather);
+        rest.removed_parts.clone_from(&new.removed_parts);
+        rest.media.clone_from(&new.media);
+        rest.memory.clone_from(&new.memory);
+        rest.ai_usage.clone_from(&new.ai_usage);
+        rest == *new
+    }
+}
+
 impl Default for Config {
     fn default() -> Self {
         Config {
@@ -787,6 +804,22 @@ mod tests {
         let saved = r#"{"memory": {"expanded": true}, "ai_usage": {"expanded": true}}"#;
         let saved = Config::parse(saved).unwrap();
         assert!(saved.memory.expanded && saved.ai_usage.expanded);
+    }
+
+    #[test]
+    fn a_click_on_a_widget_does_not_rebuild_the_bars() {
+        let old = Config::parse("{}").unwrap();
+        for saved in [
+            r#"{"memory": {"expanded": true}}"#,
+            r#"{"ai_usage": {"expanded": true}}"#,
+            r#"{"weather": {"collapsed": true}}"#,
+            r#"{"media": {"big_cover": true}}"#,
+        ] {
+            let new = Config::parse(saved).unwrap();
+            assert!(old.differs_only_in_widgets(&new), "{saved}");
+        }
+        let bars = Config::parse(r#"{"bars": [{"edge": "top", "size": 48}]}"#).unwrap();
+        assert!(!old.differs_only_in_widgets(&bars));
     }
 
     #[test]

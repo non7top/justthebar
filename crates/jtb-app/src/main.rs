@@ -1117,14 +1117,7 @@ fn poll_config() {
         state.config_mtime = now;
         match loaded {
             Ok(config) if config != state.config => {
-                let mut rest = state.config.clone();
-                rest.widgets.clone_from(&config.widgets);
-                rest.containers.clone_from(&config.containers);
-                rest.throne.clone_from(&config.throne);
-                rest.weather.clone_from(&config.weather);
-                rest.removed_parts.clone_from(&config.removed_parts);
-                rest.media.clone_from(&config.media);
-                let widgets_only = rest == config;
+                let widgets_only = state.config.differs_only_in_widgets(&config);
                 state.config = config;
                 Some(widgets_only)
             }
