@@ -254,15 +254,15 @@ fn chain_unfold_span(tiles: &[Rect], rows: &[Rect], base_top: f32, t: f32) -> Ve
 }
 
 /// Pause before chained rows start dropping down after a panel closes.
-const CHAIN_DELAY_MS: f32 = 55.0;
-const CHAIN_BASE_MS: f32 = 220.0;
-const CHAIN_STEP_MS: f32 = 38.0;
-const CHAIN_MAX_STEP_MS: f32 = 560.0;
-const CHAIN_FOLD_STEP_MS: f32 = 28.0;
-const CHAIN_FOLD_MAX_STEP_MS: f32 = 420.0;
-const CHAIN_BOUNCE_MS: f32 = 260.0;
-const CHAIN_BOUNCE_BASE: f32 = 12.0;
-const CHAIN_BOUNCE_PER_ROW: f32 = 0.4;
+const CHAIN_DELAY_MS: f32 = 45.0;
+const CHAIN_BASE_MS: f32 = 175.0;
+const CHAIN_STEP_MS: f32 = 26.0;
+const CHAIN_MAX_STEP_MS: f32 = 400.0;
+const CHAIN_FOLD_STEP_MS: f32 = 20.0;
+const CHAIN_FOLD_MAX_STEP_MS: f32 = 300.0;
+const CHAIN_BOUNCE_MS: f32 = 280.0;
+const CHAIN_BOUNCE_BASE: f32 = 16.0;
+const CHAIN_BOUNCE_PER_ROW: f32 = 0.6;
 
 /// How long chained row motion (plus bottom rebounce when closing) takes for `flipped` rows.
 pub fn chain_ms(flipped: usize, closing: bool) -> f32 {
@@ -970,7 +970,7 @@ mod tests {
 
         let total = chain_ms(14, true);
         let move_only = total - CHAIN_BOUNCE_MS;
-        assert!(move_only > 600.0);
+        assert!(move_only > 500.0);
 
         let (mid_part, mid_bounce) = chain_step(14, move_only * 0.5, true);
         assert!(mid_part > 0.0 && mid_part < 1.0);
@@ -978,12 +978,12 @@ mod tests {
 
         let (dip_part, dip_bounce) = chain_step(14, move_only + CHAIN_BOUNCE_MS * 0.18, true);
         assert_eq!(dip_part, 1.0);
-        assert!(dip_bounce > 5.0);
+        assert!(dip_bounce > 8.0);
 
         let (rebound_part, rebound_bounce) =
             chain_step(14, move_only + CHAIN_BOUNCE_MS * 0.68, true);
         assert_eq!(rebound_part, 1.0);
-        assert!(rebound_bounce < 0.0 && rebound_bounce > -3.0);
+        assert!(rebound_bounce < 0.0 && rebound_bounce > -4.0);
 
         assert_eq!(chain_step(14, total, true), (1.0, 0.0));
 

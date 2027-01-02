@@ -726,14 +726,22 @@ fn draw_panel_motion(hwnd: HWND, bar: AppBar, scene: &mut Scene, views: &[Button
     if !closing {
         jtb_core::intro::ripple_over(scene, &shown, elapsed, scale);
     } else if bounce > 0.0 {
+        let (_, client_h) = client_size(hwnd);
         let row_bottom = now
             .rows
             .iter()
             .map(|r| r.bottom)
             .fold(f32::NEG_INFINITY, f32::max);
-        let tray_top = now.tray.iter().map(|r| r.top).fold(f32::INFINITY, f32::min);
-        if row_bottom.is_finite() && tray_top.is_finite() {
-            let headroom = (tray_top - row_bottom).max(0.0);
+        // `now.tray` includes upper widgets and the task region cell; only clamp against cells below `rows`.
+        let below_top = now
+            .tray
+            .iter()
+            .chain(now.flags.iter().map(|f| &f.1))
+            .filter(|r| r.bottom > r.top && r.top >= row_bottom - 0.5)
+            .map(|r| r.top)
+            .fold(client_h as f32, f32::min);
+        if row_bottom.is_finite() {
+            let headroom = (below_top - row_bottom).max(0.0);
             bounce = bounce.min(headroom * 0.75);
         }
     }
