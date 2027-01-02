@@ -4,7 +4,7 @@ use crate::activity::ActivityState;
 use crate::buttons::{
     bar_layout_with_plan, bare_title_left, clock_rect_sized, close_rect, default_clock_extent,
     icon_rect, is_tile, plan_containers, plan_widgets_with_lines, row_rect, stripe_split,
-    tile_rows, title_left, tray_icon_rect, without_close, WidgetPlan, WidgetTier,
+    tile_rows, title_left, tray_icon_rect, without_close, Tiling, WidgetPlan, WidgetTier,
 };
 use crate::clock::{self, Align, Line, Time};
 use crate::config::ButtonStyle;
@@ -18,7 +18,7 @@ use crate::Edge;
 const OVERLAY_FONT: f32 = 0.8;
 
 /// Corner radius of a task button in pixels at 100% scale.
-const BUTTON_RADIUS: f32 = 4.0;
+pub(crate) const BUTTON_RADIUS: f32 = 4.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Color {
@@ -250,6 +250,8 @@ pub struct ButtonView {
     /// Set on the Start button, which is always the first one.
     pub start: Option<StartView>,
     pub icon: Option<Arc<Icon>>,
+    /// Read from a group's windows.
+    pub tiling: Tiling,
 }
 
 /// An icon to draw into `rect`.
@@ -1091,7 +1093,16 @@ pub fn build_scene_with_widgets(
     );
     let children: Vec<bool> = buttons.iter().map(|b| b.child).collect();
     let fixed = usize::from(start_art_size(buttons).is_some());
-    tile_rows(edge, &mut layout.rows, &children, fixed, scale, style.gap());
+    let tiling: Vec<Tiling> = buttons.iter().map(|b| b.tiling).collect();
+    tile_rows(
+        edge,
+        &mut layout.rows,
+        &children,
+        &tiling,
+        fixed,
+        scale,
+        style.gap(),
+    );
     let layout_width: Vec<f32> = layout.rows.iter().map(|r| r.right - r.left).collect();
     let tiled: Vec<bool> = (0..layout.rows.len())
         .map(|at| is_tile(edge, &layout.rows, at))
@@ -2381,6 +2392,7 @@ mod tests {
             offset_y: 0.0,
             lifted: false,
             start,
+            tiling: Default::default(),
             icon: None,
         }
     }
@@ -2659,6 +2671,7 @@ mod tests {
             offset_y: 0.0,
             lifted: false,
             start: None,
+            tiling: Default::default(),
             icon: None,
         };
         let bg = Color::rgb(0.0, 0.0, 0.0);
@@ -2748,6 +2761,7 @@ mod tests {
                 offset_y: 0.0,
                 lifted: false,
                 start: None,
+                tiling: Default::default(),
                 icon: None,
             },
             ButtonView {
@@ -2770,6 +2784,7 @@ mod tests {
                 offset_y: 0.0,
                 lifted: false,
                 start: None,
+                tiling: Default::default(),
                 icon: Some(Arc::new(Icon {
                     id: 1,
                     width: 1,
@@ -2803,6 +2818,7 @@ mod tests {
             offset_y: 0.0,
             lifted: false,
             start: None,
+            tiling: Default::default(),
             icon: None,
         };
         let calm = build_scene(Edge::Bottom, 1920.0, 40.0, 1.0, bg, (12, 0), &[plain], &[]);
@@ -2828,6 +2844,7 @@ mod tests {
             offset_y: 0.0,
             lifted: false,
             start: None,
+            tiling: Default::default(),
             icon: None,
         };
         let flashing = build_scene(Edge::Bottom, 1920.0, 40.0, 1.0, bg, (12, 0), &[flash], &[]);
@@ -2860,6 +2877,7 @@ mod tests {
             offset_y: 0.0,
             lifted: false,
             start: None,
+            tiling: Default::default(),
             icon: None,
         };
         let scene = build_scene(Edge::Bottom, 1920.0, 40.0, 1.0, bg, (12, 0), &[view], &[]);
@@ -2938,6 +2956,7 @@ mod tests {
             offset_y: 0.0,
             lifted: false,
             start: None,
+            tiling: Default::default(),
             icon: None,
         };
         let bg = Color::rgb(0.0, 0.0, 0.0);

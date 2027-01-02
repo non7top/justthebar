@@ -1574,7 +1574,16 @@ fn layout_with(hwnd: HWND, bar: AppBar, count: usize, views: &[ButtonView]) -> B
     let children: Vec<bool> = views.iter().map(|v| v.child).collect();
     let fixed = usize::from(start_art_size(views).is_some());
     let gap = button_style(hwnd).gap();
-    tile_rows(bar.edge(), &mut layout.rows, &children, fixed, scale, gap);
+    let tiling: Vec<_> = views.iter().map(|v| v.tiling).collect();
+    tile_rows(
+        bar.edge(),
+        &mut layout.rows,
+        &children,
+        &tiling,
+        fixed,
+        scale,
+        gap,
+    );
     layout
 }
 

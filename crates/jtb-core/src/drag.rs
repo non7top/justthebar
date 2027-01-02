@@ -227,6 +227,7 @@ mod tests {
             offset_y: 0.0,
             lifted: false,
             start: None,
+            tiling: Default::default(),
             icon: None,
         }
     }

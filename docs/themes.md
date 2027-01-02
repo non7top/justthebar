@@ -27,13 +27,15 @@ error is not applied, and `prybar.log` names the line. What a file leaves out lo
 - `button.active`: the focused window
 - `button:hover` and `button.active:hover`: under the pointer (widgets take `button:hover`)
 - `button.flashing`: a window that asks for attention, hovered or not
+- `button.group`: a group title; takes only `inner-border`, drawn over the face. Without this
+  rule the line is yellow, and `none` removes it
 
 Several can share a rule, separated by commas. A later selector in this list overrides an earlier
 one, property by property.
 
 ## Properties
 
-`bar` takes only the first of these, the button selectors all the others:
+`bar` takes only the first of these, `button.group` only `inner-border`, the other button selectors all but the first:
 
 | Property | Value | Sets |
 | --- | --- | --- |

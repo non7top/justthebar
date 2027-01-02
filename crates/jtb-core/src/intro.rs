@@ -351,6 +351,9 @@ pub fn ripple_spread(scene: &mut Scene, buttons: &[Rect], count: usize, elapsed:
                 }
             }
         }
+        for stroke in scene.strokes.iter_mut().filter(|s| within(s.rect)) {
+            stroke.color.a *= background;
+        }
         for draw in scene.icons.iter_mut().filter(|d| contains(button, d.rect)) {
             draw.opacity *= content;
             draw.rect = grow(draw.rect, button, by);

@@ -916,6 +916,18 @@ pub fn is_tile(edge: Edge, rows: &[Rect], at: usize) -> bool {
             .is_some_and(|row| rows.iter().filter(|r| r.top == row.top).count() > 1)
 }
 
+/// How one group turns into tiles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Tiling {
+    /// Tiles once it has more windows than this; `None` only when the rows get too thin.
+    pub after: Option<u16>,
+    /// The title keeps a row of its own instead of being the first tile.
+    pub own_title: bool,
+}
+
+/// `Tiling::after` of a group that never turns into tiles.
+pub const NEVER_TILED: u16 = u16::MAX;
+
 /// A header is two tiles wide, unless that would take another line.
 fn header_places(windows: usize, columns: usize) -> usize {
     if (windows + 2).div_ceil(columns) == (windows + 1).div_ceil(columns) {
@@ -927,11 +939,13 @@ fn header_places(windows: usize, columns: usize) -> usize {
 
 /// When the rows of a side bar are too thin to read, turns the windows of the largest groups into
 /// rows of square tiles, until the other rows are thick enough. `child` says which buttons are
-/// windows under a group header, `first` how many at the start are left alone.
+/// windows under a group header, `first` how many at the start are left alone, `tiling` each
+/// window's group setting.
 pub fn tile_rows(
     edge: Edge,
     rows: &mut [Rect],
     child: &[bool],
+    tiling: &[Tiling],
     first: usize,
     scale: f32,
     button_gap: f32,
@@ -947,9 +961,6 @@ pub fn tile_rows(
     } = rows[first];
     let (min, tile, gap) = (MIN_ROW * scale, TILE * scale, button_gap * scale);
     let across = TILE_GAP * scale;
-    if bottom - top >= min {
-        return;
-    }
     let room = rows[rows.len() - 1].bottom - top;
     let columns = (((right - left + across) / (tile + across)).floor() as usize).max(1);
     // Each group's windows, as where they start and how many there are.
@@ -960,7 +971,17 @@ pub fn tile_rows(
             _ => groups.push((at, 1)),
         }
     }
-    groups.sort_by_key(|&(_, len)| std::cmp::Reverse(len));
+    let set = |start: usize| tiling.get(start).copied().unwrap_or_default();
+    let forced = |&(start, len): &(usize, usize)| {
+        set(start)
+            .after
+            .is_some_and(|after| len > usize::from(after))
+    };
+    if bottom - top >= min && !groups.iter().any(forced) {
+        return;
+    }
+    // The groups told to tile go first, then the largest.
+    groups.sort_by_key(|group| (!forced(group), std::cmp::Reverse(group.1)));
     // Fewer than three across could leave a tile alone on its line.
     if columns < 3 {
         return;
@@ -972,12 +993,12 @@ pub fn tile_rows(
         let gaps = gap * (single + lines).saturating_sub(1) as f32;
         (room - gaps - lines as f32 * tile) / single.max(1) as f32
     };
-    for (start, len) in groups {
-        if thick(single, lines) >= min {
-            break;
+    for group @ (start, len) in groups {
+        if !forced(&group) && (set(start).after.is_some() || thick(single, lines) >= min) {
+            continue;
         }
         // The header heads the grid.
-        let header = usize::from(start > first && !child[start - 1]);
+        let header = usize::from(start > first && !child[start - 1] && !set(start).own_title);
         let slots = len + header * header_places(len, columns);
         let count = slots.div_ceil(columns);
         // A grid no shorter than the rows saves nothing, and the header must not be alone.
@@ -1111,7 +1132,7 @@ mod tests {
     fn a_crowded_group_becomes_tiles() {
         let (mut rows, child) = grouped(300.0, 20);
         assert!(rows[0].bottom - rows[0].top < MIN_ROW);
-        tile_rows(Edge::Right, &mut rows, &child, 0, 1.0, 1.0);
+        tile_rows(Edge::Right, &mut rows, &child, &[], 0, 1.0, 1.0);
         assert!((0..21).all(|at| is_tile(Edge::Right, &rows, at)));
         // Seven fit across: the header and 20 windows fill three lines, so it is one tile wide.
         assert_eq!(rows[0].top, rows[6].top);
@@ -1127,16 +1148,63 @@ mod tests {
     #[test]
     fn a_header_with_room_to_spare_is_two_tiles_wide() {
         let (mut rows, child) = grouped(90.0, 3);
-        tile_rows(Edge::Right, &mut rows, &child, 0, 1.0, 1.0);
+        tile_rows(Edge::Right, &mut rows, &child, &[], 0, 1.0, 1.0);
         assert_eq!(rows[0].top, rows[3].top);
         assert!(rows[0].right - rows[0].left > 1.9 * (rows[1].right - rows[1].left));
+    }
+
+    #[test]
+    fn a_group_set_to_tile_does_so_with_room_to_spare() {
+        let child: Vec<bool> = (0..6).map(|at| at > 0).collect();
+        let full: Vec<Rect> = (0..6)
+            .map(|at| Rect {
+                left: 0.0,
+                top: 31.0 * at as f32,
+                right: 196.0,
+                bottom: 31.0 * at as f32 + 30.0,
+            })
+            .collect();
+        let tiling = |after, own_title| vec![Tiling { after, own_title }; 6];
+        let mut rows = full.clone();
+        tile_rows(
+            Edge::Right,
+            &mut rows,
+            &child,
+            &tiling(Some(3), false),
+            0,
+            1.0,
+            1.0,
+        );
+        assert!((0..6).all(|at| is_tile(Edge::Right, &rows, at)));
+        let mut rows = full.clone();
+        tile_rows(
+            Edge::Right,
+            &mut rows,
+            &child,
+            &tiling(Some(3), true),
+            0,
+            1.0,
+            1.0,
+        );
+        assert!(!is_tile(Edge::Right, &rows, 0) && is_tile(Edge::Right, &rows, 1));
+        let mut rows = full.clone();
+        tile_rows(
+            Edge::Right,
+            &mut rows,
+            &child,
+            &tiling(Some(5), false),
+            0,
+            1.0,
+            1.0,
+        );
+        assert_eq!(rows, full);
     }
 
     #[test]
     fn roomy_rows_stay_rows() {
         let (mut rows, child) = grouped(900.0, 5);
         let before = rows.clone();
-        tile_rows(Edge::Right, &mut rows, &child, 0, 1.0, 1.0);
+        tile_rows(Edge::Right, &mut rows, &child, &[], 0, 1.0, 1.0);
         assert_eq!(rows, before);
     }
 
@@ -1144,7 +1212,7 @@ mod tests {
     fn nothing_leaves_the_room_the_rows_had() {
         let (mut rows, child) = grouped(90.0, 30);
         let end = rows[rows.len() - 1].bottom;
-        tile_rows(Edge::Right, &mut rows, &child, 0, 1.0, 1.0);
+        tile_rows(Edge::Right, &mut rows, &child, &[], 0, 1.0, 1.0);
         assert!(rows.iter().all(|r| r.bottom <= end + 0.5));
     }
 
