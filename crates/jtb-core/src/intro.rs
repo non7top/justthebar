@@ -95,6 +95,20 @@ pub fn follow(buttons: usize, elapsed: f32) -> f32 {
     }
 }
 
+/// `rect` cut across into strips about `high` tall, for the ripple to run down.
+pub fn slices(rect: Rect, high: f32) -> Vec<Rect> {
+    let height = rect.bottom - rect.top;
+    let count = ((height / high.max(1.0)).round() as usize).max(1);
+    let each = height / count as f32;
+    (0..count)
+        .map(|i| Rect {
+            top: rect.top + i as f32 * each,
+            bottom: rect.top + (i + 1) as f32 * each,
+            ..rect
+        })
+        .collect()
+}
+
 /// `from` part of the way to `to`; past 1 or below 0 it goes on in the same line.
 pub fn between(from: Rect, to: Rect, part: f32) -> Rect {
     let at = |a: f32, b: f32| a + (b - a) * part;
@@ -591,6 +605,15 @@ mod tests {
         ripple_spread(&mut s, &buttons, 11, 500.0, 1.0);
         assert!(s.fills[1].color.a > 0.0);
         assert_eq!(s.fills[2].color.a, 0.0);
+    }
+
+    #[test]
+    fn a_panel_is_cut_into_equal_strips() {
+        let strips = slices(rect(10.0, 100.0), 22.0);
+        assert_eq!(strips.len(), 4);
+        assert_eq!((strips[0].top, strips[3].bottom), (10.0, 100.0));
+        assert_eq!(strips[0].bottom, strips[1].top);
+        assert_eq!(slices(rect(0.0, 5.0), 22.0).len(), 1);
     }
 
     #[test]

@@ -13,7 +13,7 @@ use jtb_core::intro::Motion;
 use jtb_core::layout::{corner_insets, edge_offsets, Slot};
 use jtb_core::scene::{
     build_scene_with_widgets, hot_tint, start_art_size, widget_plan, ButtonView, Color, Drag, Rect,
-    StartView, HOT_PLAIN,
+    Scene, StartView, HOT_PLAIN,
 };
 use jtb_core::scroll::{marquee_offset, TitleScroller, MARQUEE_GAP_PX, MARQUEE_SPEED_PX};
 use jtb_core::tray::{Mouse, Side};
@@ -51,6 +51,7 @@ const VK_ESCAPE: usize = 0x1B;
 const TIMER_START_FADE: usize = 1;
 const TIMER_INTRO: usize = 8;
 const TIMER_GROUP: usize = 9;
+const TIMER_PANEL: usize = 11;
 const INTRO_TICK_MS: u32 = 15;
 /// The most one tick advances the ripple, so that a stall pauses it instead of skipping ahead.
 const INTRO_MAX_STEP_MS: f32 = 30.0;
@@ -535,6 +536,211 @@ struct GroupMotion {
 
 thread_local! {
     static GROUP_MOTIONS: RefCell<Vec<GroupMotion>> = const { RefCell::new(Vec::new()) };
+}
+
+/// A widget's panel opening or closing on one bar.
+struct PanelMotion {
+    hwnd: HWND,
+    bar: usize,
+    cell: usize,
+    /// The layout the rows slide from.
+    before: BarLayout,
+    /// The change still to be made, while a closing panel ripples out.
+    pending: Option<fn(usize)>,
+    closing: bool,
+    /// How many strips the ripple runs down.
+    strips: usize,
+    elapsed: f32,
+    last: Option<std::time::Instant>,
+}
+
+thread_local! {
+    static PANELS: RefCell<Vec<PanelMotion>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The height of a strip of a panel, in pixels at 100% scale.
+const STRIP: f32 = 22.0;
+
+fn take_panel(hwnd: HWND) -> Option<PanelMotion> {
+    PANELS.with_borrow_mut(|motions| {
+        let at = motions.iter().position(|m| m.hwnd == hwnd)?;
+        Some(motions.remove(at))
+    })
+}
+
+/// What the widget in `cell` shows: its flag, or else the cell itself.
+fn panel_of(layout: &BarLayout, cell: usize) -> Option<Rect> {
+    let flag = layout.flags.iter().find(|f| f.0 == cell).map(|f| f.1);
+    flag.or_else(|| layout.tray.get(cell).copied())
+}
+
+fn strips_of(hwnd: HWND, layout: &BarLayout, cell: usize) -> Vec<Rect> {
+    let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
+    panel_of(layout, cell).map_or_else(Vec::new, |rect| {
+        jtb_core::intro::slices(rect, STRIP * scale)
+    })
+}
+
+/// Makes `toggle`'s change with the ripple: a closing panel ripples out and then the rows slide,
+/// an opening one ripples in while they do.
+fn move_panel(hwnd: HWND, cell: usize, open: bool, toggle: fn(usize), own: usize) {
+    if let Some(mut moving) = take_panel(hwnd) {
+        if let Some(pending) = moving.pending.take() {
+            // A second click on a panel still closing keeps it open.
+            if moving.cell == cell {
+                unsafe {
+                    let _ = InvalidateRect(Some(hwnd), None, false);
+                }
+                return;
+            }
+            pending(moving.bar);
+        }
+    }
+    let Some(bar) = BARS.with_borrow(|bars| bars.iter().find(|b| b.hwnd == hwnd).map(|b| b.bar))
+    else {
+        return;
+    };
+    let mut before = layout_of(hwnd, bar);
+    let mut strips = strips_of(hwnd, &before, cell).len();
+    if !open {
+        toggle(own);
+        strips = strips_of(hwnd, &layout_of(hwnd, bar), cell).len();
+    } else {
+        before.flags.retain(|f| f.0 == cell);
+    }
+    PANELS.with_borrow_mut(|motions| {
+        motions.push(PanelMotion {
+            hwnd,
+            bar: own,
+            cell,
+            before,
+            pending: open.then_some(toggle),
+            closing: open,
+            strips,
+            elapsed: 0.0,
+            last: None,
+        });
+    });
+    unsafe {
+        SetTimer(Some(hwnd), TIMER_PANEL, INTRO_TICK_MS, None);
+        let _ = InvalidateRect(Some(hwnd), None, false);
+    }
+}
+
+fn panel_tick(hwnd: HWND) {
+    let Some(mut moving) = take_panel(hwnd) else {
+        unsafe {
+            let _ = KillTimer(Some(hwnd), TIMER_PANEL);
+        }
+        return;
+    };
+    let now = std::time::Instant::now();
+    let step = moving
+        .last
+        .map_or(0.0, |at| now.duration_since(at).as_secs_f32() * 1000.0);
+    moving.elapsed += step.min(INTRO_MAX_STEP_MS);
+    moving.last = Some(now);
+    let wave = jtb_core::intro::wave_ms(moving.strips);
+    let done = match moving.pending {
+        Some(toggle) if moving.elapsed >= wave => {
+            let bar = BARS.with_borrow(|bars| bars.iter().find(|b| b.hwnd == hwnd).map(|b| b.bar));
+            if let Some(bar) = bar {
+                moving.before = layout_of(hwnd, bar);
+            }
+            moving.pending = None;
+            moving.elapsed = 0.0;
+            toggle(moving.bar);
+            false
+        }
+        Some(_) => false,
+        None if moving.closing => moving.elapsed >= jtb_core::intro::fold_ms(moving.strips) - wave,
+        None => moving.elapsed >= jtb_core::intro::duration_ms(moving.strips),
+    };
+    if !done {
+        PANELS.with_borrow_mut(|motions| motions.push(moving));
+    }
+    unsafe {
+        if done {
+            let _ = KillTimer(Some(hwnd), TIMER_PANEL);
+        }
+        let _ = InvalidateRect(Some(hwnd), None, false);
+    }
+}
+
+/// Draws the panel moving on this bar, if one is; true while it does.
+fn draw_panel_motion(hwnd: HWND, bar: AppBar, scene: &mut Scene, views: &[ButtonView]) -> bool {
+    let state = PANELS.with_borrow(|motions| {
+        let m = motions.iter().find(|m| m.hwnd == hwnd)?;
+        let closing_out = m.pending.is_some();
+        Some((
+            m.cell,
+            m.before.clone(),
+            closing_out,
+            m.closing,
+            m.strips,
+            m.elapsed,
+        ))
+    });
+    let Some((cell, before, closing_out, closing, strips, elapsed)) = state else {
+        return false;
+    };
+    let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
+    let now = layout_of(hwnd, bar);
+    let shown = strips_of(hwnd, &now, cell);
+    if closing_out {
+        let at = (jtb_core::intro::wave_ms(strips) - elapsed).max(0.0);
+        jtb_core::intro::ripple_over(scene, &shown, at, scale);
+        return true;
+    }
+    let part = if closing {
+        jtb_core::intro::follow(strips, jtb_core::intro::wave_ms(strips) + elapsed)
+    } else {
+        jtb_core::intro::ripple_over(scene, &shown, elapsed, scale);
+        jtb_core::intro::room(strips, elapsed)
+    };
+    let mut from = Vec::new();
+    let mut to = Vec::new();
+    let mut slide = |new: Rect, old: Rect| {
+        from.push(new);
+        to.push(jtb_core::intro::between(old, new, part));
+    };
+    if before.rows.len() == now.rows.len() && views.len() == now.rows.len() {
+        let drawn = |rows: &[Rect], i: usize| {
+            let child = views[i].child && !is_tile(bar.edge(), rows, i);
+            row_rect(bar.edge(), rows[i], child, scale)
+        };
+        for i in 0..now.rows.len() {
+            slide(drawn(&now.rows, i), drawn(&before.rows, i));
+        }
+    }
+    if before.tray.len() == now.tray.len() {
+        for (i, (new, old)) in now.tray.iter().zip(&before.tray).enumerate() {
+            let flag = now.flags.iter().find(|f| f.0 == i).map(|f| f.1);
+            let Some(flag) = flag else {
+                slide(*new, *old);
+                continue;
+            };
+            let above = flag.bottom <= new.top;
+            // The pole reaches the flag.
+            let mut pole = *new;
+            if above {
+                pole.top = flag.bottom;
+            } else {
+                pole.bottom = flag.top;
+            }
+            slide(pole, *old);
+            let was = before.flags.iter().find(|f| f.0 == i).map(|f| f.1);
+            let edge = if above { old.top } else { old.bottom };
+            let closed = Rect {
+                top: edge,
+                bottom: edge,
+                ..flag
+            };
+            slide(flag, was.unwrap_or(closed));
+        }
+    }
+    jtb_core::intro::relayout(scene, &from, &to);
+    true
 }
 
 fn button_style(hwnd: HWND) -> ButtonStyle {
@@ -1279,6 +1485,9 @@ fn paint(hwnd: HWND, bar: AppBar) {
         // of it.
         let to = moved_rows(hwnd, bar, &from, &moving);
         jtb_core::intro::relayout(&mut scene, &from, &to);
+    }
+    if intro.is_none() {
+        rippling |= draw_panel_motion(hwnd, bar, &mut scene, &views);
     }
     // The ripple has the hover light while it plays.
     let lit = hover.filter(|_| !dragging && !rippling).and_then(|i| {
@@ -2548,7 +2757,8 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                                     bars.iter().find(|b| b.hwnd == hwnd).map(|b| b.index)
                                 });
                                 if let Some(own) = own {
-                                    toggle(own);
+                                    let open = crate::panel_open(at, own);
+                                    move_panel(hwnd, at, open, toggle, own);
                                 }
                             }
                             _ => crate::tray_mouse(at, Mouse::Up(Side::Middle)),
@@ -2684,6 +2894,10 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
             }
             WM_TIMER if wparam.0 == TIMER_GROUP => {
                 group_tick(hwnd);
+                LRESULT(0)
+            }
+            WM_TIMER if wparam.0 == TIMER_PANEL => {
+                panel_tick(hwnd);
                 LRESULT(0)
             }
             WM_TIMER if wparam.0 == TIMER_INTRO => {
