@@ -213,6 +213,7 @@ mod tests {
             hovered: false,
             minimized: false,
             flashing,
+            attention: flashing,
             title_changed,
             status_changed: false,
             activity: ActivityState::default(),

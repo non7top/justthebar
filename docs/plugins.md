@@ -47,8 +47,6 @@ title, the light on it and a glow around it. It draws nothing itself. `ripple` a
 are built in; a DLL in the `effects` folder beside the exe that exports `prybar_effect` adds one
 under its name. `include/prybar_plugin.h` declares the ABI.
 
-Effects run on group titles. Choose one by right-clicking the title, or for all groups in a theme
-with `button.group { animation: breathing; }`. The ripple of the bar appearing and of a group
-folding is not replaceable.
+Effects run on taskbar items requiring attention (or on folded group headers representing them). Choose one by right-clicking a task button or group title (`Attention effect`), or in a theme with `button.flashing { animation: ripple; }` or `button.group { animation: breathing; }`. The ripple of the bar appearing and of a group folding is not replaceable.
 
 The folder is read once, the first time it is needed, so restart PryBar after adding a DLL.

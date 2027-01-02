@@ -1397,6 +1397,7 @@ fn start_row(config: &StartConfig) -> (ButtonView, Click) {
         hovered: false,
         minimized: false,
         flashing: false,
+        attention: false,
         title_changed: false,
         status_changed: false,
         activity: ActivityState::default(),
@@ -1718,12 +1719,14 @@ fn build_bar(at: BarRef, config: &Config, pins: &[PinConfig]) -> Vec<(ButtonView
                         activity: ActivityState::default(),
                     });
                     let key = rules.group_of(&task).key;
+                    let flashing = tasks.is_flashing(id);
                     let view = ButtonView {
                         title: task.title.clone(),
                         active: tasks.active() == Some(id),
                         hovered: false,
                         minimized: tasks::is_minimized(id),
-                        flashing: tasks.is_flashing(id) && !blink_dimmed,
+                        flashing: flashing && !blink_dimmed,
+                        attention: flashing,
                         title_changed: tasks.has_new_title(id),
                         status_changed: tasks.has_status_changed(id),
                         activity: tasks.activity_state(id),
@@ -1743,7 +1746,7 @@ fn build_bar(at: BarRef, config: &Config, pins: &[PinConfig]) -> Vec<(ButtonView
                         } else {
                             Default::default()
                         },
-                        effect: None,
+                        effect: tilings.effects.get(&key).map(|e| e.as_str().into()),
                         icon: if child && group_shares_exe && !own_icons.contains(&key) {
                             None
                         } else {
@@ -1775,12 +1778,14 @@ fn build_bar(at: BarRef, config: &Config, pins: &[PinConfig]) -> Vec<(ButtonView
                         format!("{marker} {name} ({})", windows.len())
                     };
                     let idle = windows.is_empty();
+                    let group_flashing = windows.iter().any(|id| tasks.is_flashing(*id));
                     let view = ButtonView {
                         title,
                         active,
                         hovered: false,
                         minimized: windows.iter().all(|id| tasks::is_minimized(*id)),
-                        flashing: windows.iter().any(|id| tasks.is_flashing(*id)) && !blink_dimmed,
+                        flashing: group_flashing && !blink_dimmed,
+                        attention: folded && group_flashing,
                         title_changed: !active && windows.iter().any(|id| tasks.has_new_title(*id)),
                         status_changed: !active
                             && windows.iter().any(|id| tasks.has_status_changed(*id)),
@@ -2265,6 +2270,25 @@ fn unpair_group_action(config: &Config, old_key: &str, group_name: &str, anchor_
     }
 }
 
+fn effect_menu_items(key: &str) -> (Vec<Option<String>>, Vec<String>) {
+    let chosen = UI_STATE.with_borrow(|s| s.effects.get(key).cloned());
+    let mut effects = vec![None, Some("none".to_string())];
+    effects.extend(effects::names().into_iter().map(Some));
+    let labels = effects
+        .iter()
+        .map(|effect| {
+            let label = match effect.as_deref() {
+                None => "As the theme says",
+                Some("none") => "None",
+                Some(name) => name,
+            };
+            let current = if *effect == chosen { " (current)" } else { "" };
+            format!("{label}{current}")
+        })
+        .collect();
+    (effects, labels)
+}
+
 /// The right-click menu of the `index`th button of the bar on `monitor`.
 pub fn context_menu(at: BarRef, index: usize, hwnd: HWND) {
     let config = current_config();
@@ -2287,6 +2311,7 @@ pub fn context_menu(at: BarRef, index: usize, hwnd: HWND) {
                 .unwrap_or(&exe);
             let unpair_one = format!("Unpair {exe_label}");
             let group = group_for_key(&groups, key).cloned();
+            let (mut effects, effect_labels) = effect_menu_items(key);
             let mut items = vec![
                 MenuItem::Action {
                     label: "Pin this app",
@@ -2297,6 +2322,19 @@ pub fn context_menu(at: BarRef, index: usize, hwnd: HWND) {
                     label: "Create notification rule...",
                     enabled: true,
                     id: 1,
+                },
+                MenuItem::Submenu {
+                    label: "Attention effect",
+                    enabled: true,
+                    items: effect_labels
+                        .iter()
+                        .enumerate()
+                        .map(|(i, label)| MenuItem::Action {
+                            label,
+                            enabled: true,
+                            id: 20 + i,
+                        })
+                        .collect(),
                 },
             ];
             if group.is_some() && !exe.is_empty() {
@@ -2333,6 +2371,12 @@ pub fn context_menu(at: BarRef, index: usize, hwnd: HWND) {
                     create_notification_rule(hwnd, *id, &exe);
                 }
                 Some(2) => tasks::close(*id),
+                Some(id) if (20..20 + effects.len()).contains(&id) => {
+                    let effect = effects.swap_remove(id - 20);
+                    UI_STATE.with_borrow_mut(|s| s.set_effect(key, effect));
+                    save_state();
+                    bar::invalidate_all();
+                }
                 Some(100) => unpair_exe_action(&config, key, None, &exe),
                 Some(101) => {
                     if let Some(g) = group {
@@ -2376,21 +2420,7 @@ pub fn context_menu(at: BarRef, index: usize, hwnd: HWND) {
                     format!("{label}{current}")
                 })
                 .collect();
-            let chosen = UI_STATE.with_borrow(|s| s.effects.get(key).cloned());
-            let mut effects = vec![None, Some("none".to_string())];
-            effects.extend(effects::names().into_iter().map(Some));
-            let effect_labels: Vec<String> = effects
-                .iter()
-                .map(|effect| {
-                    let label = match effect.as_deref() {
-                        None => "As the theme says",
-                        Some("none") => "None",
-                        Some(name) => name,
-                    };
-                    let current = if *effect == chosen { " (current)" } else { "" };
-                    format!("{label}{current}")
-                })
-                .collect();
+            let (mut effects, effect_labels) = effect_menu_items(key);
             let mut items = vec![
                 MenuItem::Action {
                     label: "Launch new",
@@ -2446,7 +2476,7 @@ pub fn context_menu(at: BarRef, index: usize, hwnd: HWND) {
                         .collect(),
                 },
                 MenuItem::Submenu {
-                    label: "Title effect",
+                    label: "Attention effect",
                     enabled: true,
                     items: effect_labels
                         .iter()
