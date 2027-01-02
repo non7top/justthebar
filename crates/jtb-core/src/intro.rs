@@ -253,6 +253,52 @@ fn chain_unfold_span(tiles: &[Rect], rows: &[Rect], base_top: f32, t: f32) -> Ve
     out
 }
 
+/// Pause before chained rows start dropping down after a panel closes.
+const CHAIN_DELAY_MS: f32 = 55.0;
+const CHAIN_BASE_MS: f32 = 220.0;
+const CHAIN_STEP_MS: f32 = 38.0;
+const CHAIN_MAX_STEP_MS: f32 = 560.0;
+const CHAIN_FOLD_STEP_MS: f32 = 28.0;
+const CHAIN_FOLD_MAX_STEP_MS: f32 = 420.0;
+const CHAIN_BOUNCE_MS: f32 = 260.0;
+const CHAIN_BOUNCE_BASE: f32 = 12.0;
+const CHAIN_BOUNCE_PER_ROW: f32 = 0.4;
+
+/// How long chained row motion (plus bottom rebounce when closing) takes for `flipped` rows.
+pub fn chain_ms(flipped: usize, closing: bool) -> f32 {
+    if closing {
+        let move_ms =
+            CHAIN_BASE_MS + (flipped.max(1) as f32 * CHAIN_STEP_MS).min(CHAIN_MAX_STEP_MS);
+        CHAIN_DELAY_MS + move_ms + CHAIN_BOUNCE_MS
+    } else {
+        CHAIN_BASE_MS + (flipped.max(1) as f32 * CHAIN_FOLD_STEP_MS).min(CHAIN_FOLD_MAX_STEP_MS)
+    }
+}
+
+/// Returns `(part, bounce_logical_px)` at `elapsed` ms for `flipped` toggling rows.
+pub fn chain_step(flipped: usize, elapsed: f32, closing: bool) -> (f32, f32) {
+    if closing {
+        let move_ms =
+            CHAIN_BASE_MS + (flipped.max(1) as f32 * CHAIN_STEP_MS).min(CHAIN_MAX_STEP_MS);
+        let moved = elapsed - CHAIN_DELAY_MS;
+        if moved <= 0.0 {
+            return (0.0, 0.0);
+        }
+        if moved < move_ms {
+            let u = moved / move_ms;
+            return (0.60 * u + 0.40 * u * u, 0.0);
+        }
+        let b = ((moved - move_ms) / CHAIN_BOUNCE_MS).clamp(0.0, 1.0);
+        let amp = CHAIN_BOUNCE_BASE + (flipped.min(14) as f32) * CHAIN_BOUNCE_PER_ROW;
+        let wave = (1.0 - b).powi(2) * (b * 2.0 * std::f32::consts::PI).sin();
+        return (1.0, amp * wave);
+    }
+    let move_ms =
+        CHAIN_BASE_MS + (flipped.max(1) as f32 * CHAIN_FOLD_STEP_MS).min(CHAIN_FOLD_MAX_STEP_MS);
+    let u = (elapsed / move_ms).clamp(0.0, 1.0);
+    (0.30 * u + 0.70 * smoothstep(u), 0.0)
+}
+
 /// Computes animated row rectangles from `before` to `now` (`part` in `0..=1`), chaining any
 /// group that flips between tiles and full rows one by one down (or up) instead of zigzagging.
 pub fn chain_rows(
@@ -262,15 +308,33 @@ pub fn chain_rows(
     now_tiled: &[bool],
     part: f32,
 ) -> Vec<Rect> {
+    chain_rows_bounced(before, now, before_tiled, now_tiled, part, 0.0)
+}
+
+/// Like [`chain_rows`], adding a vertical bottom-rebounce offset (`bounce`, in pixels) distributed
+/// down any unfolding span and carried by trailing rows below it without overlap.
+pub fn chain_rows_bounced(
+    before: &[Rect],
+    now: &[Rect],
+    before_tiled: &[bool],
+    now_tiled: &[bool],
+    part: f32,
+    bounce: f32,
+) -> Vec<Rect> {
     let n = before.len().min(now.len());
     let mut out = Vec::with_capacity(n);
     let mut floor_y: Option<f32> = None;
+    let mut trail_bounce = 0.0;
     let mut i = 0;
     while i < n {
         let flipped = before_tiled.get(i).copied().unwrap_or(false)
             != now_tiled.get(i).copied().unwrap_or(false);
         if !flipped {
             let mut r = between(before[i], now[i], part);
+            if trail_bounce != 0.0 {
+                r.top += trail_bounce;
+                r.bottom += trail_bounce;
+            }
             if let Some(min_top) = floor_y {
                 let prev_gap = if i > 0 {
                     let b_gap = (before[i].top - before[i - 1].bottom).max(0.0);
@@ -310,9 +374,36 @@ pub fn chain_rows(
         } else {
             chain_unfold_span(&now[i..end], &before[i..end], base_top, 1.0 - part)
         };
-        for r in span {
+        let span_len = span.len();
+        for (k, mut r) in span.into_iter().enumerate() {
+            if unfolding && bounce != 0.0 {
+                let weight = (k + 1) as f32 / span_len.max(1) as f32;
+                let dy = bounce * weight;
+                r.top += dy;
+                r.bottom += dy;
+                if let Some(min_top) = floor_y {
+                    let prev_gap = if i + k > 0 {
+                        (now[i + k].top - now[i + k - 1].bottom).max(0.0)
+                    } else {
+                        0.0
+                    };
+                    let needed = if bounce > 0.0 {
+                        min_top + prev_gap
+                    } else {
+                        min_top
+                    };
+                    if r.top < needed {
+                        let shift = needed - r.top;
+                        r.top += shift;
+                        r.bottom += shift;
+                    }
+                }
+            }
             floor_y = Some(floor_y.map_or(r.bottom, |m| m.max(r.bottom)));
             out.push(r);
+        }
+        if unfolding && bounce != 0.0 {
+            trail_bounce = bounce;
         }
         i = end;
     }
@@ -870,5 +961,73 @@ mod tests {
                 assert!((a.bottom - b.bottom).abs() < 1e-3);
             }
         }
+    }
+
+    #[test]
+    fn chain_step_waits_before_moving_and_rebounces_at_the_bottom() {
+        assert_eq!(chain_step(14, 0.0, true), (0.0, 0.0));
+        assert_eq!(chain_step(14, 40.0, true), (0.0, 0.0));
+
+        let total = chain_ms(14, true);
+        let move_only = total - CHAIN_BOUNCE_MS;
+        assert!(move_only > 600.0);
+
+        let (mid_part, mid_bounce) = chain_step(14, move_only * 0.5, true);
+        assert!(mid_part > 0.0 && mid_part < 1.0);
+        assert_eq!(mid_bounce, 0.0);
+
+        let (dip_part, dip_bounce) = chain_step(14, move_only + CHAIN_BOUNCE_MS * 0.18, true);
+        assert_eq!(dip_part, 1.0);
+        assert!(dip_bounce > 5.0);
+
+        let (rebound_part, rebound_bounce) =
+            chain_step(14, move_only + CHAIN_BOUNCE_MS * 0.68, true);
+        assert_eq!(rebound_part, 1.0);
+        assert!(rebound_bounce < 0.0 && rebound_bounce > -3.0);
+
+        assert_eq!(chain_step(14, total, true), (1.0, 0.0));
+
+        let tiles: Vec<Rect> = (0..4)
+            .map(|idx| Rect {
+                left: 10.0 + idx as f32 * 34.0,
+                top: 100.0,
+                right: 42.0 + idx as f32 * 34.0,
+                bottom: 126.0,
+            })
+            .collect();
+        let mut rows: Vec<Rect> = (0..5)
+            .map(|idx| Rect {
+                left: 10.0,
+                top: 100.0 + idx as f32 * 28.0,
+                right: 190.0,
+                bottom: 126.0 + idx as f32 * 28.0,
+            })
+            .collect();
+        let mut before = tiles.clone();
+        before.push(rows[4]);
+        let before_tiled = [true, true, true, true, false];
+        let now_tiled = [false; 5];
+
+        let dipped = chain_rows_bounced(&before, &rows, &before_tiled, &now_tiled, 1.0, dip_bounce);
+        assert!(dipped[3].top > rows[3].top);
+        assert!(dipped[4].top > rows[4].top);
+        assert!(dipped[3].bottom <= dipped[4].top + 0.1);
+
+        let rebounded = chain_rows_bounced(
+            &before,
+            &rows,
+            &before_tiled,
+            &now_tiled,
+            1.0,
+            rebound_bounce,
+        );
+        for k in 0..4 {
+            assert!(rebounded[k].bottom <= rebounded[k + 1].top + 0.1);
+        }
+        rows.truncate(5);
+        assert_eq!(
+            chain_rows_bounced(&before, &rows, &before_tiled, &now_tiled, 1.0, 0.0),
+            rows
+        );
     }
 }

@@ -557,8 +557,17 @@ struct PanelMotion {
     closing: bool,
     /// How many strips the ripple runs down.
     strips: usize,
+    /// How many rows flip between tile and full row.
+    flipped: usize,
     elapsed: f32,
     last: Option<std::time::Instant>,
+}
+
+fn count_flipped(edge: Edge, before: &BarLayout, now: &BarLayout) -> usize {
+    let n = before.rows.len().min(now.rows.len());
+    (0..n)
+        .filter(|&i| is_tile(edge, &before.rows, i) != is_tile(edge, &now.rows, i))
+        .count()
 }
 
 thread_local! {
@@ -609,9 +618,12 @@ fn move_panel(hwnd: HWND, cell: usize, open: bool, toggle: fn(usize), own: usize
     };
     let mut before = layout_of(hwnd, bar);
     let mut strips = strips_of(hwnd, &before, cell).len();
+    let mut flipped = 0;
     if !open {
         toggle(own);
-        strips = strips_of(hwnd, &layout_of(hwnd, bar), cell).len();
+        let after = layout_of(hwnd, bar);
+        strips = strips_of(hwnd, &after, cell).len();
+        flipped = count_flipped(bar.edge(), &before, &after);
     } else {
         before.flags.retain(|f| f.0 == cell);
     }
@@ -624,6 +636,7 @@ fn move_panel(hwnd: HWND, cell: usize, open: bool, toggle: fn(usize), own: usize
             pending: open.then_some(toggle),
             closing: open,
             strips,
+            flipped,
             elapsed: 0.0,
             last: None,
         });
@@ -657,11 +670,19 @@ fn panel_tick(hwnd: HWND) {
             moving.pending = None;
             moving.elapsed = 0.0;
             toggle(moving.bar);
+            if let Some(bar) = bar {
+                let after = layout_of(hwnd, bar);
+                moving.flipped = count_flipped(bar.edge(), &moving.before, &after);
+            }
             false
         }
         Some(_) => false,
-        None if moving.closing => moving.elapsed >= jtb_core::intro::fold_ms(moving.strips) - wave,
-        None => moving.elapsed >= jtb_core::intro::duration_ms(moving.strips),
+        None if moving.closing => moving.elapsed >= jtb_core::intro::chain_ms(moving.flipped, true),
+        None => {
+            let wait = jtb_core::intro::duration_ms(moving.strips)
+                .max(jtb_core::intro::chain_ms(moving.flipped, false));
+            moving.elapsed >= wait
+        }
     };
     if !done {
         PANELS.with_borrow_mut(|motions| motions.push(moving));
@@ -685,10 +706,11 @@ fn draw_panel_motion(hwnd: HWND, bar: AppBar, scene: &mut Scene, views: &[Button
             closing_out,
             m.closing,
             m.strips,
+            m.flipped,
             m.elapsed,
         ))
     });
-    let Some((cell, before, closing_out, closing, strips, elapsed)) = state else {
+    let Some((cell, before, closing_out, closing, strips, flipped, elapsed)) = state else {
         return false;
     };
     let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
@@ -699,12 +721,22 @@ fn draw_panel_motion(hwnd: HWND, bar: AppBar, scene: &mut Scene, views: &[Button
         jtb_core::intro::ripple_over(scene, &shown, at, scale);
         return true;
     }
-    let part = if closing {
-        jtb_core::intro::follow(strips, jtb_core::intro::wave_ms(strips) + elapsed)
-    } else {
+    let (part, bounce_base) = jtb_core::intro::chain_step(flipped, elapsed, closing);
+    let mut bounce = bounce_base * scale;
+    if !closing {
         jtb_core::intro::ripple_over(scene, &shown, elapsed, scale);
-        jtb_core::intro::room(strips, elapsed)
-    };
+    } else if bounce > 0.0 {
+        let row_bottom = now
+            .rows
+            .iter()
+            .map(|r| r.bottom)
+            .fold(f32::NEG_INFINITY, f32::max);
+        let tray_top = now.tray.iter().map(|r| r.top).fold(f32::INFINITY, f32::min);
+        if row_bottom.is_finite() && tray_top.is_finite() {
+            let headroom = (tray_top - row_bottom).max(0.0);
+            bounce = bounce.min(headroom * 0.75);
+        }
+    }
     let mut from = Vec::new();
     let mut to = Vec::new();
     if before.rows.len() == now.rows.len() && views.len() == now.rows.len() {
@@ -722,8 +754,14 @@ fn draw_panel_motion(hwnd: HWND, bar: AppBar, scene: &mut Scene, views: &[Button
         let before_drawn: Vec<Rect> = (0..before.rows.len())
             .map(|i| drawn(&before.rows, i))
             .collect();
-        let to_rows =
-            jtb_core::intro::chain_rows(&before_drawn, &from_rows, &before_tiled, &now_tiled, part);
+        let to_rows = jtb_core::intro::chain_rows_bounced(
+            &before_drawn,
+            &from_rows,
+            &before_tiled,
+            &now_tiled,
+            part,
+            bounce,
+        );
         from.extend(from_rows);
         to.extend(to_rows);
     }
