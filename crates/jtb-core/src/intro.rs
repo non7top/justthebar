@@ -3,10 +3,11 @@
 
 use std::ops::Range;
 
-use crate::scene::{Rect, Scene, HOT_PLAIN};
+use crate::effect::{self, Frame};
+use crate::scene::{Color, Rect, Scene};
 
 /// Milliseconds one button takes to appear, and later to swell and settle.
-const BUTTON_MS: f32 = 500.0;
+pub(crate) const BUTTON_MS: f32 = 500.0;
 
 /// Milliseconds between neighbouring buttons; less on a full bar, so that a wave stays short.
 const STEP_MS: f32 = 80.0;
@@ -24,7 +25,7 @@ const FLASH: f32 = 2.0;
 const LAST_PACE: f32 = 10.0 / 13.0;
 
 /// How much larger a button is at the top of its swell.
-const SWELL: f32 = 0.08;
+pub(crate) const SWELL: f32 = 0.08;
 
 /// No bar's ripple is longer than this.
 pub const LONGEST_MS: f32 = (2.0 + LAST_PACE) * (SPREAD_MS + BUTTON_MS);
@@ -43,13 +44,13 @@ pub fn duration_ms(buttons: usize) -> f32 {
     (2.0 + LAST_PACE) * wave_ms(buttons)
 }
 
-fn contains(outer: Rect, inner: Rect) -> bool {
+pub(crate) fn contains(outer: Rect, inner: Rect) -> bool {
     let x = (inner.left + inner.right) / 2.0;
     let y = (inner.top + inner.bottom) / 2.0;
     x >= outer.left && x < outer.right && y >= outer.top && y < outer.bottom
 }
 
-fn grow(rect: Rect, about: Rect, by: f32) -> Rect {
+pub(crate) fn grow(rect: Rect, about: Rect, by: f32) -> Rect {
     let x = (about.left + about.right) / 2.0;
     let y = (about.top + about.bottom) / 2.0;
     Rect {
@@ -165,6 +166,12 @@ pub fn relayout(scene: &mut Scene, from: &[Rect], to: &[Rect]) {
     for label in &mut scene.labels {
         if let Some((old, new)) = rows().find(|(old, _)| contains(*old, label.rect)) {
             label.rect = mapped(label.rect, old, new);
+        }
+    }
+    for stroke in &mut scene.strokes {
+        let r = stroke.rect;
+        if let Some((old, new)) = rows().find(|(old, _)| contains(*old, r)) {
+            stroke.rect = mapped(r, old, new);
         }
     }
     if let Some(hot) = scene.hot.as_mut() {
@@ -346,43 +353,20 @@ pub fn ripple_spread(scene: &mut Scene, buttons: &[Rect], count: usize, elapsed:
         let background = (shown / BACKGROUND).min(1.0);
         let content = ((shown - BACKGROUND) / (1.0 - BACKGROUND)).max(0.0);
 
-        // A button's own fills lie within it; the glass under it is larger.
-        let within = |r: Rect| {
-            r.left >= button.left - 0.5
-                && r.top >= button.top - 0.5
-                && r.right <= button.right + 0.5
-                && r.bottom <= button.bottom + 0.5
+        let frame = Frame {
+            grow: by,
+            face: background * (1.0 + FLASH * (1.0 - shown)),
+            content,
+            ..Frame::default()
         };
-        let flash = 1.0 + FLASH * (1.0 - shown);
-        for fill in scene.fills.iter_mut().filter(|f| within(f.rect)) {
-            fill.color.a = (fill.color.a * background * flash).min(1.0);
-            fill.rect = grow(fill.rect, button, by);
-            if let Some(round) = fill.round.as_mut() {
-                round.bounds = grow(round.bounds, button, by);
-                // A theme draws its face in its own colors, not the fill's.
-                if let Some(face) = round.face.as_mut() {
-                    face.fade(background * flash);
-                }
-            }
-        }
-        for stroke in scene.strokes.iter_mut().filter(|s| within(s.rect)) {
-            stroke.color.a *= background;
-        }
-        for draw in scene.icons.iter_mut().filter(|d| contains(button, d.rect)) {
-            draw.opacity *= content;
-            draw.rect = grow(draw.rect, button, by);
-        }
-        for label in scene.labels.iter_mut().filter(|l| contains(button, l.rect)) {
-            label.opacity *= content;
-            label.rect = grow(label.rect, button, by);
-        }
+        let outline = effect::apply(scene, button, &frame, Color::rgb(1.0, 1.0, 1.0), scale);
         // Only one button can carry the hover light: the one nearest the top of its swell.
         if swell > 0.01 && lit.is_none_or(|(most, _)| swell > most) {
-            lit = Some((swell, grow(button, button, by)));
+            lit = Some((swell, outline));
         }
     }
     if let Some((_, bounds)) = lit {
-        scene.hot_track(bounds, None, HOT_PLAIN, scale);
+        effect::light(scene, bounds, scale);
     }
 }
 

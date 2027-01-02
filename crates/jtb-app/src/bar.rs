@@ -76,6 +76,8 @@ const SCROLL_TICK_MS: u32 = 30;
 /// Drives the push-aside wobble-rebounce springs during button drag-and-drop.
 const TIMER_DRAG_SPRING: usize = 7;
 const TIMER_ANIMATE: usize = 10;
+/// Redraws a bar with an effect on a title.
+const TIMER_EFFECT: usize = 12;
 const ANIMATE_TICK_MS: u32 = 33;
 const DRAG_TICK_MS: u32 = 16;
 /// How long the pointer rests on a button before its window previews open.
@@ -827,6 +829,60 @@ fn group_tick(hwnd: HWND) {
     }
 }
 
+/// Plays the effects of the group titles, and keeps the bar redrawn while one has any.
+fn title_effects(
+    hwnd: HWND,
+    scene: &mut Scene,
+    edge: Edge,
+    views: &[ButtonView],
+    rows: &[Rect],
+    moving: &[(Range<usize>, Motion)],
+    scale: f32,
+) {
+    let theme = crate::theme::current();
+    let mut from: Vec<Rect> = (views.iter().zip(rows).enumerate())
+        .map(|(i, (view, row))| {
+            let child = view.child && !is_tile(edge, rows, i);
+            row_rect(edge, *row, child, scale)
+        })
+        .collect();
+    if !moving.is_empty() {
+        if let Some(bar) = bar_for(hwnd) {
+            from = moved_rows(hwnd, bar, &from, moving);
+        }
+    }
+    let titles: Vec<(Rect, &str)> = (views.iter().zip(from))
+        .filter(|(view, _)| view.header && !view.idle)
+        .filter_map(|(view, rect)| {
+            let name = view.effect.as_deref().or_else(|| theme.animation())?;
+            let moved = Rect {
+                left: rect.left + view.offset_x,
+                top: rect.top + view.offset_y,
+                right: rect.right + view.offset_x,
+                bottom: rect.bottom + view.offset_y,
+            };
+            (name != "none").then_some((moved, name))
+        })
+        .collect();
+    if titles.is_empty() {
+        let _ = unsafe { KillTimer(Some(hwnd), TIMER_EFFECT) };
+        return;
+    }
+    let elapsed = crate::effects::elapsed_ms();
+    for (index, &(rect, name)) in titles.iter().enumerate() {
+        let Some(frame) = crate::effects::frame(name, elapsed, index, titles.len()) else {
+            continue;
+        };
+        let outline = jtb_core::effect::apply(scene, rect, &frame, theme.group_line().color, scale);
+        if frame.light > 0.01 {
+            jtb_core::effect::light(scene, outline, scale);
+        }
+    }
+    unsafe {
+        SetTimer(Some(hwnd), TIMER_EFFECT, ANIMATE_TICK_MS, None);
+    }
+}
+
 /// The buttons of the moving groups on one bar, with each group's motion.
 fn moving_groups(at: crate::BarRef) -> Vec<(Range<usize>, Motion)> {
     let moving: Vec<(String, Motion)> = GROUP_MOTIONS.with_borrow(|motions| {
@@ -1488,6 +1544,15 @@ fn paint(hwnd: HWND, bar: AppBar) {
     }
     if intro.is_none() {
         rippling |= draw_panel_motion(hwnd, bar, &mut scene, &views);
+        title_effects(
+            hwnd,
+            &mut scene,
+            bar.edge(),
+            &views,
+            &row_rects,
+            &moving,
+            scale,
+        );
     }
     // The ripple has the hover light while it plays.
     let lit = hover.filter(|_| !dragging && !rippling).and_then(|i| {
@@ -2890,6 +2955,10 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                 let cell =
                     BARS.with_borrow(|bars| bars.iter().find(|b| b.hwnd == hwnd)?.tray_hover);
                 animate_under(hwnd, cell);
+                LRESULT(0)
+            }
+            WM_TIMER if wparam.0 == TIMER_EFFECT => {
+                let _ = InvalidateRect(Some(hwnd), None, false);
                 LRESULT(0)
             }
             WM_TIMER if wparam.0 == TIMER_GROUP => {

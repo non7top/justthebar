@@ -22,6 +22,8 @@ pub enum Kind {
     Border,
     /// `icon-color`, a color, or `none`.
     Glow,
+    /// The name of an effect, or `none`.
+    Effect,
 }
 
 impl Kind {
@@ -32,6 +34,7 @@ impl Kind {
             Kind::Length => "length in px",
             Kind::Border => "Npx solid color, or none",
             Kind::Glow => "icon-color, color, or none",
+            Kind::Effect => "an effect's name, or none",
         }
     }
 }
@@ -57,6 +60,12 @@ pub const SCHEMA: &[Property] = &[
         name: "inner-border",
         kind: Kind::Border,
         help: "Line inside a group title, over its face.",
+    },
+    Property {
+        selectors: &["button.group"],
+        name: "animation",
+        kind: Kind::Effect,
+        help: "Effect that runs on group titles.",
     },
     Property {
         selectors: &["bar"],
@@ -212,6 +221,7 @@ pub struct Theme {
     /// In the order of [`BUTTONS`].
     buttons: [Style; 5],
     group: Option<Border>,
+    animation: Option<String>,
 }
 
 impl Theme {
@@ -223,6 +233,16 @@ impl Theme {
             "win7" => Theme::parse(include_str!("../../../themes/win7.css")).ok(),
             _ => None,
         }
+    }
+
+    /// The line of a group title.
+    pub fn group_line(&self) -> Border {
+        self.group.unwrap_or(GROUP_LINE)
+    }
+
+    /// The effect that runs on group titles, unless a group has its own.
+    pub fn animation(&self) -> Option<&str> {
+        self.animation.as_deref()
     }
 
     pub fn parse(text: &str) -> Result<Theme, String> {
@@ -278,6 +298,14 @@ impl Theme {
                 property.kind.syntax()
             )
         };
+        if selector == "button.group" && name == "animation" {
+            let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+            if value.is_empty() || !value.chars().all(plain) {
+                return Err(bad());
+            }
+            self.animation = Some(value.to_string());
+            return Ok(());
+        }
         if selector == "button.group" {
             self.group = Some(border(value).ok_or_else(bad)?);
             return Ok(());
@@ -554,7 +582,7 @@ impl Scene {
             let dragged = view.drag == Drag::Source && !view.lifted;
             let opacity = if dragged { DRAGGED_OPACITY } else { 1.0 };
             let style = theme.resolve(view.active, view.flashing, view.hovered);
-            let line = theme.group.unwrap_or(GROUP_LINE);
+            let line = theme.group_line();
             if view.header && line.width > 0.0 {
                 // Just inside the button's own outline.
                 let inset = scale.round().max(1.0);
@@ -678,6 +706,7 @@ mod tests {
                 Kind::Length => "1px",
                 Kind::Border => "1px solid #fff",
                 Kind::Glow => "icon-color",
+                Kind::Effect => "breathing",
             };
             for selector in property.selectors {
                 let rule = format!("{selector} {{ {}: {value} }}", property.name);

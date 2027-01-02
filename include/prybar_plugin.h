@@ -59,4 +59,32 @@ typedef const PrybarPlugin *(*PrybarEntry)(uint32_t host_abi);
 
 _Static_assert(sizeof(PrybarState) == 632, "PrybarState layout");
 
+/* Effects: a second kind of plugin, DLLs in the `effects` folder beside the exe. */
+
+/* How one button looks. The host fills in `size` and the values of a button left alone. */
+typedef struct PrybarFrame {
+    uint32_t size;
+    float grow;         /* factor on the size, 0.5 to 1.5 */
+    float face;         /* factor on the opacity of the face, 0 to 2 */
+    float content;      /* factor on the opacity of icon and title, 0 to 1 */
+    float light;        /* the light of a resting pointer, 0 to 1 */
+    float glow;         /* outer glow, 0 to 1 */
+    uint32_t glow_tint; /* PRYBAR_RGB, or 0 for the theme's color */
+} PrybarFrame;
+
+typedef struct PrybarEffect {
+    uint32_t abi_version; /* PRYBAR_ABI_VERSION */
+    uint32_t size;        /* sizeof(PrybarEffect) */
+    const char *name;        /* in the menu and in themes */
+    const char *description;
+    /* Called on the UI thread for every redraw, so it has to be cheap. `index` of `count` buttons
+     * the effect runs on, from the top. Returns 0 to leave the button alone. */
+    int32_t (*frame)(float elapsed_ms, uint32_t index, uint32_t count, PrybarFrame *out);
+} PrybarEffect;
+
+/* The one export: `const PrybarEffect *prybar_effect(uint32_t host_abi)`. */
+typedef const PrybarEffect *(*PrybarEffectEntry)(uint32_t host_abi);
+
+_Static_assert(sizeof(PrybarFrame) == 28, "PrybarFrame layout");
+
 #endif

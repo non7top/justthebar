@@ -27,7 +27,7 @@ error is not applied, and `prybar.log` names the line. What a file leaves out lo
 - `button.active`: the focused window
 - `button:hover` and `button.active:hover`: under the pointer (widgets take `button:hover`)
 - `button.flashing`: a window that asks for attention, hovered or not
-- `button.group`: a group title; takes only `inner-border`, drawn over the face. Without this
+- `button.group`: a group title; takes `animation` (an [effect](plugins.md#effects)) and `inner-border`, drawn over the face. Without this
   rule the line is yellow, and `none` removes it
 
 Several can share a rule, separated by commas. A later selector in this list overrides an earlier
@@ -35,7 +35,7 @@ one, property by property.
 
 ## Properties
 
-`bar` takes only the first of these, `button.group` only `inner-border`, the other button selectors all but the first:
+`bar` takes only the first of these, `button.group` only `inner-border` and `animation`, the other button selectors all but the first:
 
 | Property | Value | Sets |
 | --- | --- | --- |
@@ -46,6 +46,7 @@ one, property by property.
 | `border` | Npx solid color, or none | the line around the button |
 | `inner-border` | Npx solid color, or none | the line just inside it |
 | `glow` | icon-color, color, or none | the light under the pointer |
+| `animation` | an effect's name, or none | the effect on group titles |
 
 `inner-border` and `glow` are not CSS. Setting `background`, `border` or `inner-border` replaces
 the built-in bevel, so set all three for a complete look.

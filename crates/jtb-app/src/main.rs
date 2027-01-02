@@ -6,6 +6,7 @@ mod bar;
 mod calendar;
 mod dialog;
 mod editor;
+mod effects;
 mod exitip;
 mod hardware;
 mod plugins;
@@ -1405,6 +1406,7 @@ fn start_row(config: &StartConfig) -> (ButtonView, Click) {
         lifted: false,
         start: Some(start_view(config)),
         tiling: Default::default(),
+        effect: None,
         icon: None,
     };
     (view, Click::Start)
@@ -1735,6 +1737,7 @@ fn build_bar(at: BarRef, config: &Config, pins: &[PinConfig]) -> Vec<(ButtonView
                         } else {
                             Default::default()
                         },
+                        effect: None,
                         icon: if child && group_shares_exe && !own_icons.contains(&key) {
                             None
                         } else {
@@ -1791,6 +1794,7 @@ fn build_bar(at: BarRef, config: &Config, pins: &[PinConfig]) -> Vec<(ButtonView
                         lifted: false,
                         start: None,
                         tiling: Default::default(),
+                        effect: tilings.effects.get(&key).map(|e| e.as_str().into()),
                         icon: pin
                             .and_then(|i| pins.get(i))
                             .and_then(|p| exe_icon(&p.path))
@@ -2366,6 +2370,21 @@ pub fn context_menu(at: BarRef, index: usize, hwnd: HWND) {
                     format!("{label}{current}")
                 })
                 .collect();
+            let chosen = UI_STATE.with_borrow(|s| s.effects.get(key).cloned());
+            let mut effects = vec![None, Some("none".to_string())];
+            effects.extend(effects::names().into_iter().map(Some));
+            let effect_labels: Vec<String> = effects
+                .iter()
+                .map(|effect| {
+                    let label = match effect.as_deref() {
+                        None => "As the theme says",
+                        Some("none") => "None",
+                        Some(name) => name,
+                    };
+                    let current = if *effect == chosen { " (current)" } else { "" };
+                    format!("{label}{current}")
+                })
+                .collect();
             let mut items = vec![
                 MenuItem::Action {
                     label: "Launch new",
@@ -2417,6 +2436,19 @@ pub fn context_menu(at: BarRef, index: usize, hwnd: HWND) {
                             label,
                             enabled: true,
                             id: 10 + i,
+                        })
+                        .collect(),
+                },
+                MenuItem::Submenu {
+                    label: "Title effect",
+                    enabled: true,
+                    items: effect_labels
+                        .iter()
+                        .enumerate()
+                        .map(|(i, label)| MenuItem::Action {
+                            label,
+                            enabled: true,
+                            id: 20 + i,
                         })
                         .collect(),
                 },
@@ -2480,6 +2512,12 @@ pub fn context_menu(at: BarRef, index: usize, hwnd: HWND) {
                 Some(id) if (10..10 + TILE_CHOICES.len()).contains(&id) => {
                     let after = TILE_CHOICES[id - 10].1;
                     UI_STATE.with_borrow_mut(|s| s.set_tile_after(key, after));
+                    save_state();
+                    bar::invalidate_all();
+                }
+                Some(id) if (20..20 + effects.len()).contains(&id) => {
+                    let effect = effects.swap_remove(id - 20);
+                    UI_STATE.with_borrow_mut(|s| s.set_effect(key, effect));
                     save_state();
                     bar::invalidate_all();
                 }
