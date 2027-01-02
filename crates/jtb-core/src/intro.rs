@@ -322,8 +322,9 @@ pub fn chain_rows_bounced(
     bounce: f32,
 ) -> Vec<Rect> {
     let n = before.len().min(now.len());
-    let mut out = Vec::with_capacity(n);
-    let mut floor_y: Option<f32> = None;
+    let mut out: Vec<Rect> = Vec::with_capacity(n);
+    let mut cur_line_floor: Option<f32> = None;
+    let mut prev_was_flipped = false;
     let mut trail_bounce = 0.0;
     let mut i = 0;
     while i < n {
@@ -335,22 +336,36 @@ pub fn chain_rows_bounced(
                 r.top += trail_bounce;
                 r.bottom += trail_bounce;
             }
-            if let Some(min_top) = floor_y {
-                let prev_gap = if i > 0 {
-                    let b_gap = (before[i].top - before[i - 1].bottom).max(0.0);
-                    let n_gap = (now[i].top - now[i - 1].bottom).max(0.0);
-                    b_gap + (n_gap - b_gap) * part
-                } else {
-                    0.0
-                };
-                let needed = min_top + prev_gap;
-                if r.top < needed {
-                    let shift = needed - r.top;
-                    r.top += shift;
-                    r.bottom += shift;
+            let same_line = i > 0
+                && !prev_was_flipped
+                && (before[i].top - before[i - 1].top).abs() < 0.5
+                && (now[i].top - now[i - 1].top).abs() < 0.5;
+            if same_line {
+                // Keep sibling tiles on the same horizontal line aligned instead of stacking them.
+                let shift = out[i - 1].top - r.top;
+                r.top += shift;
+                r.bottom += shift;
+            } else {
+                let prev_line_floor = cur_line_floor;
+                cur_line_floor = None;
+                if let Some(min_top) = prev_line_floor {
+                    let prev_gap = if i > 0 {
+                        let b_gap = (before[i].top - before[i - 1].bottom).max(0.0);
+                        let n_gap = (now[i].top - now[i - 1].bottom).max(0.0);
+                        b_gap + (n_gap - b_gap) * part
+                    } else {
+                        0.0
+                    };
+                    let needed = min_top + prev_gap;
+                    if r.top < needed {
+                        let shift = needed - r.top;
+                        r.top += shift;
+                        r.bottom += shift;
+                    }
                 }
             }
-            floor_y = Some(floor_y.map_or(r.bottom, |m| m.max(r.bottom)));
+            cur_line_floor = Some(cur_line_floor.map_or(r.bottom, |m| m.max(r.bottom)));
+            prev_was_flipped = false;
             out.push(r);
             i += 1;
             continue;
@@ -381,7 +396,7 @@ pub fn chain_rows_bounced(
                 let dy = bounce * weight;
                 r.top += dy;
                 r.bottom += dy;
-                if let Some(min_top) = floor_y {
+                if let Some(min_top) = cur_line_floor {
                     let prev_gap = if i + k > 0 {
                         (now[i + k].top - now[i + k - 1].bottom).max(0.0)
                     } else {
@@ -399,9 +414,10 @@ pub fn chain_rows_bounced(
                     }
                 }
             }
-            floor_y = Some(floor_y.map_or(r.bottom, |m| m.max(r.bottom)));
+            cur_line_floor = Some(cur_line_floor.map_or(r.bottom, |m| m.max(r.bottom)));
             out.push(r);
         }
+        prev_was_flipped = true;
         if unfolding && bounce != 0.0 {
             trail_bounce = bounce;
         }
@@ -1029,5 +1045,51 @@ mod tests {
             chain_rows_bounced(&before, &rows, &before_tiled, &now_tiled, 1.0, 0.0),
             rows
         );
+    }
+
+    #[test]
+    fn non_flipped_tiled_rows_stay_on_horizontal_lines() {
+        let tile = |col: usize, row: usize| Rect {
+            left: 10.0 + col as f32 * 34.0,
+            top: 100.0 + row as f32 * 28.0,
+            right: 42.0 + col as f32 * 34.0,
+            bottom: 126.0 + row as f32 * 28.0,
+        };
+        let before = vec![
+            tile(0, 0),
+            tile(1, 0),
+            tile(2, 0),
+            tile(0, 1),
+            tile(1, 1),
+            Rect {
+                left: 10.0,
+                top: 156.0,
+                right: 190.0,
+                bottom: 182.0,
+            },
+            Rect {
+                left: 10.0,
+                top: 184.0,
+                right: 190.0,
+                bottom: 210.0,
+            },
+        ];
+        let now = vec![
+            tile(0, 0),
+            tile(1, 0),
+            tile(2, 0),
+            tile(0, 1),
+            tile(1, 1),
+            tile(0, 2),
+            tile(1, 2),
+        ];
+        let before_tiled = [true, true, true, true, true, false, false];
+        let now_tiled = [true; 7];
+        for p in [0.0, 0.25, 0.5, 1.0] {
+            let mid = chain_rows(&before, &now, &before_tiled, &now_tiled, p);
+            assert_eq!(mid[0].top, mid[1].top);
+            assert_eq!(mid[1].top, mid[2].top);
+            assert_eq!(mid[3].top, mid[4].top);
+        }
     }
 }
