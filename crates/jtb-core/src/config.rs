@@ -421,14 +421,58 @@ pub struct AiUsageConfig {
     /// The file the agents' status lines write their limits to.
     pub file: String,
     /// The widget shows its bars with their figures; a middle click on it writes this.
-    pub expanded: bool,
+    pub expanded: OnBars,
+}
+
+/// The bars a widget's switch is on for: `true` or `false` for all of them, or their numbers
+/// (0-based, as in `bars`), so that the same widget on two bars opens on its own.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum OnBars {
+    All(bool),
+    Listed(Vec<usize>),
+}
+
+impl Default for OnBars {
+    fn default() -> Self {
+        OnBars::All(false)
+    }
+}
+
+impl OnBars {
+    pub fn on(&self, bar: usize) -> bool {
+        match self {
+            OnBars::All(all) => *all,
+            OnBars::Listed(bars) => bars.contains(&bar),
+        }
+    }
+
+    /// With the switch of `bar` turned, of the `bars` there are.
+    pub fn toggled(&self, bar: usize, bars: usize) -> OnBars {
+        let mut on: Vec<usize> = (0..bars.max(bar + 1))
+            .filter(|&b| self.on(b) != (b == bar))
+            .collect();
+        on.dedup();
+        match on.is_empty() {
+            true => OnBars::All(false),
+            false => OnBars::Listed(on),
+        }
+    }
+
+    /// As it is written in the config file.
+    pub fn to_json(&self) -> serde_json::Value {
+        match self {
+            OnBars::All(all) => (*all).into(),
+            OnBars::Listed(bars) => bars.clone().into(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct MemoryConfig {
     /// As `ai_usage.expanded`, for the memory widget.
-    pub expanded: bool,
+    pub expanded: OnBars,
 }
 
 /// Where the weather widget reads for, and how it says it.
@@ -439,7 +483,7 @@ pub struct WeatherConfig {
     pub place: String,
     pub units: crate::weather::Units,
     /// The widget keeps to its icon and temperature; a middle click on it writes this.
-    pub collapsed: bool,
+    pub collapsed: OnBars,
     /// Sent to ipinfo.io with the location lookup; empty asks without one.
     pub token: String,
 }
@@ -466,7 +510,7 @@ impl Default for ThroneConfig {
 pub struct MediaConfig {
     /// The now playing widget shows its cover as a square on side bars; a middle click on it
     /// writes this.
-    pub big_cover: bool,
+    pub big_cover: OnBars,
 }
 
 pub const CONFIG_VERSION: u32 = 1;
@@ -792,18 +836,18 @@ mod tests {
 
     #[test]
     fn the_weather_panel_is_expanded_until_saved_collapsed() {
-        assert!(!Config::parse("{}").unwrap().weather.collapsed);
+        assert!(!Config::parse("{}").unwrap().weather.collapsed.on(0));
         let saved = Config::parse(r#"{"weather": {"collapsed": true}}"#).unwrap();
-        assert!(saved.weather.collapsed);
+        assert!(saved.weather.collapsed.on(0));
     }
 
     #[test]
     fn the_memory_and_usage_panels_are_collapsed_until_saved_expanded() {
         let defaults = Config::parse("{}").unwrap();
-        assert!(!defaults.memory.expanded && !defaults.ai_usage.expanded);
+        assert!(!defaults.memory.expanded.on(0) && !defaults.ai_usage.expanded.on(0));
         let saved = r#"{"memory": {"expanded": true}, "ai_usage": {"expanded": true}}"#;
         let saved = Config::parse(saved).unwrap();
-        assert!(saved.memory.expanded && saved.ai_usage.expanded);
+        assert!(saved.memory.expanded.on(0) && saved.ai_usage.expanded.on(0));
     }
 
     #[test]
@@ -823,10 +867,23 @@ mod tests {
     }
 
     #[test]
+    fn a_switch_is_turned_for_one_bar_only() {
+        let off = OnBars::default();
+        let one = off.toggled(1, 2);
+        assert_eq!(one, OnBars::Listed(vec![1]));
+        assert!(one.on(1) && !one.on(0));
+        assert_eq!(one.toggled(1, 2), OnBars::All(false));
+        // A file that has it on for every bar turns off on the clicked one alone.
+        assert_eq!(OnBars::All(true).toggled(0, 2), OnBars::Listed(vec![1]));
+        let saved = Config::parse(r#"{"memory": {"expanded": [1]}}"#).unwrap();
+        assert!(saved.memory.expanded.on(1) && !saved.memory.expanded.on(0));
+    }
+
+    #[test]
     fn the_big_cover_is_off_until_saved() {
-        assert!(!Config::parse("{}").unwrap().media.big_cover);
+        assert!(!Config::parse("{}").unwrap().media.big_cover.on(0));
         let saved = Config::parse(r#"{"media": {"big_cover": true}}"#).unwrap();
-        assert!(saved.media.big_cover);
+        assert!(saved.media.big_cover.on(0));
         assert!(Config::parse(r#"{"media": {"cover": true}}"#).is_err());
     }
 

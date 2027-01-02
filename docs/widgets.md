@@ -204,7 +204,9 @@ containers.
 
 The `memory` and `ai-usage` widgets have panels too, shown the same way: each bar with its
 figures, and for the limits when they reset or, over pace, when they run out. They start collapsed;
-a middle click expands one, saved as `"expanded"` under `memory` or `ai_usage`. Flags from one row
+a middle click expands one, saved as `"expanded"` under `memory` or `ai_usage`. Each bar keeps its own: the value is the list of bars (0-based, as in
+`bars`) it is on for, or `true` or `false` for all of them. `big_cover` and the weather's
+`collapsed` are saved the same way. Flags from one row
 stack.
 
 On a side bar a middle click on the widget collapses the panel to the icon, temperature and town, and

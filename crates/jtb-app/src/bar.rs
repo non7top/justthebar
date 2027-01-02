@@ -2403,7 +2403,7 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                         if crate::widget_input(at, jtb_win::plugin::Input::Middle) {
                             return LRESULT(0);
                         }
-                        let toggle: Option<fn()> = match crate::widget_at(at) {
+                        let toggle: Option<fn(usize)> = match crate::widget_at(at) {
                             Some("media") => Some(crate::toggle_big_cover),
                             Some("weather") => Some(crate::toggle_weather_panel),
                             Some("memory") => Some(crate::toggle_memory_panel),
@@ -2413,7 +2413,12 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                         match toggle {
                             Some(toggle) if !crate::editing() && !bar.edge().is_horizontal() => {
                                 jtb_win::tooltip::hide();
-                                toggle();
+                                let own = BARS.with_borrow(|bars| {
+                                    bars.iter().find(|b| b.hwnd == hwnd).map(|b| b.index)
+                                });
+                                if let Some(own) = own {
+                                    toggle(own);
+                                }
                             }
                             _ => crate::tray_mouse(at, Mouse::Up(Side::Middle)),
                         }

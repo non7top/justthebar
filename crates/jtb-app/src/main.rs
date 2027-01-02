@@ -26,7 +26,8 @@ use std::time::SystemTime;
 
 use jtb_core::activity::{self, ActivityState, NotificationRule};
 use jtb_core::config::{
-    Action, Button, Config, GlassKind, GroupConfig, PinConfig, StartConfig, StartMenu, Target,
+    Action, Button, Config, GlassKind, GroupConfig, OnBars, PinConfig, StartConfig, StartMenu,
+    Target,
 };
 use jtb_core::containers::Placing;
 use jtb_core::grouping::{build_rows, Row, Rules};
@@ -491,7 +492,7 @@ pub fn widget_views(
     let hovered = hovered
         .and_then(|at| cells.iter().position(|&c| c == at))
         .and_then(|local| local.checked_sub(tray_cells));
-    widgets::bar_views(&shown, hovered)
+    widgets::bar_views(bar_index, &shown, hovered)
 }
 
 /// The cells bar `index` shows in its notification area, in layout order. A cell is numbered
@@ -898,50 +899,38 @@ pub fn save_containers(rows: &[jtb_core::containers::Container]) {
     });
 }
 
-/// Turns the now playing widget's square cover on or off, in the config file.
-pub fn toggle_big_cover() {
-    let big = !current_config().media.big_cover;
-    edit_config(|root| {
-        if let Some(root) = root.as_object_mut() {
-            let media = serde_json::json!({ "big_cover": big });
-            root.insert("media".to_string(), media);
-        }
-    });
-}
-
-/// Collapses or expands the weather widget's panel, in the config file.
-pub fn toggle_weather_panel() {
-    let collapsed = !current_config().weather.collapsed;
-    edit_config(|root| {
-        if let Some(root) = root.as_object_mut() {
-            let weather = root
-                .entry("weather")
-                .or_insert_with(|| serde_json::json!({}));
-            if let Some(weather) = weather.as_object_mut() {
-                weather.insert("collapsed".to_string(), collapsed.into());
-            }
-        }
-    });
-}
-
-/// Expands or collapses the panel saved as `expanded` under `section` of the config file.
-pub fn toggle_expanded(section: &str, expanded: bool) {
+/// Turns the switch `key` under `section` of the config file for the bar `bar` alone.
+fn toggle_on_bar(section: &str, key: &str, now: &OnBars, bar: usize) {
+    let value = now.toggled(bar, current_config().bars.len()).to_json();
     edit_config(|root| {
         if let Some(root) = root.as_object_mut() {
             let values = root.entry(section).or_insert_with(|| serde_json::json!({}));
             if let Some(values) = values.as_object_mut() {
-                values.insert("expanded".to_string(), (!expanded).into());
+                values.insert(key.to_string(), value);
             }
         }
     });
 }
 
-pub fn toggle_memory_panel() {
-    toggle_expanded("memory", current_config().memory.expanded);
+/// Shows or hides the big cover of the now playing widget on bar `bar`.
+pub fn toggle_big_cover(bar: usize) {
+    toggle_on_bar("media", "big_cover", &current_config().media.big_cover, bar);
 }
 
-pub fn toggle_usage_panel() {
-    toggle_expanded("ai_usage", current_config().ai_usage.expanded);
+/// Collapses or expands the weather widget's panel on bar `bar`.
+pub fn toggle_weather_panel(bar: usize) {
+    let now = current_config().weather.collapsed;
+    toggle_on_bar("weather", "collapsed", &now, bar);
+}
+
+pub fn toggle_memory_panel(bar: usize) {
+    let now = current_config().memory.expanded;
+    toggle_on_bar("memory", "expanded", &now, bar);
+}
+
+pub fn toggle_usage_panel(bar: usize) {
+    let now = current_config().ai_usage.expanded;
+    toggle_on_bar("ai_usage", "expanded", &now, bar);
 }
 
 /// Changes the config file as JSON, keeping what the change does not touch, and applies it.

@@ -555,9 +555,6 @@ impl Widget for Media {
     }
 
     fn expanded(&mut self) -> Option<Expanded> {
-        if !crate::current_config().media.big_cover {
-            return None;
-        }
         let playing = media::playing()?;
         let (face, size) = large_face(&(playing.art, playing.icon));
         let marked = jtb_core::media::marked_cover(face.as_deref(), size, playing.paused);
@@ -599,10 +596,7 @@ impl Widget for Memory {
             })
         });
         let vram = video.as_ref().ok().and_then(|v| v.read().ok());
-        let mut state = widget::memory_state(ram, vram);
-        if !crate::current_config().memory.expanded {
-            state.panel = None;
-        }
+        let state = widget::memory_state(ram, vram);
         Some(state)
     }
 }
@@ -656,14 +650,11 @@ impl Widget for AiUsage {
             .duration_since(SystemTime::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
         // Whole minutes, so that the widget is drawn again only once a minute.
-        let mut state = usage::usage_state(
+        let state = usage::usage_state(
             text.as_deref().unwrap_or_default(),
             now / 60 * 60,
             text.as_ref().err().map(String::as_str),
         );
-        if !config.expanded {
-            state.panel = None;
-        }
         Some(state)
     }
 }
@@ -804,10 +795,7 @@ impl Widget for Weather {
             token: config.token.trim().to_string(),
         });
         // Whole minutes, so that the widget is drawn again only once a minute.
-        let mut state = weather::weather_state(&view, crate::weather::now() / 60 * 60);
-        if config.collapsed {
-            state.panel = None;
-        }
+        let state = weather::weather_state(&view, crate::weather::now() / 60 * 60);
         Some(state)
     }
 }
@@ -1319,9 +1307,10 @@ pub fn tray_icons() -> Vec<Arc<Icon>> {
     })
 }
 
-/// The widgets of the cells `shown` (slots, or places in the flat list); `hovered` is the index
-/// among them.
-pub fn bar_views(shown: &[usize], hovered: Option<usize>) -> Vec<WidgetView> {
+/// The widgets bar `bar` shows in the cells `shown` (slots, or places in the flat list);
+/// `hovered` is the index among them.
+pub fn bar_views(bar: usize, shown: &[usize], hovered: Option<usize>) -> Vec<WidgetView> {
+    let config = crate::current_config();
     let slots = SLOTS.with_borrow(Vec::clone);
     let outlined = OUTLINED.get() || EDITING.get();
     CELLS.with_borrow(|cells| {
@@ -1340,7 +1329,20 @@ pub fn bar_views(shown: &[usize], hovered: Option<usize>) -> Vec<WidgetView> {
                     Some(shown) => view(shown, row, outlined, target, hovered),
                     None => empty_view(row, outlined, target, hovered),
                 };
-                drawn.part = match cell.widget.name() {
+                let name = cell.widget.name();
+                let closed = match name {
+                    "memory" => !config.memory.expanded.on(bar),
+                    "ai-usage" => !config.ai_usage.expanded.on(bar),
+                    "weather" => config.weather.collapsed.on(bar),
+                    _ => false,
+                };
+                if closed {
+                    drawn.panel = None;
+                }
+                if name == "media" && !config.media.big_cover.on(bar) {
+                    drawn.cover = None;
+                }
+                drawn.part = match name {
                     containers::TRAY => Some(Part::Tray),
                     containers::TASKS => Some(Part::Tasks),
                     _ => None,
