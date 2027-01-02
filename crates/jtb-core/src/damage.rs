@@ -4,13 +4,56 @@ use crate::scene::{IconDraw, Label, Rect, Scene};
 
 /// Room around what changed for antialiasing and the shadow of text.
 const MARGIN: f32 = 4.0;
+/// Cap on kept disjoint rectangles before the two closest in area are merged.
+const MAX_AREAS: usize = 8;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Damage {
     None,
-    /// Whole pixels.
-    Area(Rect),
+    /// Disjoint (non-overlapping) whole-pixel dirty rectangles.
+    Areas(Vec<Rect>),
     All,
+}
+
+fn rect_area(r: Rect) -> f32 {
+    (r.right - r.left).max(0.0) * (r.bottom - r.top).max(0.0)
+}
+
+fn rect_union(a: Rect, b: Rect) -> Rect {
+    Rect {
+        left: a.left.min(b.left),
+        top: a.top.min(b.top),
+        right: a.right.max(b.right),
+        bottom: a.bottom.max(b.bottom),
+    }
+}
+
+fn touches(a: Rect, b: Rect) -> bool {
+    a.left <= b.right && a.right >= b.left && a.top <= b.bottom && a.bottom >= b.top
+}
+
+fn merge_rect(list: &mut Vec<Rect>, mut r: Rect) {
+    while let Some(pos) = list.iter().position(|&other| touches(other, r)) {
+        let other = list.swap_remove(pos);
+        r = rect_union(r, other);
+    }
+    list.push(r);
+    if list.len() > MAX_AREAS {
+        let mut best = (0, 1, f32::INFINITY);
+        for i in 0..list.len() {
+            for j in (i + 1)..list.len() {
+                let waste = rect_area(rect_union(list[i], list[j]))
+                    - rect_area(list[i])
+                    - rect_area(list[j]);
+                if waste < best.2 {
+                    best = (i, j, waste);
+                }
+            }
+        }
+        let b = list.swap_remove(best.1);
+        let a = list.swap_remove(best.0);
+        merge_rect(list, rect_union(a, b));
+    }
 }
 
 impl Damage {
@@ -18,35 +61,64 @@ impl Damage {
         match (self, other) {
             (Damage::All, _) | (_, Damage::All) => Damage::All,
             (Damage::None, d) | (d, Damage::None) => d,
-            (Damage::Area(a), Damage::Area(b)) => Damage::Area(Rect {
-                left: a.left.min(b.left),
-                top: a.top.min(b.top),
-                right: a.right.max(b.right),
-                bottom: a.bottom.max(b.bottom),
-            }),
+            (Damage::Areas(mut a), Damage::Areas(b)) => {
+                for r in b {
+                    merge_rect(&mut a, r);
+                }
+                Damage::Areas(a)
+            }
         }
     }
 
     fn around(rect: Rect) -> Damage {
-        Damage::Area(Rect {
+        Damage::Areas(vec![Rect {
             left: (rect.left - MARGIN).floor(),
             top: (rect.top - MARGIN).floor(),
             right: (rect.right + MARGIN).ceil(),
             bottom: (rect.bottom + MARGIN).ceil(),
-        })
+        }])
+    }
+
+    fn clip(self, clip: Rect) -> Damage {
+        let bound = |r: Rect| {
+            let cut = Rect {
+                left: r.left.max(clip.left.floor()),
+                top: r.top.max(clip.top.floor()),
+                right: r.right.min(clip.right.ceil()),
+                bottom: r.bottom.min(clip.bottom.ceil()),
+            };
+            (cut.left < cut.right && cut.top < cut.bottom).then_some(cut)
+        };
+        match self {
+            Damage::None => Damage::None,
+            Damage::All => Damage::around(clip),
+            Damage::Areas(areas) => {
+                let mut out = Vec::new();
+                for r in areas {
+                    if let Some(cut) = bound(r) {
+                        merge_rect(&mut out, cut);
+                    }
+                }
+                if out.is_empty() {
+                    Damage::None
+                } else {
+                    Damage::Areas(out)
+                }
+            }
+        }
     }
 
     /// Whether drawing `rect` can change a pixel that is being redrawn.
-    pub fn reaches(self, rect: Rect) -> bool {
+    pub fn reaches(&self, rect: Rect) -> bool {
         match self {
             Damage::None => false,
             Damage::All => true,
-            Damage::Area(a) => {
+            Damage::Areas(areas) => areas.iter().any(|a| {
                 rect.left - MARGIN < a.right
                     && rect.right + MARGIN > a.left
                     && rect.top - MARGIN < a.bottom
                     && rect.bottom + MARGIN > a.top
-            }
+            }),
         }
     }
 }
@@ -100,8 +172,7 @@ pub fn between(old: &Scene, new: &Scene) -> Damage {
         || old.font_px != new.font_px
         || old.edge_line != new.edge_line
         || old.bevel != new.bevel
-        || old.panels != new.panels
-        || old.panes != new.panes;
+        || old.panels != new.panels;
     if everything {
         return Damage::All;
     }
@@ -111,6 +182,19 @@ pub fn between(old: &Scene, new: &Scene) -> Damage {
     if light(old) != light(new) {
         for hot in [old.hot, new.hot].into_iter().flatten() {
             damage = damage.join(Damage::around(hot.bounds));
+        }
+    }
+    if old.panes.len() == new.panes.len() {
+        for ((oc, op), (nc, np)) in old.panes.iter().zip(&new.panes) {
+            if oc != nc {
+                damage = damage.join(Damage::around(*oc)).join(Damage::around(*nc));
+            } else {
+                damage = damage.join(between(op, np).clip(*nc));
+            }
+        }
+    } else {
+        for (c, _) in old.panes.iter().chain(&new.panes) {
+            damage = damage.join(Damage::around(*c));
         }
     }
     damage
@@ -165,7 +249,10 @@ impl Tracker {
             self.earlier = vec![Damage::All; self.buffers.saturating_sub(1)];
         }
         // The next buffer is as many frames behind as there are buffers.
-        let redraw = self.earlier.iter().fold(now, |sum, d| sum.join(*d));
+        let redraw = self
+            .earlier
+            .iter()
+            .fold(now.clone(), |sum, d| sum.join(d.clone()));
         if !self.earlier.is_empty() {
             self.earlier.pop();
             self.earlier.insert(0, now);
@@ -213,12 +300,12 @@ mod tests {
     }
 
     fn area(top: f32, bottom: f32) -> Damage {
-        Damage::Area(Rect {
+        Damage::Areas(vec![Rect {
             left: 6.0,
             top,
             right: 104.0,
             bottom,
-        })
+        }])
     }
 
     #[test]
@@ -230,6 +317,40 @@ mod tests {
         let mut grown = old.clone();
         grown.background.a = 0.5;
         assert_eq!(between(&old, &grown), Damage::All);
+    }
+
+    #[test]
+    fn distant_changes_stay_disjoint() {
+        let old = scene(&[0.1, 0.1, 0.1, 0.1, 0.1]);
+        let new = scene(&[0.5, 0.1, 0.1, 0.1, 0.5]);
+        let damage = between(&old, &new);
+        assert!(!damage.reaches(rect(200.0)));
+        assert!(damage.reaches(rect(0.0)));
+        assert!(damage.reaches(rect(400.0)));
+    }
+
+    #[test]
+    fn pane_change_damages_only_inside_that_pane() {
+        let mut old = scene(&[0.1]);
+        let clip = Rect {
+            left: 10.0,
+            top: 300.0,
+            right: 100.0,
+            bottom: 500.0,
+        };
+        old.panes = vec![(clip, scene(&[0.1]))];
+        let mut new = old.clone();
+        new.panes[0].1.fills[0].rect.top = 310.0;
+        new.panes[0].1.fills[0].rect.bottom = 330.0;
+        let damage = between(&old, &new);
+        assert_ne!(damage, Damage::All);
+        assert!(!damage.reaches(rect(0.0)));
+        assert!(damage.reaches(Rect {
+            left: 10.0,
+            top: 310.0,
+            right: 100.0,
+            bottom: 330.0,
+        }));
     }
 
     #[test]
@@ -247,11 +368,14 @@ mod tests {
         assert_eq!(tracker.next(&scene(&[0.1, 0.1, 0.1])), Damage::All);
         // The other buffer is still empty.
         assert_eq!(tracker.next(&scene(&[0.5, 0.1, 0.1])), Damage::All);
-        assert_eq!(
-            tracker.next(&scene(&[0.5, 0.5, 0.1])),
-            area(0.0 - 4.0, 124.0)
-        );
-        assert_eq!(tracker.next(&scene(&[0.5, 0.5, 0.5])), area(96.0, 224.0));
+        let third = tracker.next(&scene(&[0.5, 0.5, 0.1]));
+        assert!(third.reaches(rect(0.0)));
+        assert!(third.reaches(rect(100.0)));
+        assert!(!third.reaches(rect(50.0)));
+        let fourth = tracker.next(&scene(&[0.5, 0.5, 0.5]));
+        assert!(!fourth.reaches(rect(0.0)));
+        assert!(fourth.reaches(rect(100.0)));
+        assert!(fourth.reaches(rect(200.0)));
     }
 
     #[test]
