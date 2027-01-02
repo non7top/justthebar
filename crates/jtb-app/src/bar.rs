@@ -133,11 +133,14 @@ struct BarWindow {
     drag_springs: DragSprings,
     drag_timer: bool,
     drag_last_tick: Option<std::time::Instant>,
+    cached_layout: Option<(u64, u32, u32, u32, Vec<ButtonView>, BarLayout)>,
+    last_pointer_paint: std::time::Instant,
     renderer: Option<Box<dyn Renderer>>,
 }
 
 thread_local! {
     static BARS: RefCell<Vec<BarWindow>> = const { RefCell::new(Vec::new()) };
+    static CONTENT_GEN: Cell<u64> = const { Cell::new(1) };
     static BEHIND_FULLSCREEN: RefCell<Vec<HWND>> = const { RefCell::new(Vec::new()) };
     static LAST_FULLSCREEN: Cell<Option<std::time::Instant>> = const { Cell::new(None) };
     /// What the tooltip of a tray or widget cell last said.
@@ -274,6 +277,8 @@ pub fn build(planned: Vec<Planned>, flush: bool, config: &Config) {
                 drag_springs: DragSprings::default(),
                 drag_timer: false,
                 drag_last_tick: None,
+                cached_layout: None,
+                last_pointer_paint: std::time::Instant::now(),
                 renderer,
             })
         });
@@ -904,31 +909,31 @@ fn moved_rows(
     rows: &[Rect],
     moving: &[(Range<usize>, Motion)],
 ) -> Vec<Rect> {
-    let views = crate::bar_views(bar_ref(hwnd));
+    let (views, layout) = cached_views_and_layout(hwnd, bar);
     if views.len() != rows.len() {
         return rows.to_vec();
     }
     let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
     // The rows as drawn: a window that is a whole row is indented.
-    let drawn = |views: &[ButtonView]| {
-        let raw = layout_with(hwnd, bar, views.len(), views).rows;
+    let indent = |raw: &[Rect], views: &[ButtonView]| {
         raw.iter()
             .zip(views)
             .enumerate()
             .map(|(i, (row, view))| {
-                let child = view.child && !is_tile(bar.edge(), &raw, i);
+                let child = view.child && !is_tile(bar.edge(), raw, i);
                 row_rect(bar.edge(), *row, child, scale)
             })
             .collect::<Vec<_>>()
     };
-    let open = drawn(&views);
+    let open = indent(&layout.rows, &views);
     let groups: Vec<_> = moving
         .iter()
         .filter(|(g, _)| g.end <= views.len())
         .map(|(g, motion)| {
             let mut rest = views.clone();
             rest.drain(g.clone());
-            (g.clone(), drawn(&rest), motion.closed(g.len()))
+            let raw = layout_with(hwnd, bar, rest.len(), &rest).rows;
+            (g.clone(), indent(&raw, &rest), motion.closed(g.len()))
         })
         .collect();
     let moved = jtb_core::intro::squeeze(&open, &groups);
@@ -1028,6 +1033,7 @@ pub fn restyle(appearance: &Appearance) {
 }
 
 pub fn invalidate_all() {
+    CONTENT_GEN.set(CONTENT_GEN.get().wrapping_add(1));
     let hwnds: Vec<HWND> = BARS.with_borrow(|bars| bars.iter().map(|b| b.hwnd).collect());
     for hwnd in hwnds {
         if BEHIND_FULLSCREEN.with_borrow(|hidden| hidden.contains(&hwnd)) {
@@ -1365,8 +1371,8 @@ fn paint(hwnd: HWND, bar: AppBar) {
         start.blend = blend;
         start.pressed = held;
     }
-    let row_rects = layout_of(hwnd, bar).rows;
-    let raw_views = crate::bar_views(at);
+    let (raw_views, layout) = cached_views_and_layout(hwnd, bar);
+    let row_rects = layout.rows;
     let drag_block = dragged_from
         .filter(|_| !link_drag)
         .map(|from| drag_block_range(&raw_views, from))
@@ -1557,16 +1563,23 @@ fn paint(hwnd: HWND, bar: AppBar) {
     // The ripple has the hover light while it plays.
     let lit = hover.filter(|_| !dragging && !rippling).and_then(|i| {
         let view = views.get(i).filter(|v| v.start.is_none())?;
-        Some((view, row_rects.get(i)?))
+        Some((i, view, row_rects.get(i)?))
     });
-    if let Some((view, row)) = lit {
+    if let Some((i, view, row)) = lit {
         let at = BARS.with_borrow(|bars| {
             // A drag from another program hovers a button without a pointer of ours.
             let entry = bars.iter().find(|b| b.hwnd == hwnd && b.hover.is_some());
             entry.and_then(|b| b.pointer)
         });
-        let bounds = row_rect(bar.edge(), *row, view.child, scale);
-        scene.hot_track(bounds, at, tint_of(&views, hover.unwrap_or(0)), scale);
+        let child = view.child && !is_tile(bar.edge(), &row_rects, i);
+        let base = row_rect(bar.edge(), *row, child, scale);
+        let bounds = Rect {
+            left: base.left + view.offset_x,
+            top: base.top + view.offset_y,
+            right: base.right + view.offset_x,
+            bottom: base.bottom + view.offset_y,
+        };
+        scene.hot_track(bounds, at, tint_of(&views, i), scale);
     }
     if tray_hover.is_some() && !dragging {
         let at =
@@ -1670,14 +1683,25 @@ fn paint(hwnd: HWND, bar: AppBar) {
 }
 
 /// Repaints as the pointer moves over a button, so that its glow keeps up.
-fn follow_pointer(hwnd: HWND, button: Option<usize>, lparam: LPARAM) {
+fn follow_pointer(hwnd: HWND, button: Option<usize>, tray: Option<usize>, lparam: LPARAM) {
     let (x, y) = point_of(lparam);
     let at = Some((x as f32, y as f32));
-    let moved = BARS.with_borrow_mut(|bars| {
+    let rippling = INTRO.get().is_some() || GROUP_MOTIONS.with_borrow(|m| !m.is_empty());
+    let want_glow = !rippling && (button.is_some() || tray.is_some_and(crate::is_widget_cell));
+    let now = std::time::Instant::now();
+    let repaint = BARS.with_borrow_mut(|bars| {
         let entry = bars.iter_mut().find(|b| b.hwnd == hwnd)?;
-        Some(std::mem::replace(&mut entry.pointer, at) != at)
+        let moved = std::mem::replace(&mut entry.pointer, at) != at;
+        let due = now.duration_since(entry.last_pointer_paint)
+            >= std::time::Duration::from_millis(DRAG_TICK_MS as u64);
+        if want_glow && !entry.dragging && moved && due {
+            entry.last_pointer_paint = now;
+            Some(true)
+        } else {
+            Some(false)
+        }
     });
-    if button.is_some() && moved == Some(true) {
+    if repaint == Some(true) {
         unsafe {
             let _ = InvalidateRect(Some(hwnd), None, false);
         }
@@ -1813,15 +1837,33 @@ enum Hit {
     Clock,
 }
 
-fn layout_of(hwnd: HWND, bar: AppBar) -> BarLayout {
-    let count = crate::bar_views(bar_ref(hwnd)).len();
-    layout_for(hwnd, bar, count)
+fn cached_views_and_layout(hwnd: HWND, bar: AppBar) -> (Vec<ButtonView>, BarLayout) {
+    let (width, height) = client_size(hwnd);
+    let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
+    let key = (CONTENT_GEN.get(), width, height, scale.to_bits());
+    let hit = BARS.with_borrow(|bars| {
+        bars.iter().find(|b| b.hwnd == hwnd).and_then(|b| {
+            b.cached_layout
+                .as_ref()
+                .filter(|(g, w, h, s, _, _)| (*g, *w, *h, *s) == key)
+                .map(|(_, _, _, _, views, layout)| (views.clone(), layout.clone()))
+        })
+    });
+    if let Some(pair) = hit {
+        return pair;
+    }
+    let views = crate::bar_views(bar_ref(hwnd));
+    let layout = layout_with(hwnd, bar, views.len(), &views);
+    BARS.with_borrow_mut(|bars| {
+        if let Some(entry) = bars.iter_mut().find(|b| b.hwnd == hwnd) {
+            entry.cached_layout = Some((key.0, key.1, key.2, key.3, views.clone(), layout.clone()));
+        }
+    });
+    (views, layout)
 }
 
-/// The layout the bar would have with `count` buttons.
-fn layout_for(hwnd: HWND, bar: AppBar, count: usize) -> BarLayout {
-    let views = crate::bar_views(bar_ref(hwnd));
-    layout_with(hwnd, bar, count, &views)
+fn layout_of(hwnd: HWND, bar: AppBar) -> BarLayout {
+    cached_views_and_layout(hwnd, bar).1
 }
 
 /// `layout_for` with the given buttons.
@@ -2318,12 +2360,6 @@ fn click(hwnd: HWND, bar: AppBar, lparam: LPARAM, button: Button) {
     }
 }
 
-fn row_is_closable(hwnd: HWND, index: usize) -> bool {
-    crate::bar_views(bar_ref(hwnd))
-        .get(index)
-        .is_some_and(|view| view.closable)
-}
-
 /// The button whose close button the point is on, once enough of it has slid in.
 fn close_hit(hwnd: HWND, bar: AppBar, lparam: LPARAM) -> Option<usize> {
     let (row, slide) = BARS.with_borrow(|bars| {
@@ -2337,12 +2373,10 @@ fn close_hit(hwnd: HWND, bar: AppBar, lparam: LPARAM) -> Option<usize> {
         return None;
     }
     let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
-    let rows = layout_of(hwnd, bar).rows;
+    let (views, layout) = cached_views_and_layout(hwnd, bar);
+    let rows = layout.rows;
     let rect = *rows.get(row)?;
-    let child = crate::bar_views(bar_ref(hwnd))
-        .get(row)
-        .is_some_and(|view| view.child)
-        && !is_tile(bar.edge(), &rows, row);
+    let child = views.get(row).is_some_and(|view| view.child) && !is_tile(bar.edge(), &rows, row);
     let close = close_rect(bar.edge(), row_rect(bar.edge(), rect, child, scale), slide);
     let (x, y) = point_of(lparam);
     let (x, y) = (x as f32, y as f32);
@@ -2446,7 +2480,8 @@ fn show_preview(hwnd: HWND, bar: AppBar) {
     });
     let Some(at) = at else { return };
     let windows = crate::row_windows(bar_ref(hwnd), at);
-    let Some(row) = layout_of(hwnd, bar).rows.get(at).copied() else {
+    let (views, layout) = cached_views_and_layout(hwnd, bar);
+    let Some(row) = layout.rows.get(at).copied() else {
         return;
     };
     let origin = bar_screen_origin(hwnd);
@@ -2458,7 +2493,7 @@ fn show_preview(hwnd: HWND, bar: AppBar) {
     };
     let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
     let (background, glass) = popup_style(hwnd);
-    let tint = tint_of(&crate::bar_views(bar_ref(hwnd)), at);
+    let tint = tint_of(&views, at);
     crate::preview::show(&windows, anchor, bar.edge(), scale, background, glass, tint);
 }
 
@@ -2500,14 +2535,6 @@ fn drop_preview(hwnd: HWND) {
     jtb_win::preview::hide();
 }
 
-fn row_is_tile(hwnd: HWND, row: usize) -> bool {
-    let Some(bar) = BARS.with_borrow(|bars| bars.iter().find(|b| b.hwnd == hwnd).map(|b| b.bar))
-    else {
-        return false;
-    };
-    is_tile(bar.edge(), &layout_of(hwnd, bar).rows, row)
-}
-
 /// Moves the hover highlight, and asks for `WM_MOUSELEAVE` once per entry into the window.
 fn hover_to(hwnd: HWND, hover: Option<usize>, tray: Option<usize>) -> Option<usize> {
     let moved = BARS.with_borrow(|bars| {
@@ -2515,8 +2542,15 @@ fn hover_to(hwnd: HWND, hover: Option<usize>, tray: Option<usize>) -> Option<usi
             .find(|b| b.hwnd == hwnd)
             .is_some_and(|b| b.hover != hover)
     });
-    let closable =
-        moved.then(|| hover.is_some_and(|i| row_is_closable(hwnd, i) && !row_is_tile(hwnd, i)));
+    let closable = moved.then(|| {
+        hover.is_some_and(|i| {
+            let Some(bar) = bar_for(hwnd) else {
+                return false;
+            };
+            let (views, layout) = cached_views_and_layout(hwnd, bar);
+            views.get(i).is_some_and(|v| v.closable) && !is_tile(bar.edge(), &layout.rows, i)
+        })
+    });
     let was = BARS.with_borrow(|bars| bars.iter().find(|b| b.hwnd == hwnd)?.tray_hover);
     let widget_changed =
         was.is_some_and(crate::is_start_cell) != tray.is_some_and(crate::is_start_cell);
@@ -2890,7 +2924,7 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                     } else if moved {
                         follow_preview(hwnd, bar, button);
                     }
-                    follow_pointer(hwnd, button.or(tray), lparam);
+                    follow_pointer(hwnd, button, tray, lparam);
                     close_catch_up(hwnd);
                     set_close_hot(hwnd, close_hit(hwnd, bar, lparam).is_some());
                     crate::tray_hover_events(before, tray);
