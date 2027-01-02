@@ -9,6 +9,7 @@ use crate::buttons::{
 use crate::clock::{self, Align, Line, Time};
 use crate::config::ButtonStyle;
 use crate::icon::Icon;
+use crate::theme::{Face, Glow};
 use crate::weather;
 use crate::widget::{self, ClockFace, WidgetSizes};
 use crate::Edge;
@@ -86,6 +87,8 @@ pub struct Fill {
 pub struct Round {
     pub bounds: Rect,
     pub radius: f32,
+    /// Set on a themed button's own fill; an empty one marks a widget's face for the theme.
+    pub face: Option<Face>,
 }
 
 /// The outline of a rounded rectangle, drawn inside `rect` and over the fills.
@@ -363,6 +366,14 @@ impl Scene {
         let Some(after) = self.fills.iter().position(own) else {
             return;
         };
+        let Some(round) = self.fills[after].round else {
+            return;
+        };
+        let tint = match round.face.map_or(Glow::Icon, |f| f.glow) {
+            Glow::Icon => tint,
+            Glow::Color(color) => color,
+            Glow::None => return,
+        };
         let middle = (
             (bounds.left + bounds.right) / 2.0,
             (bounds.top + bounds.bottom) / 2.0,
@@ -370,7 +381,7 @@ impl Scene {
         self.hot = Some(HotTrack {
             after,
             bounds,
-            radius: BUTTON_RADIUS * scale,
+            radius: round.radius,
             at: at.unwrap_or(middle),
             tint,
             line: scale.round().max(1.0),
@@ -449,7 +460,7 @@ impl Scene {
 
 /// A widget panel's face.
 const PANEL_FILL: f32 = 0.10;
-const PANEL_HOVERED: f32 = 0.17;
+pub(crate) const PANEL_HOVERED: f32 = 0.17;
 
 /// The top, bottom, left and right lines inside `rect`.
 fn edges(rect: Rect, line: f32) -> [Rect; 4] {
@@ -477,7 +488,7 @@ fn edges(rect: Rect, line: f32) -> [Rect; 4] {
 const MINIMIZED_OPACITY: f32 = 0.5;
 
 /// How faint the button under the mouse button is drawn while it is dragged.
-const DRAGGED_OPACITY: f32 = 0.4;
+pub(crate) const DRAGGED_OPACITY: f32 = 0.4;
 
 /// The line that shows where a dragged button will land.
 const DROP_LINE: Color = Color {
@@ -1046,7 +1057,11 @@ pub fn build_scene_with_widgets(
                 fills.push(Fill {
                     rect,
                     color: face,
-                    round: Some(Round { bounds, radius }),
+                    round: Some(Round {
+                        bounds,
+                        radius,
+                        face: Some(Face::default()),
+                    }),
                 });
             }
             if let (Some(symbol), Some(panel)) = (&view.symbol, &view.panel) {
@@ -1072,6 +1087,7 @@ pub fn build_scene_with_widgets(
                 round: Some(Round {
                     bounds: *cell,
                     radius,
+                    face: Some(Face::default()),
                 }),
             });
         }
@@ -1471,6 +1487,7 @@ pub fn build_scene_with_widgets(
         shadow.round = Some(Round {
             bounds: shadow.rect,
             radius: BUTTON_RADIUS * scale + pad,
+            face: None,
         });
         fills.push(shadow);
     }
@@ -1711,6 +1728,7 @@ pub fn build_scene_with_widgets(
             fill.round = Some(Round {
                 bounds: rect,
                 radius: BUTTON_RADIUS * scale,
+                face: None,
             });
         }
     }
@@ -2819,7 +2837,8 @@ mod tests {
                 fill.round,
                 Some(Round {
                     bounds,
-                    radius: 8.0
+                    radius: 8.0,
+                    face: None
                 })
             );
         }

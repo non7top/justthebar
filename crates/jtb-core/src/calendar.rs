@@ -371,6 +371,7 @@ pub fn scene(layout: &Layout, view: View, background: Color, aero: bool, scale: 
     let panel = Round {
         bounds: layout.panel,
         radius: 4.0 * s,
+        face: None,
     };
     glass_frame(
         &mut scene,
@@ -445,6 +446,7 @@ pub fn scene(layout: &Layout, view: View, background: Color, aero: bool, scale: 
                     round: Some(Round {
                         bounds: *rect,
                         radius: 3.0 * s,
+                        face: None,
                     }),
                 });
                 scene.strokes.push(Stroke {
@@ -480,6 +482,7 @@ pub(crate) fn light(
         round: Some(Round {
             bounds: rect,
             radius: 4.0 * s,
+            face: None,
         }),
     });
     scene.hot_track(rect, pointer, HOT_PLAIN, scale);

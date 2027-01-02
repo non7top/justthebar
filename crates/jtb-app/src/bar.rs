@@ -5,7 +5,7 @@ use jtb_core::buttons::{
     bar_layout_with_plan, close_rect, hit_test, row_rect, tray_icon_rect, BarLayout,
 };
 use jtb_core::config::{
-    BarConfig, Button, ButtonStyle, Config, GlassKind, RendererKind, TitleScroll,
+    Appearance, BarConfig, Button, ButtonStyle, Config, GlassKind, RendererKind, TitleScroll,
 };
 use jtb_core::drag::{drag_block_range, DragSprings};
 use jtb_core::intro::Motion;
@@ -113,6 +113,8 @@ struct BarWindow {
     /// The button the close button is on (or sliding out of), and how far it has slid in, 0 to 1.
     close_row: Option<usize>,
     close_slide: f32,
+    /// When the slide last moved.
+    close_stepped: std::time::Instant,
     /// The button the close button should be on: the hovered one, when it is a window.
     close_want: Option<usize>,
     close_hot: bool,
@@ -240,7 +242,7 @@ pub fn build(planned: Vec<Planned>, flush: bool, config: &Config) {
                 background: config.appearance.bar_color.0,
                 aero,
                 glass: config.appearance.glass,
-                style: config.appearance.buttons,
+                style: config.appearance.button_style(),
                 pointer: None,
                 task_monitor: config.tasks.per_monitor.then_some(plan.monitor_rect),
                 hover: None,
@@ -256,6 +258,7 @@ pub fn build(planned: Vec<Planned>, flush: bool, config: &Config) {
                 start_blend: 0.0,
                 close_row: None,
                 close_slide: 0.0,
+                close_stepped: std::time::Instant::now(),
                 close_want: None,
                 close_hot: false,
                 close_press: None,
@@ -735,6 +738,16 @@ pub fn ensure_reserved() -> Option<String> {
     Some(lines.join("\n"))
 }
 
+pub fn restyle(appearance: &Appearance) {
+    BARS.with_borrow_mut(|bars| {
+        for bar in bars {
+            bar.style = appearance.button_style();
+            bar.background = appearance.bar_color.0;
+        }
+    });
+    invalidate_all();
+}
+
 pub fn invalidate_all() {
     let hwnds: Vec<HWND> = BARS.with_borrow(|bars| bars.iter().map(|b| b.hwnd).collect());
     for hwnd in hwnds {
@@ -1177,6 +1190,13 @@ fn paint(hwnd: HWND, bar: AppBar) {
         &widget_views,
         button_style(hwnd),
     );
+    scene.apply_theme(
+        &crate::theme::current(),
+        bar.edge(),
+        &row_rects,
+        &views,
+        scale,
+    );
     if BARS.with_borrow(|bars| bars.iter().any(|b| b.hwnd == hwnd && b.aero)) {
         scene.apply_aero(bar.edge(), width as f32, height as f32, scale);
     }
@@ -1226,9 +1246,8 @@ fn paint(hwnd: HWND, bar: AppBar) {
             let entry = bars.iter().find(|b| b.hwnd == hwnd && b.hover.is_some());
             entry.and_then(|b| b.pointer)
         });
-        let tint = view.icon.as_deref().map(hot_tint);
         let bounds = row_rect(bar.edge(), *row, view.child, scale);
-        scene.hot_track(bounds, at, tint.unwrap_or(HOT_PLAIN), scale);
+        scene.hot_track(bounds, at, tint_of(&views, hover.unwrap_or(0)), scale);
     }
     if tray_hover.is_some() && !dragging {
         let at =
@@ -2036,6 +2055,7 @@ fn close_step(hwnd: HWND) {
         let Some(row) = bar.close_row else {
             return true;
         };
+        bar.close_stepped = std::time::Instant::now();
         if bar.close_want == Some(row) {
             bar.close_slide = (bar.close_slide + CLOSE_STEP).min(1.0);
             bar.close_slide >= 1.0
@@ -2054,6 +2074,23 @@ fn close_step(hwnd: HWND) {
         if settled {
             let _ = KillTimer(Some(hwnd), TIMER_CLOSE_SLIDE);
         }
+    }
+}
+
+/// Steps the close button from a mouse move: every move repaints, and a pending paint holds back
+/// `WM_TIMER`, so the slide would wait until the pointer rests.
+fn close_catch_up(hwnd: HWND) {
+    let tick = std::time::Duration::from_millis(CLOSE_TICK_MS.into());
+    let due = BARS.with_borrow(|bars| {
+        bars.iter().find(|b| b.hwnd == hwnd).is_some_and(|b| {
+            let moving = b
+                .close_row
+                .is_some_and(|row| b.close_want != Some(row) || b.close_slide < 1.0);
+            moving && b.close_stepped.elapsed() >= tick
+        })
+    });
+    if due {
+        close_step(hwnd);
     }
 }
 
@@ -2078,11 +2115,22 @@ fn show_preview(hwnd: HWND, bar: AppBar) {
     };
     let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
     let (background, glass) = popup_style(hwnd);
-    let tint = crate::bar_views(bar_ref(hwnd))
-        .get(at)
-        .and_then(|view| view.icon.as_deref().map(hot_tint))
-        .unwrap_or(HOT_PLAIN);
+    let tint = tint_of(&crate::bar_views(bar_ref(hwnd)), at);
     crate::preview::show(&windows, anchor, bar.edge(), scale, background, glass, tint);
+}
+
+/// The glow color of the button at `at`. A window whose icon is hidden under its group takes the
+/// group header's.
+fn tint_of(views: &[ButtonView], at: usize) -> Color {
+    let Some(view) = views.get(at) else {
+        return HOT_PLAIN;
+    };
+    let header = || views[..at].iter().rev().find(|v| !v.child);
+    let icon = view
+        .icon
+        .as_ref()
+        .or_else(|| header().filter(|_| view.child)?.icon.as_ref());
+    icon.map_or(HOT_PLAIN, |icon| hot_tint(icon))
 }
 
 /// Restarts the wait for previews; open ones move to the new button at once.
@@ -2490,6 +2538,7 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                         follow_preview(hwnd, bar, button);
                     }
                     follow_pointer(hwnd, button.or(tray), lparam);
+                    close_catch_up(hwnd);
                     set_close_hot(hwnd, close_hit(hwnd, bar, lparam).is_some());
                     crate::tray_hover_events(before, tray);
                     if before != tray {

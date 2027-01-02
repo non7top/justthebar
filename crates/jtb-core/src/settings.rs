@@ -105,6 +105,12 @@ pub const SCHEMA: &[OptionSpec] = &[
         default: "raised",
     },
     OptionSpec {
+        path: "appearance.theme",
+        kind: Kind::Text,
+        description: "glossy, flat, win7, or the name of a CSS file in themes/.",
+        default: "",
+    },
+    OptionSpec {
         path: "tasks.per_monitor",
         kind: Kind::Bool,
         description: "Each bar lists only the windows on its own monitor.",

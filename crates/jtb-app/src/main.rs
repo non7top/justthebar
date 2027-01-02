@@ -13,6 +13,7 @@ mod popup;
 mod preview;
 mod reveal;
 mod settings;
+mod theme;
 mod throne;
 mod weather;
 mod widgetconfig;
@@ -242,6 +243,7 @@ fn load_config(path: &PathBuf) -> std::result::Result<Config, String> {
 fn apply(config: &Config, force_hide_explorer: bool) {
     throne::configure(&config.throne);
     widgets::rebuild(&config.widgets, &config.containers, &config.removed_parts);
+    theme::refresh(config_file().as_deref(), &config.appearance.theme);
     let hide = config.hide_explorer_taskbar || force_hide_explorer;
     let control = CONTROL.get();
     if hide != EXPLORER_HIDDEN.get() {
@@ -1096,6 +1098,9 @@ fn poll_config() {
     }) else {
         return;
     };
+    if theme::refresh(Some(&path), &current_config().appearance.theme) {
+        bar::invalidate_all();
+    }
     let now = mtime(&path);
     if now == seen {
         return;
@@ -1106,9 +1111,9 @@ fn poll_config() {
         state.config_mtime = now;
         match loaded {
             Ok(config) if config != state.config => {
-                let widgets_only = state.config.differs_only_in_widgets(&config);
+                let redraw_only = state.config.needs_no_new_bars(&config);
                 state.config = config;
-                Some(widgets_only)
+                Some(redraw_only)
             }
             Ok(_) => None,
             Err(e) => {
@@ -1117,16 +1122,17 @@ fn poll_config() {
             }
         }
     });
-    let Some(widgets_only) = changed else {
+    let Some(redraw_only) = changed else {
         return;
     };
     log("config reloaded");
-    if widgets_only {
+    if redraw_only {
         // `apply` would destroy and recreate every bar.
         let config = current_config();
         throne::configure(&config.throne);
         widgets::rebuild(&config.widgets, &config.containers, &config.removed_parts);
-        bar::invalidate_all();
+        theme::refresh(config_file().as_deref(), &config.appearance.theme);
+        bar::restyle(&config.appearance);
     } else if let Some((config, force)) = current_settings() {
         apply(&config, force);
     }

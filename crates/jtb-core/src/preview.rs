@@ -184,6 +184,7 @@ pub fn preview_scene(
             round: Some(Round {
                 bounds: cell.frame,
                 radius: 4.0 * scale,
+                face: None,
             }),
         });
         // Lit as the hovered button of the bar is.

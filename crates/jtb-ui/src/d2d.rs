@@ -1,4 +1,5 @@
 use jtb_core::scene::Round;
+use jtb_core::theme::{Face, Gradient};
 use std::collections::HashMap;
 use std::ffi::c_void;
 
@@ -182,6 +183,62 @@ unsafe fn draw_outline(
         };
         let brush = target.CreateSolidColorBrush(&tint, None)?;
         target.DrawRoundedRectangle(&edge, &brush, line, None);
+    }
+    Ok(())
+}
+
+/// The top-down background a theme gives a button.
+unsafe fn fill_gradient(
+    target: &ID2D1RenderTarget,
+    round: Round,
+    gradient: &Gradient,
+) -> Result<()> {
+    let stops: Vec<D2D1_GRADIENT_STOP> = gradient
+        .stops()
+        .iter()
+        .map(|&(position, c)| D2D1_GRADIENT_STOP {
+            position,
+            color: color(c),
+        })
+        .collect();
+    let stops =
+        target.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)?;
+    let mut ends = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES::default();
+    ends.startPoint.x = round.bounds.left;
+    ends.startPoint.y = round.bounds.top;
+    ends.endPoint.x = round.bounds.left;
+    ends.endPoint.y = round.bounds.bottom;
+    let brush = target.CreateLinearGradientBrush(&ends, None, &stops)?;
+    let shape = D2D1_ROUNDED_RECT {
+        rect: rect(round.bounds),
+        radiusX: round.radius,
+        radiusY: round.radius,
+    };
+    target.FillRoundedRectangle(&shape, &brush);
+    Ok(())
+}
+
+/// The lines a theme gives a button, the inner one against the outer.
+unsafe fn draw_borders(target: &ID2D1RenderTarget, round: Round, face: &Face) -> Result<()> {
+    let mut inset = 0.0;
+    for border in [face.border, face.inner].into_iter().flatten() {
+        if border.width <= 0.0 {
+            continue;
+        }
+        let by = inset + border.width / 2.0;
+        let shape = D2D1_ROUNDED_RECT {
+            rect: D2D_RECT_F {
+                left: round.bounds.left + by,
+                top: round.bounds.top + by,
+                right: round.bounds.right - by,
+                bottom: round.bounds.bottom - by,
+            },
+            radiusX: (round.radius - by).max(0.0),
+            radiusY: (round.radius - by).max(0.0),
+        };
+        let brush = target.CreateSolidColorBrush(&color(border.color), None)?;
+        target.DrawRoundedRectangle(&shape, &brush, border.width, None);
+        inset += border.width;
     }
     Ok(())
 }
@@ -474,6 +531,7 @@ impl ScenePainter {
         let ss = self.supersample;
         unsafe {
             for (index, fill) in scene.fills.iter().enumerate() {
+                let face = fill.round.and_then(|r| r.face.filter(|f| f.replaces()));
                 let brush = target.CreateSolidColorBrush(&color(fill.color), None)?;
                 match fill.round {
                     Some(round) => {
@@ -486,7 +544,11 @@ impl ScenePainter {
                             &rect(fill.rect),
                             D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
                         );
-                        target.FillRoundedRectangle(&shape, &brush);
+                        if let Some(gradient) = face.and_then(|f| f.background) {
+                            fill_gradient(target, round, &gradient)?;
+                        } else {
+                            target.FillRoundedRectangle(&shape, &brush);
+                        }
                         target.PopAxisAlignedClip();
                     }
                     None => target.FillRectangle(&rect(fill.rect), &brush),
@@ -495,7 +557,9 @@ impl ScenePainter {
                 if let Some(round) = fill.round.filter(|round| fill.rect == round.bounds) {
                     // Fades with the fill; an idle button's is at this alpha.
                     let strength = (fill.color.a / 0.10).min(1.0);
-                    if let Some(line) = scene.bevel {
+                    if let Some(face) = face {
+                        draw_borders(target, round, &face)?;
+                    } else if let Some(line) = scene.bevel {
                         draw_bevel(target, round, line, strength)?;
                     } else if let Some(line) = scene.edge_line {
                         draw_outline(target, round, line, strength)?;
