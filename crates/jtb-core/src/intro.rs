@@ -153,7 +153,12 @@ pub fn relayout(scene: &mut Scene, from: &[Rect], to: &[Rect]) {
     }
     for draw in &mut scene.icons {
         if let Some((old, new)) = rows().find(|(old, _)| contains(*old, draw.rect)) {
-            let dx = ((new.left + new.right) - (old.left + old.right)) / 2.0;
+            let width_changed = ((old.right - old.left) - (new.right - new.left)).abs() > 1.0;
+            let dx = if width_changed {
+                new.left - old.left
+            } else {
+                ((new.left + new.right) - (old.left + old.right)) / 2.0
+            };
             let dy = ((new.top + new.bottom) - (old.top + old.bottom)) / 2.0;
             draw.rect = Rect {
                 left: draw.rect.left + dx,
@@ -165,6 +170,11 @@ pub fn relayout(scene: &mut Scene, from: &[Rect], to: &[Rect]) {
     }
     for label in &mut scene.labels {
         if let Some((old, new)) = rows().find(|(old, _)| contains(*old, label.rect)) {
+            let old_w = (old.right - old.left).max(1.0);
+            let new_w = (new.right - new.left).max(0.0);
+            if new_w < old_w * 0.75 {
+                label.opacity *= ((new_w / old_w - 0.30) / 0.45).clamp(0.0, 1.0);
+            }
             label.rect = mapped(label.rect, old, new);
         }
     }
@@ -179,6 +189,134 @@ pub fn relayout(scene: &mut Scene, from: &[Rect], to: &[Rect]) {
             hot.bounds = mapped(hot.bounds, old, new);
         }
     }
+}
+
+fn smoothstep(p: f32) -> f32 {
+    let p = p.clamp(0.0, 1.0);
+    p * p * (3.0 - 2.0 * p)
+}
+
+/// Unfolds a contiguous span of buttons from `tiles` (`tiles -> rows`) one by one down the bar
+/// without diagonal crossing or overlapping rows.
+fn chain_unfold_span(tiles: &[Rect], rows: &[Rect], base_top: f32, t: f32) -> Vec<Rect> {
+    let count = tiles.len();
+    if count == 0 {
+        return Vec::new();
+    }
+    let t = t.clamp(0.0, 1.0);
+    let window = (1.0 / (count as f32 * 0.25 + 0.75)).clamp(0.18, 1.0);
+    let step = if count <= 1 {
+        0.0
+    } else {
+        (1.0 - window) / (count - 1) as f32
+    };
+    let ease = |k: usize| smoothstep((t - k as f32 * step) / window);
+    let waiting_top = (0..count).find(|&k| ease(k) == 0.0).map(|k| tiles[k].top);
+    let mut out = Vec::with_capacity(count);
+    let mut cursor_y = base_top;
+    for k in 0..count {
+        let e = ease(k);
+        let b = tiles[k];
+        let n = rows[k];
+        if e > 0.0 {
+            let line_gap = if k + 1 < count {
+                (rows[k + 1].top - n.bottom).max(0.0)
+            } else {
+                0.0
+            };
+            let same_next = k + 1 < count && (tiles[k + 1].top - b.top).abs() < 0.5;
+            let (drop_frac, wide_frac) = if same_next {
+                ((e / 0.35).min(1.0), ((e - 0.35) / 0.65).clamp(0.0, 1.0))
+            } else {
+                (1.0, e)
+            };
+            let left = b.left + (n.left - b.left) * wide_frac;
+            let right = b.right + (n.right - b.right) * wide_frac;
+            let height = (b.bottom - b.top) + ((n.bottom - n.top) - (b.bottom - b.top)) * e;
+            let top = cursor_y;
+            out.push(Rect {
+                left,
+                top,
+                right,
+                bottom: top + height,
+            });
+            cursor_y += (height + line_gap) * drop_frac;
+        } else {
+            let dy = cursor_y - waiting_top.unwrap_or(b.top);
+            out.push(Rect {
+                top: b.top + dy,
+                bottom: b.bottom + dy,
+                ..b
+            });
+        }
+    }
+    out
+}
+
+/// Computes animated row rectangles from `before` to `now` (`part` in `0..=1`), chaining any
+/// group that flips between tiles and full rows one by one down (or up) instead of zigzagging.
+pub fn chain_rows(
+    before: &[Rect],
+    now: &[Rect],
+    before_tiled: &[bool],
+    now_tiled: &[bool],
+    part: f32,
+) -> Vec<Rect> {
+    let n = before.len().min(now.len());
+    let mut out = Vec::with_capacity(n);
+    let mut floor_y: Option<f32> = None;
+    let mut i = 0;
+    while i < n {
+        let flipped = before_tiled.get(i).copied().unwrap_or(false)
+            != now_tiled.get(i).copied().unwrap_or(false);
+        if !flipped {
+            let mut r = between(before[i], now[i], part);
+            if let Some(min_top) = floor_y {
+                let prev_gap = if i > 0 {
+                    let b_gap = (before[i].top - before[i - 1].bottom).max(0.0);
+                    let n_gap = (now[i].top - now[i - 1].bottom).max(0.0);
+                    b_gap + (n_gap - b_gap) * part
+                } else {
+                    0.0
+                };
+                let needed = min_top + prev_gap;
+                if r.top < needed {
+                    let shift = needed - r.top;
+                    r.top += shift;
+                    r.bottom += shift;
+                }
+            }
+            floor_y = Some(floor_y.map_or(r.bottom, |m| m.max(r.bottom)));
+            out.push(r);
+            i += 1;
+            continue;
+        }
+        let unfolding = before_tiled[i] && !now_tiled[i];
+        let mut end = i + 1;
+        while end < n
+            && (before_tiled.get(end).copied().unwrap_or(false)
+                != now_tiled.get(end).copied().unwrap_or(false))
+            && (before_tiled[end] == before_tiled[i])
+        {
+            end += 1;
+        }
+        let base_top = if unfolding {
+            between(before[i], now[i], part).top
+        } else {
+            between(now[i], before[i], 1.0 - part).top
+        };
+        let span = if unfolding {
+            chain_unfold_span(&before[i..end], &now[i..end], base_top, part)
+        } else {
+            chain_unfold_span(&now[i..end], &before[i..end], base_top, 1.0 - part)
+        };
+        for r in span {
+            floor_y = Some(floor_y.map_or(r.bottom, |m| m.max(r.bottom)));
+            out.push(r);
+        }
+        i = end;
+    }
+    out
 }
 
 /// Time in which a fold or unfold turned around mid-way gets onto its new course.
@@ -661,5 +799,76 @@ mod tests {
     #[test]
     fn a_full_bar_takes_no_longer_than_a_half_full_one() {
         assert_eq!(duration_ms(11), duration_ms(60));
+    }
+
+    #[test]
+    fn chained_unfold_progresses_top_to_bottom_without_overlapping() {
+        let tile = |col: usize, row: usize| Rect {
+            left: 10.0 + col as f32 * 34.0,
+            top: 100.0 + row as f32 * 28.0,
+            right: 42.0 + col as f32 * 34.0,
+            bottom: 126.0 + row as f32 * 28.0,
+        };
+        let mut tiles = Vec::new();
+        for idx in 0..8 {
+            tiles.push(tile(idx % 4, idx / 4));
+        }
+        let after_tile = Rect {
+            left: 10.0,
+            top: 156.0,
+            right: 190.0,
+            bottom: 182.0,
+        };
+        tiles.push(after_tile);
+
+        let rows: Vec<Rect> = (0..9)
+            .map(|idx| Rect {
+                left: 10.0,
+                top: 100.0 + idx as f32 * 28.0,
+                right: 190.0,
+                bottom: 126.0 + idx as f32 * 28.0,
+            })
+            .collect();
+        let before_tiled = [true, true, true, true, true, true, true, true, false];
+        let now_tiled = [false; 9];
+
+        assert_eq!(
+            chain_rows(&tiles, &rows, &before_tiled, &now_tiled, 0.0),
+            tiles
+        );
+        assert_eq!(
+            chain_rows(&tiles, &rows, &before_tiled, &now_tiled, 1.0),
+            rows
+        );
+        // Check intermediate steps never overlap any two unfolded rows or the trailing row.
+        for step in 1..20 {
+            let t = step as f32 / 20.0;
+            let mid = chain_rows(&tiles, &rows, &before_tiled, &now_tiled, t);
+            assert_eq!(mid.len(), rows.len());
+            for k in 0..8 {
+                if mid[k].right > tiles[k].right + 1.0 && k + 1 < 8 {
+                    assert!(
+                        mid[k].bottom <= mid[k + 1].top + 0.1,
+                        "step {t} row {k} overlapped next: {:?} vs {:?}",
+                        mid[k],
+                        mid[k + 1]
+                    );
+                }
+                assert!(
+                    mid[k].bottom <= mid[8].top + 0.1,
+                    "step {t} row {k} overlapped trailing: {:?} vs {:?}",
+                    mid[k],
+                    mid[8]
+                );
+            }
+            // Reverse direction matches folding back to tiles.
+            let fold = chain_rows(&rows, &tiles, &now_tiled, &before_tiled, 1.0 - t);
+            for (a, b) in fold.iter().zip(&mid) {
+                assert!((a.left - b.left).abs() < 1e-3);
+                assert!((a.top - b.top).abs() < 1e-3);
+                assert!((a.right - b.right).abs() < 1e-3);
+                assert!((a.bottom - b.bottom).abs() < 1e-3);
+            }
+        }
     }
 }
