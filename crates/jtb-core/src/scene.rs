@@ -3,8 +3,8 @@ use std::sync::Arc;
 use crate::activity::ActivityState;
 use crate::buttons::{
     bar_layout_with_plan, bare_title_left, clock_rect_sized, close_rect, default_clock_extent,
-    icon_rect, plan_containers, plan_widgets_with_lines, row_rect, stripe_split, title_left,
-    tray_icon_rect, without_close, WidgetPlan, WidgetTier,
+    icon_rect, is_tile, plan_containers, plan_widgets_with_lines, row_rect, stripe_split,
+    tile_rows, title_left, tray_icon_rect, without_close, Tiling, WidgetPlan, WidgetTier,
 };
 use crate::clock::{self, Align, Line, Time};
 use crate::config::ButtonStyle;
@@ -18,7 +18,7 @@ use crate::Edge;
 const OVERLAY_FONT: f32 = 0.8;
 
 /// Corner radius of a task button in pixels at 100% scale.
-const BUTTON_RADIUS: f32 = 4.0;
+pub(crate) const BUTTON_RADIUS: f32 = 4.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Color {
@@ -250,6 +250,8 @@ pub struct ButtonView {
     /// Set on the Start button, which is always the first one.
     pub start: Option<StartView>,
     pub icon: Option<Arc<Icon>>,
+    /// Read from a group's windows.
+    pub tiling: Tiling,
 }
 
 /// An icon to draw into `rect`.
@@ -687,6 +689,87 @@ pub fn widget_plan(edge: Edge, width: f32, scale: f32, widgets: &[WidgetView]) -
     plan
 }
 
+/// A window as a tile: its icon, or the start of its title when the group hides icons. The tile of
+/// a group header has the group's icon and how many `windows` it holds.
+#[allow(clippy::too_many_arguments)]
+fn draw_tile(
+    fills: &mut Vec<Fill>,
+    icons: &mut Vec<IconDraw>,
+    labels: &mut Vec<Label>,
+    rect: Rect,
+    scale: f32,
+    button: &ButtonView,
+    at: usize,
+    windows: Option<usize>,
+) {
+    let marker = match (button.status_changed, button.title_changed) {
+        (true, _) => Some(Color::rgb(0.20, 0.82, 0.38)),
+        (_, true) => Some(Color::rgb(1.0, 0.35, 0.0)),
+        _ => None,
+    };
+    if let Some(color) = marker {
+        fills.push(Fill {
+            rect: Rect {
+                top: rect.bottom - 4.0 * scale,
+                ..rect
+            },
+            color,
+            round: None,
+        });
+    }
+    let opacity = if button.minimized {
+        MINIMIZED_OPACITY
+    } else {
+        1.0
+    };
+    let text = |rect: Rect, text: String| Label {
+        rect,
+        text,
+        color: Color {
+            a: opacity,
+            ..Color::rgb(1.0, 1.0, 1.0)
+        },
+        align: Align::Center,
+        font_scale: 1.0,
+        scroll_x: 0.0,
+        marquee: None,
+        opacity: 1.0,
+        button: Some(at),
+    };
+    if let Some(icon) = &button.icon {
+        let side = (16.0 * scale).min(rect.bottom - rect.top);
+        let middle = match windows {
+            Some(_) => rect.left + (rect.right - rect.left) * 0.3,
+            None => (rect.left + rect.right) / 2.0,
+        };
+        let left = middle - side / 2.0;
+        let top = (rect.top + rect.bottom - side) / 2.0;
+        icons.push(IconDraw {
+            rect: Rect {
+                left,
+                top,
+                right: left + side,
+                bottom: top + side,
+            },
+            icon: Arc::clone(icon),
+            opacity,
+        });
+        if let Some(windows) = windows {
+            let rest = Rect {
+                left: left + side,
+                ..rect
+            };
+            labels.push(text(rest, windows.to_string()));
+        }
+        return;
+    }
+    let shown = match windows {
+        Some(windows) => windows.to_string(),
+        None => button.title.trim_start().chars().take(2).collect(),
+    };
+    labels.push(text(rect, shown));
+}
+
 /// The Start art in `rect`: pressed, or the hot frame mixed over the normal one.
 fn draw_start(icons: &mut Vec<IconDraw>, rect: Rect, start: &StartView, frames: &[Arc<Icon>; 3]) {
     let mut draw = |frame: &Arc<Icon>, opacity: f32| {
@@ -996,7 +1079,7 @@ pub fn build_scene_with_widgets(
     let mut labels: Vec<Label> = clock_labels(clock_box, clock, 1.0).collect();
     let plan = widget_plan(edge, width, scale, widgets);
     let mut panels = Vec::new();
-    let layout = bar_layout_with_plan(
+    let mut layout = bar_layout_with_plan(
         edge,
         width,
         height,
@@ -1008,6 +1091,22 @@ pub fn build_scene_with_widgets(
         clock_extent,
         style.gap(),
     );
+    let children: Vec<bool> = buttons.iter().map(|b| b.child).collect();
+    let fixed = usize::from(start_art_size(buttons).is_some());
+    let tiling: Vec<Tiling> = buttons.iter().map(|b| b.tiling).collect();
+    tile_rows(
+        edge,
+        &mut layout.rows,
+        &children,
+        &tiling,
+        fixed,
+        scale,
+        style.gap(),
+    );
+    let layout_width: Vec<f32> = layout.rows.iter().map(|r| r.right - r.left).collect();
+    let tiled: Vec<bool> = (0..layout.rows.len())
+        .map(|at| is_tile(edge, &layout.rows, at))
+        .collect();
     for (cell, view) in layout.tray.iter().zip(tray) {
         if view.hovered {
             fills.push(Fill {
@@ -1464,11 +1563,11 @@ pub fn build_scene_with_widgets(
     // lifted shadows before any lifted button fill so a dragged group shares a clean shadow.
     order.sort_by_key(|(_, _, button)| button.lifted);
     let pad = 3.0 * scale;
-    for (_, rect, button) in order
+    for (i, rect, button) in order
         .iter()
         .filter(|(_, _, b)| b.lifted && b.start.is_none())
     {
-        let base_rect = row_rect(edge, *rect, button.child, scale);
+        let base_rect = row_rect(edge, *rect, button.child && !tiled[*i], scale);
         let mut shadow = Fill {
             rect: Rect {
                 left: base_rect.left + button.offset_x - pad,
@@ -1497,7 +1596,7 @@ pub fn build_scene_with_widgets(
             draw_start(&mut icons, rect, start, frames);
             continue;
         }
-        let base_rect = row_rect(edge, rect, button.child, scale);
+        let base_rect = row_rect(edge, rect, button.child && !tiled[i], scale);
         let rect = Rect {
             left: base_rect.left + button.offset_x,
             top: base_rect.top + button.offset_y,
@@ -1630,6 +1729,30 @@ pub fn build_scene_with_widgets(
                 color: DROP_LINE,
                 round: None,
             });
+        }
+        if tiled[i] {
+            // Only a header two tiles wide has room for the count.
+            let width = |at: usize| layout_width.get(at).copied().unwrap_or_default();
+            let windows = (button.header && width(i) > 1.5 * width(i + 1))
+                .then(|| buttons[i + 1..].iter().take_while(|b| b.child).count());
+            draw_tile(
+                &mut fills,
+                &mut icons,
+                &mut labels,
+                rect,
+                scale,
+                button,
+                i,
+                windows,
+            );
+            for fill in &mut fills[first_fill..] {
+                fill.round = Some(Round {
+                    bounds: rect,
+                    radius: BUTTON_RADIUS * scale,
+                    face: None,
+                });
+            }
+            continue;
         }
         let close = (button.closable && button.close_slide > 0.0)
             .then(|| close_rect(edge, rect, button.close_slide));
@@ -2269,6 +2392,7 @@ mod tests {
             offset_y: 0.0,
             lifted: false,
             start,
+            tiling: Default::default(),
             icon: None,
         }
     }
@@ -2547,6 +2671,7 @@ mod tests {
             offset_y: 0.0,
             lifted: false,
             start: None,
+            tiling: Default::default(),
             icon: None,
         };
         let bg = Color::rgb(0.0, 0.0, 0.0);
@@ -2636,6 +2761,7 @@ mod tests {
                 offset_y: 0.0,
                 lifted: false,
                 start: None,
+                tiling: Default::default(),
                 icon: None,
             },
             ButtonView {
@@ -2658,6 +2784,7 @@ mod tests {
                 offset_y: 0.0,
                 lifted: false,
                 start: None,
+                tiling: Default::default(),
                 icon: Some(Arc::new(Icon {
                     id: 1,
                     width: 1,
@@ -2691,6 +2818,7 @@ mod tests {
             offset_y: 0.0,
             lifted: false,
             start: None,
+            tiling: Default::default(),
             icon: None,
         };
         let calm = build_scene(Edge::Bottom, 1920.0, 40.0, 1.0, bg, (12, 0), &[plain], &[]);
@@ -2716,6 +2844,7 @@ mod tests {
             offset_y: 0.0,
             lifted: false,
             start: None,
+            tiling: Default::default(),
             icon: None,
         };
         let flashing = build_scene(Edge::Bottom, 1920.0, 40.0, 1.0, bg, (12, 0), &[flash], &[]);
@@ -2748,6 +2877,7 @@ mod tests {
             offset_y: 0.0,
             lifted: false,
             start: None,
+            tiling: Default::default(),
             icon: None,
         };
         let scene = build_scene(Edge::Bottom, 1920.0, 40.0, 1.0, bg, (12, 0), &[view], &[]);
@@ -2826,6 +2956,7 @@ mod tests {
             offset_y: 0.0,
             lifted: false,
             start: None,
+            tiling: Default::default(),
             icon: None,
         };
         let bg = Color::rgb(0.0, 0.0, 0.0);

@@ -2,7 +2,8 @@ use std::cell::{Cell, RefCell};
 use std::ops::Range;
 
 use jtb_core::buttons::{
-    bar_layout_with_plan, close_rect, hit_test, row_rect, tray_icon_rect, BarLayout,
+    bar_layout_with_plan, close_rect, hit_test, is_tile, row_rect, tile_rows, tray_icon_rect,
+    BarLayout,
 };
 use jtb_core::config::{
     Appearance, BarConfig, Button, ButtonStyle, Config, GlassKind, RendererKind, TitleScroll,
@@ -641,22 +642,38 @@ fn moved_rows(
     rows: &[Rect],
     moving: &[(Range<usize>, Motion)],
 ) -> Vec<Rect> {
+    let views = crate::bar_views(bar_ref(hwnd));
+    if views.len() != rows.len() {
+        return rows.to_vec();
+    }
+    let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
+    // The rows as drawn: a window that is a whole row is indented.
+    let drawn = |views: &[ButtonView]| {
+        let raw = layout_with(hwnd, bar, views.len(), views).rows;
+        raw.iter()
+            .zip(views)
+            .enumerate()
+            .map(|(i, (row, view))| {
+                let child = view.child && !is_tile(bar.edge(), &raw, i);
+                row_rect(bar.edge(), *row, child, scale)
+            })
+            .collect::<Vec<_>>()
+    };
+    let open = drawn(&views);
     let groups: Vec<_> = moving
         .iter()
-        .filter(|(g, _)| g.end <= rows.len())
-        .map(|(g, motion)| (g.clone(), motion.closed(g.len())))
+        .filter(|(g, _)| g.end <= views.len())
+        .map(|(g, motion)| {
+            let mut rest = views.clone();
+            rest.drain(g.clone());
+            (g.clone(), drawn(&rest), motion.closed(g.len()))
+        })
         .collect();
-    let left = jtb_core::intro::rows_left(rows.len(), &groups);
-    let layout = |count: f32| layout_for(hwnd, bar, (count as usize).max(2)).rows;
-    // Between two whole layouts, so that a squeezed bar resizes without a step.
-    let sample: Vec<_> = layout(left.floor())
-        .into_iter()
-        .zip(layout(left.ceil()))
-        .map(|(a, b)| jtb_core::intro::between(a, b, left.fract()))
-        .collect();
-    let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
-    let gap = button_style(hwnd).gap() * scale;
-    jtb_core::intro::squeeze(rows, &sample, &groups, gap, bar.edge().is_horizontal())
+    let moved = jtb_core::intro::squeeze(&open, &groups);
+    rows.iter()
+        .zip(open.into_iter().zip(moved))
+        .map(|(row, (from, to))| jtb_core::intro::carried(*row, from, to))
+        .collect()
 }
 
 /// True when reserving again has not given a bar its space back.
@@ -1216,13 +1233,20 @@ fn paint(hwnd: HWND, bar: AppBar) {
         scene.apply_aero(bar.edge(), width as f32, height as f32, scale);
     }
     let intro = INTRO.get().map(|(elapsed, _)| elapsed);
-    let intro = intro.filter(|ms| *ms < jtb_core::intro::duration_ms(button_count));
+    let sideways = bar.edge().is_horizontal();
+    let line_count = jtb_core::intro::lines(&row_rects, sideways).len();
+    let intro = intro.filter(|ms| *ms < jtb_core::intro::duration_ms(line_count));
     if let Some(elapsed) = intro {
         let bounds: Vec<_> = views
             .iter()
             .zip(&row_rects)
-            .map(|(view, row)| row_rect(bar.edge(), *row, view.child, scale))
+            .enumerate()
+            .map(|(i, (view, row))| {
+                let child = view.child && !is_tile(bar.edge(), &row_rects, i);
+                row_rect(bar.edge(), *row, child, scale)
+            })
             .collect();
+        let bounds = jtb_core::intro::lines(&bounds, sideways);
         jtb_core::intro::ripple(&mut scene, &bounds, elapsed, scale);
     }
     let moving = if intro.is_none() {
@@ -1235,15 +1259,21 @@ fn paint(hwnd: HWND, bar: AppBar) {
         let from: Vec<_> = views
             .iter()
             .zip(&row_rects)
-            .map(|(view, row)| row_rect(bar.edge(), *row, view.child, scale))
+            .enumerate()
+            .map(|(i, (view, row))| {
+                let child = view.child && !is_tile(bar.edge(), &row_rects, i);
+                row_rect(bar.edge(), *row, child, scale)
+            })
             .collect();
         for (children, motion) in &moving {
             let Some(bounds) = from.get(children.clone()) else {
                 continue;
             };
-            let at = motion.at(bounds.len());
-            rippling |= motion.folding || at < jtb_core::intro::duration_ms(bounds.len());
-            jtb_core::intro::ripple_over(&mut scene, bounds, at, scale);
+            let windows = bounds.len();
+            let bounds = jtb_core::intro::lines(bounds, sideways);
+            let at = motion.at(windows);
+            rippling |= motion.folding || at < jtb_core::intro::duration_ms(windows);
+            jtb_core::intro::ripple_spread(&mut scene, &bounds, windows, at, scale);
         }
         // After the ripple, which would take anything moved over a group button for a part
         // of it.
@@ -1516,26 +1546,45 @@ fn layout_of(hwnd: HWND, bar: AppBar) -> BarLayout {
 
 /// The layout the bar would have with `count` buttons.
 fn layout_for(hwnd: HWND, bar: AppBar, count: usize) -> BarLayout {
+    let views = crate::bar_views(bar_ref(hwnd));
+    layout_with(hwnd, bar, count, &views)
+}
+
+/// `layout_for` with the given buttons.
+fn layout_with(hwnd: HWND, bar: AppBar, count: usize, views: &[ButtonView]) -> BarLayout {
     let (width, height) = client_size(hwnd);
     let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
-    let views = crate::bar_views(bar_ref(hwnd));
     let index = bar_index(hwnd);
     let tray = crate::tray_views(index, None);
     let widgets = crate::widget_views(index, tray.len(), None);
     let plan = widget_plan(bar.edge(), width as f32, scale, &widgets);
     let clock_extent = crate::fixed_clock_extent(bar.edge().is_horizontal());
-    bar_layout_with_plan(
+    let mut layout = bar_layout_with_plan(
         bar.edge(),
         width as f32,
         height as f32,
         scale,
         count,
-        start_art_size(&views),
+        start_art_size(views),
         tray.len(),
         &plan,
         clock_extent,
         button_style(hwnd).gap(),
-    )
+    );
+    let children: Vec<bool> = views.iter().map(|v| v.child).collect();
+    let fixed = usize::from(start_art_size(views).is_some());
+    let gap = button_style(hwnd).gap();
+    let tiling: Vec<_> = views.iter().map(|v| v.tiling).collect();
+    tile_rows(
+        bar.edge(),
+        &mut layout.rows,
+        &children,
+        &tiling,
+        fixed,
+        scale,
+        gap,
+    );
+    layout
 }
 
 fn clock_anchor(hwnd: HWND, bar: AppBar) -> Option<jtb_win::flyout::Anchor> {
@@ -2014,10 +2063,12 @@ fn close_hit(hwnd: HWND, bar: AppBar, lparam: LPARAM) -> Option<usize> {
         return None;
     }
     let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
-    let rect = *layout_of(hwnd, bar).rows.get(row)?;
+    let rows = layout_of(hwnd, bar).rows;
+    let rect = *rows.get(row)?;
     let child = crate::bar_views(bar_ref(hwnd))
         .get(row)
-        .is_some_and(|view| view.child);
+        .is_some_and(|view| view.child)
+        && !is_tile(bar.edge(), &rows, row);
     let close = close_rect(bar.edge(), row_rect(bar.edge(), rect, child, scale), slide);
     let (x, y) = point_of(lparam);
     let (x, y) = (x as f32, y as f32);
@@ -2175,6 +2226,14 @@ fn drop_preview(hwnd: HWND) {
     jtb_win::preview::hide();
 }
 
+fn row_is_tile(hwnd: HWND, row: usize) -> bool {
+    let Some(bar) = BARS.with_borrow(|bars| bars.iter().find(|b| b.hwnd == hwnd).map(|b| b.bar))
+    else {
+        return false;
+    };
+    is_tile(bar.edge(), &layout_of(hwnd, bar).rows, row)
+}
+
 /// Moves the hover highlight, and asks for `WM_MOUSELEAVE` once per entry into the window.
 fn hover_to(hwnd: HWND, hover: Option<usize>, tray: Option<usize>) -> Option<usize> {
     let moved = BARS.with_borrow(|bars| {
@@ -2182,7 +2241,8 @@ fn hover_to(hwnd: HWND, hover: Option<usize>, tray: Option<usize>) -> Option<usi
             .find(|b| b.hwnd == hwnd)
             .is_some_and(|b| b.hover != hover)
     });
-    let closable = moved.then(|| hover.is_some_and(|i| row_is_closable(hwnd, i)));
+    let closable =
+        moved.then(|| hover.is_some_and(|i| row_is_closable(hwnd, i) && !row_is_tile(hwnd, i)));
     let was = BARS.with_borrow(|bars| bars.iter().find(|b| b.hwnd == hwnd)?.tray_hover);
     let widget_changed =
         was.is_some_and(crate::is_start_cell) != tray.is_some_and(crate::is_start_cell);

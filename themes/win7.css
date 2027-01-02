@@ -1,6 +1,10 @@
 /* Windows 7 Aero: clear glass tiles, made for appearance.aero.
    This is the built-in "win7" theme. Copy it to themes/ next to prybar.json to change it. */
 
+button.group {
+  inner-border: 1px solid #ffd24a;
+}
+
 button {
   border-radius: 2px;
   color: #ffffff;

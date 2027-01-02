@@ -1392,6 +1392,7 @@ fn start_row(config: &StartConfig) -> (ButtonView, Click) {
         offset_y: 0.0,
         lifted: false,
         start: Some(start_view(config)),
+        tiling: Default::default(),
         icon: None,
     };
     (view, Click::Start)
@@ -1627,14 +1628,25 @@ fn hold_start_button(rect: RECT) {
 }
 
 /// The buttons of one bar, with what a click on each does.
+/// What a group's "Turn into tiles" menu offers.
+const TILE_CHOICES: [(&str, Option<u16>); 6] = [
+    ("When lines get thin", None),
+    ("After 3 lines", Some(3)),
+    ("After 5 lines", Some(5)),
+    ("After 8 lines", Some(8)),
+    ("After 12 lines", Some(12)),
+    ("Never", Some(jtb_core::buttons::NEVER_TILED)),
+];
+
 fn build_bar(at: BarRef, config: &Config, pins: &[PinConfig]) -> Vec<(ButtonView, Click)> {
     let groups = effective_groups(config);
-    let (folded, order, names, own_icons) = UI_STATE.with_borrow(|s| {
+    let (folded, order, names, own_icons, tilings) = UI_STATE.with_borrow(|s| {
         (
             s.folded_on(at.index),
             s.order.clone(),
             s.names.clone(),
             s.own_icons.clone(),
+            s.clone(),
         )
     });
     let rules = Rules::with_names(&groups, &names);
@@ -1706,6 +1718,11 @@ fn build_bar(at: BarRef, config: &Config, pins: &[PinConfig]) -> Vec<(ButtonView
                         offset_y: 0.0,
                         lifted: false,
                         start: None,
+                        tiling: if child {
+                            tilings.tiling(&key)
+                        } else {
+                            Default::default()
+                        },
                         icon: if child && group_shares_exe && !own_icons.contains(&key) {
                             None
                         } else {
@@ -1761,6 +1778,7 @@ fn build_bar(at: BarRef, config: &Config, pins: &[PinConfig]) -> Vec<(ButtonView
                         offset_y: 0.0,
                         lifted: false,
                         start: None,
+                        tiling: Default::default(),
                         icon: pin
                             .and_then(|i| pins.get(i))
                             .and_then(|p| exe_icon(&p.path))
@@ -2324,6 +2342,18 @@ pub fn context_menu(at: BarRef, index: usize, hwnd: HWND) {
                 && windows
                     .iter()
                     .all(|id| exe_of(*id).eq_ignore_ascii_case(&first));
+            let tiling = UI_STATE.with_borrow(|s| s.tiling(key));
+            let after: Vec<String> = TILE_CHOICES
+                .iter()
+                .map(|&(label, value)| {
+                    let current = if value == tiling.after {
+                        " (current)"
+                    } else {
+                        ""
+                    };
+                    format!("{label}{current}")
+                })
+                .collect();
             let mut items = vec![
                 MenuItem::Action {
                     label: "Launch new",
@@ -2354,6 +2384,29 @@ pub fn context_menu(at: BarRef, index: usize, hwnd: HWND) {
                     label: "Unpin",
                     enabled: pin.is_some(),
                     id: 2,
+                },
+                MenuItem::Separator,
+                MenuItem::Action {
+                    label: if tiling.own_title {
+                        "Put title with the tiles"
+                    } else {
+                        "Keep title on its own line"
+                    },
+                    enabled: true,
+                    id: 5,
+                },
+                MenuItem::Submenu {
+                    label: "Turn into tiles",
+                    enabled: true,
+                    items: after
+                        .iter()
+                        .enumerate()
+                        .map(|(i, label)| MenuItem::Action {
+                            label,
+                            enabled: true,
+                            id: 10 + i,
+                        })
+                        .collect(),
                 },
             ];
             if !labels.is_empty() {
@@ -2404,6 +2457,17 @@ pub fn context_menu(at: BarRef, index: usize, hwnd: HWND) {
                 }
                 Some(4) => {
                     UI_STATE.with_borrow_mut(|s| s.toggle_own_icons(key));
+                    save_state();
+                    bar::invalidate_all();
+                }
+                Some(5) => {
+                    UI_STATE.with_borrow_mut(|s| s.toggle_own_title(key));
+                    save_state();
+                    bar::invalidate_all();
+                }
+                Some(id) if (10..10 + TILE_CHOICES.len()).contains(&id) => {
+                    let after = TILE_CHOICES[id - 10].1;
+                    UI_STATE.with_borrow_mut(|s| s.set_tile_after(key, after));
                     save_state();
                     bar::invalidate_all();
                 }

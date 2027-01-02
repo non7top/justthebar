@@ -1,7 +1,9 @@
 //! A theme file: a small subset of CSS. [`SCHEMA`] lists all that is understood.
 
-use crate::buttons::row_rect;
-use crate::scene::{ButtonView, Color, Drag, Rect, Scene, DRAGGED_OPACITY, PANEL_HOVERED};
+use crate::buttons::{is_tile, row_rect};
+use crate::scene::{
+    ButtonView, Color, Drag, Rect, Scene, Stroke, BUTTON_RADIUS, DRAGGED_OPACITY, PANEL_HOVERED,
+};
 use crate::Edge;
 
 const MAX_STOPS: usize = 8;
@@ -51,6 +53,12 @@ pub struct Property {
 
 pub const SCHEMA: &[Property] = &[
     Property {
+        selectors: &["button.group"],
+        name: "inner-border",
+        kind: Kind::Border,
+        help: "Line inside a group title, over its face.",
+    },
+    Property {
         selectors: &["bar"],
         name: "background",
         kind: Kind::Color,
@@ -94,6 +102,17 @@ pub const SCHEMA: &[Property] = &[
     },
 ];
 
+/// The line around a group title when the theme has no `button.group` rule.
+const GROUP_LINE: Border = Border {
+    width: 1.0,
+    color: Color {
+        r: 1.0,
+        g: 0.82,
+        b: 0.29,
+        a: 0.9,
+    },
+};
+
 /// What `appearance.theme` can be, given the names of the files in `themes/`.
 pub fn choices(files: impl IntoIterator<Item = String>) -> Vec<String> {
     let mut own: Vec<String> = files
@@ -119,7 +138,7 @@ impl Gradient {
 
     fn fade(mut self, opacity: f32) -> Gradient {
         for (_, color) in &mut self.stops {
-            color.a *= opacity;
+            color.a = (color.a * opacity).min(1.0);
         }
         self
     }
@@ -154,6 +173,14 @@ impl Face {
     pub fn replaces(&self) -> bool {
         self.background.is_some() || self.border.is_some() || self.inner.is_some()
     }
+
+    /// Makes all it draws fainter, or brighter up to opaque.
+    pub fn fade(&mut self, opacity: f32) {
+        self.background = self.background.map(|g| g.fade(opacity));
+        for border in [&mut self.border, &mut self.inner].into_iter().flatten() {
+            border.color.a = (border.color.a * opacity).min(1.0);
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -184,6 +211,7 @@ pub struct Theme {
     bar: Option<Color>,
     /// In the order of [`BUTTONS`].
     buttons: [Style; 5],
+    group: Option<Border>,
 }
 
 impl Theme {
@@ -250,6 +278,10 @@ impl Theme {
                 property.kind.syntax()
             )
         };
+        if selector == "button.group" {
+            self.group = Some(border(value).ok_or_else(bad)?);
+            return Ok(());
+        }
         let Some(state) = BUTTONS.iter().position(|b| *b == selector) else {
             self.bar = Some(color(value).ok_or_else(bad)?);
             return Ok(());
@@ -512,11 +544,7 @@ impl Scene {
             if view.start.is_some() || (view.idle && !view.hovered) {
                 continue;
             }
-            let style = theme.resolve(view.active, view.flashing, view.hovered);
-            if style == Style::default() {
-                continue;
-            }
-            let base = row_rect(edge, *row, view.child, scale);
+            let base = row_rect(edge, *row, view.child && !is_tile(edge, rows, i), scale);
             let rect = Rect {
                 left: base.left + view.offset_x,
                 top: base.top + view.offset_y,
@@ -525,6 +553,30 @@ impl Scene {
             };
             let dragged = view.drag == Drag::Source && !view.lifted;
             let opacity = if dragged { DRAGGED_OPACITY } else { 1.0 };
+            let style = theme.resolve(view.active, view.flashing, view.hovered);
+            let line = theme.group.unwrap_or(GROUP_LINE);
+            if view.header && line.width > 0.0 {
+                // Just inside the button's own outline.
+                let inset = scale.round().max(1.0);
+                let radius = style.radius.unwrap_or(BUTTON_RADIUS) * scale;
+                self.strokes.push(Stroke {
+                    rect: Rect {
+                        left: rect.left + inset,
+                        top: rect.top + inset,
+                        right: rect.right - inset,
+                        bottom: rect.bottom - inset,
+                    },
+                    radius: (radius - inset).max(0.0),
+                    width: (line.width * scale).round().max(1.0),
+                    color: Color {
+                        a: line.color.a * opacity,
+                        ..line.color
+                    },
+                });
+            }
+            if style == Style::default() {
+                continue;
+            }
             let face = style.face(scale, opacity);
             for fill in &mut self.fills {
                 let own = fill.rect == rect;

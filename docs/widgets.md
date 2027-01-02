@@ -252,3 +252,12 @@ are dimmed. Weeks start on the day set in Windows; the names are English, as on 
 With `appearance.aero` the flyout is glass like the bar it was opened from, of the kind set in
 `appearance.glass`: `clear` is see-through without blur, `system` is blurred where something such as
 OpenGlass provides the Windows 7 blur. Without it the flyout is a solid panel in the bar's color.
+
+## Crowded task lists
+
+When the rows of a side bar would be thinner than 22 px, the windows of the largest group turn into
+tiles, in lines of equal count stretched across the bar, then those of the next group, until the other rows fit. The group's
+header is the first of its tiles; where that costs no line it is two tiles wide and shows the
+number of windows. A tile
+shows the window's icon, or the first two letters of its title when the group shows one icon. It has
+no close button.

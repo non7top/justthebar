@@ -4,6 +4,7 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 
 use crate::activity::NotificationRule;
+use crate::buttons::Tiling;
 use crate::config::{GroupConfig, PinConfig};
 use crate::grouping::{entry_matches, file_name, file_stem};
 
@@ -29,6 +30,10 @@ pub struct State {
     pub names: BTreeMap<String, String>,
     /// Keys of groups whose windows show their own icons under the header's.
     pub own_icons: Vec<String>,
+    /// Keys of groups whose title stays off their tiles.
+    pub own_titles: Vec<String>,
+    /// `Tiling::after` of the groups that have one, by group key.
+    pub tile_after: BTreeMap<String, u16>,
 }
 
 impl State {
@@ -67,6 +72,29 @@ impl State {
         } else {
             self.folded.push(own);
         }
+    }
+
+    pub fn tiling(&self, key: &str) -> Tiling {
+        Tiling {
+            after: self.tile_after.get(key).copied(),
+            own_title: self.own_titles.iter().any(|k| k == key),
+        }
+    }
+
+    pub fn toggle_own_title(&mut self, key: &str) {
+        match self.own_titles.iter().position(|k| k == key) {
+            Some(index) => {
+                self.own_titles.remove(index);
+            }
+            None => self.own_titles.push(key.to_string()),
+        }
+    }
+
+    pub fn set_tile_after(&mut self, key: &str, after: Option<u16>) {
+        match after {
+            Some(after) => self.tile_after.insert(key.to_string(), after),
+            None => self.tile_after.remove(key),
+        };
     }
 
     pub fn toggle_own_icons(&mut self, key: &str) {
@@ -391,6 +419,10 @@ impl State {
                 }
             }
         }
+        replace_vec_key(&mut self.own_titles, old_key, new_key);
+        if let Some(after) = self.tile_after.remove(old_key) {
+            self.tile_after.entry(new_key.to_string()).or_insert(after);
+        }
         if let Some(name) = self.names.remove(old_key) {
             self.names.entry(new_key.to_string()).or_insert(name);
         }
@@ -702,6 +734,20 @@ mod tests {
         state.toggle_fold("c", 0, 3);
         assert!(state.folded_on(0).is_empty());
         assert!(state.folded_on(2).contains("c"));
+    }
+
+    #[test]
+    fn a_groups_tiling_is_saved_and_follows_its_key() {
+        let mut state = State::default();
+        state.set_tile_after("a", Some(5));
+        state.toggle_own_title("a");
+        state.replace_key("a", "b");
+        let back = State::parse(&state.to_json()).unwrap();
+        assert_eq!(back.tiling("b").after, Some(5));
+        assert!(back.tiling("b").own_title);
+        assert_eq!(back.tiling("a"), Tiling::default());
+        state.set_tile_after("b", None);
+        assert_eq!(state.tiling("b").after, None);
     }
 
     #[test]

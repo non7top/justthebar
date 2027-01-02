@@ -901,6 +901,163 @@ pub fn stripe_split(edge: Edge, button: Rect, scale: f32) -> (Rect, Rect) {
     }
 }
 
+/// Below this height on a side bar, groups are drawn as tiles.
+const MIN_ROW: f32 = 22.0;
+/// The side of a tile.
+const TILE: f32 = 26.0;
+/// The space between the tiles of a line.
+const TILE_GAP: f32 = 1.0;
+
+/// Whether button `at` is a tile: on a side bar only tiles share a line.
+pub fn is_tile(edge: Edge, rows: &[Rect], at: usize) -> bool {
+    !edge.is_horizontal()
+        && rows
+            .get(at)
+            .is_some_and(|row| rows.iter().filter(|r| r.top == row.top).count() > 1)
+}
+
+/// How one group turns into tiles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Tiling {
+    /// Tiles once it has more windows than this; `None` only when the rows get too thin.
+    pub after: Option<u16>,
+    /// The title keeps a row of its own instead of being the first tile.
+    pub own_title: bool,
+}
+
+/// `Tiling::after` of a group that never turns into tiles.
+pub const NEVER_TILED: u16 = u16::MAX;
+
+/// A header is two tiles wide, unless that would take another line.
+fn header_places(windows: usize, columns: usize) -> usize {
+    if (windows + 2).div_ceil(columns) == (windows + 1).div_ceil(columns) {
+        2
+    } else {
+        1
+    }
+}
+
+/// When the rows of a side bar are too thin to read, turns the windows of the largest groups into
+/// rows of square tiles, until the other rows are thick enough. `child` says which buttons are
+/// windows under a group header, `first` how many at the start are left alone, `tiling` each
+/// window's group setting.
+pub fn tile_rows(
+    edge: Edge,
+    rows: &mut [Rect],
+    child: &[bool],
+    tiling: &[Tiling],
+    first: usize,
+    scale: f32,
+    button_gap: f32,
+) {
+    if edge.is_horizontal() || rows.len() != child.len() || rows.len() <= first {
+        return;
+    }
+    let Rect {
+        left,
+        top,
+        right,
+        bottom,
+    } = rows[first];
+    let (min, tile, gap) = (MIN_ROW * scale, TILE * scale, button_gap * scale);
+    let across = TILE_GAP * scale;
+    let room = rows[rows.len() - 1].bottom - top;
+    let columns = (((right - left + across) / (tile + across)).floor() as usize).max(1);
+    // Each group's windows, as where they start and how many there are.
+    let mut groups: Vec<(usize, usize)> = Vec::new();
+    for at in (first..rows.len()).filter(|&at| child[at]) {
+        match groups.last_mut() {
+            Some((start, len)) if *start + *len == at => *len += 1,
+            _ => groups.push((at, 1)),
+        }
+    }
+    let set = |start: usize| tiling.get(start).copied().unwrap_or_default();
+    let forced = |&(start, len): &(usize, usize)| {
+        set(start)
+            .after
+            .is_some_and(|after| len > usize::from(after))
+    };
+    if bottom - top >= min && !groups.iter().any(forced) {
+        return;
+    }
+    // The groups told to tile go first, then the largest.
+    groups.sort_by_key(|group| (!forced(group), std::cmp::Reverse(group.1)));
+    // Fewer than three across could leave a tile alone on its line.
+    if columns < 3 {
+        return;
+    }
+    let mut tiled: Vec<(usize, usize)> = Vec::new();
+    let mut single = rows.len() - first;
+    let mut lines = 0;
+    let thick = |single: usize, lines: usize| {
+        let gaps = gap * (single + lines).saturating_sub(1) as f32;
+        (room - gaps - lines as f32 * tile) / single.max(1) as f32
+    };
+    for group @ (start, len) in groups {
+        if !forced(&group) && (set(start).after.is_some() || thick(single, lines) >= min) {
+            continue;
+        }
+        // The header heads the grid.
+        let header = usize::from(start > first && !child[start - 1] && !set(start).own_title);
+        let slots = len + header * header_places(len, columns);
+        let count = slots.div_ceil(columns);
+        // A grid no shorter than the rows saves nothing, and the header must not be alone.
+        if len + header > count && (header == 0 || slots.div_ceil(count) > 2) {
+            tiled.push((start - header, len + header));
+            single -= len + header;
+            lines += count;
+        }
+    }
+    let mut each = thick(single, lines).min(BUTTON_VERTICAL_LONG * scale);
+    let mut high = tile;
+    if each < min {
+        // Still too many: rows and tiles give way together.
+        let gaps = gap * (single + lines).saturating_sub(1) as f32;
+        let weight = single as f32 + lines as f32 * TILE / MIN_ROW;
+        each = ((room - gaps) / weight.max(1.0)).max(0.0);
+        high = each * TILE / MIN_ROW;
+    }
+    let mut y = top;
+    let mut at = first;
+    while at < rows.len() {
+        if let Some(&(_, len)) = tiled.iter().find(|g| g.0 == at) {
+            // Lines as equal as the count allows, each stretched to the full width.
+            let header = usize::from(!child[at]);
+            let places = header_places(len - header, columns);
+            let slots = len + header * (places - 1);
+            let count = slots.div_ceil(columns);
+            for line in 0..count {
+                let here = slots / count + usize::from(line < slots % count);
+                let wider = if line == 0 { header * (places - 1) } else { 0 };
+                let items = here - wider;
+                let unit = (right - left - across * (items - 1) as f32) / here as f32;
+                let mut x = left;
+                for (i, rect) in rows[at..at + items].iter_mut().enumerate() {
+                    let wide = if i < wider { 2.0 * unit } else { unit };
+                    *rect = Rect {
+                        left: x,
+                        top: y,
+                        right: x + wide,
+                        bottom: y + high,
+                    };
+                    x += wide + across;
+                }
+                y += high + gap;
+                at += items;
+            }
+        } else {
+            rows[at] = Rect {
+                left,
+                top: y,
+                right,
+                bottom: y + each,
+            };
+            y += each + gap;
+            at += 1;
+        }
+    }
+}
+
 /// A task button as drawn: a window under a group header is indented on side bars.
 pub fn row_rect(edge: Edge, rect: Rect, child: bool, scale: f32) -> Rect {
     if child && !edge.is_horizontal() {
@@ -962,6 +1119,102 @@ pub fn hit_test(rects: &[Rect], x: f32, y: f32) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A header, its `windows`, and two more buttons in `height` pixels of a bar.
+    fn grouped(height: f32, windows: usize) -> (Vec<Rect>, Vec<bool>) {
+        let count = windows + 3;
+        let rows = layout_buttons(Edge::Right, 200.0, height, 1.0, count);
+        let child = (0..count).map(|i| (1..=windows).contains(&i)).collect();
+        (rows, child)
+    }
+
+    #[test]
+    fn a_crowded_group_becomes_tiles() {
+        let (mut rows, child) = grouped(300.0, 20);
+        assert!(rows[0].bottom - rows[0].top < MIN_ROW);
+        tile_rows(Edge::Right, &mut rows, &child, &[], 0, 1.0, 1.0);
+        assert!((0..21).all(|at| is_tile(Edge::Right, &rows, at)));
+        // Seven fit across: the header and 20 windows fill three lines, so it is one tile wide.
+        assert_eq!(rows[0].top, rows[6].top);
+        assert!(rows[7].top > rows[0].top);
+        assert!((rows[0].right - rows[0].left - (rows[1].right - rows[1].left)).abs() < 0.01);
+        for last in [6, 13, 20] {
+            assert!((rows[last].right - rows[22].right).abs() < 0.01);
+        }
+        assert!(rows[22].bottom - rows[22].top >= MIN_ROW);
+        assert!(rows[21].top >= rows[20].bottom);
+    }
+
+    #[test]
+    fn a_header_with_room_to_spare_is_two_tiles_wide() {
+        let (mut rows, child) = grouped(90.0, 3);
+        tile_rows(Edge::Right, &mut rows, &child, &[], 0, 1.0, 1.0);
+        assert_eq!(rows[0].top, rows[3].top);
+        assert!(rows[0].right - rows[0].left > 1.9 * (rows[1].right - rows[1].left));
+    }
+
+    #[test]
+    fn a_group_set_to_tile_does_so_with_room_to_spare() {
+        let child: Vec<bool> = (0..6).map(|at| at > 0).collect();
+        let full: Vec<Rect> = (0..6)
+            .map(|at| Rect {
+                left: 0.0,
+                top: 31.0 * at as f32,
+                right: 196.0,
+                bottom: 31.0 * at as f32 + 30.0,
+            })
+            .collect();
+        let tiling = |after, own_title| vec![Tiling { after, own_title }; 6];
+        let mut rows = full.clone();
+        tile_rows(
+            Edge::Right,
+            &mut rows,
+            &child,
+            &tiling(Some(3), false),
+            0,
+            1.0,
+            1.0,
+        );
+        assert!((0..6).all(|at| is_tile(Edge::Right, &rows, at)));
+        let mut rows = full.clone();
+        tile_rows(
+            Edge::Right,
+            &mut rows,
+            &child,
+            &tiling(Some(3), true),
+            0,
+            1.0,
+            1.0,
+        );
+        assert!(!is_tile(Edge::Right, &rows, 0) && is_tile(Edge::Right, &rows, 1));
+        let mut rows = full.clone();
+        tile_rows(
+            Edge::Right,
+            &mut rows,
+            &child,
+            &tiling(Some(5), false),
+            0,
+            1.0,
+            1.0,
+        );
+        assert_eq!(rows, full);
+    }
+
+    #[test]
+    fn roomy_rows_stay_rows() {
+        let (mut rows, child) = grouped(900.0, 5);
+        let before = rows.clone();
+        tile_rows(Edge::Right, &mut rows, &child, &[], 0, 1.0, 1.0);
+        assert_eq!(rows, before);
+    }
+
+    #[test]
+    fn nothing_leaves_the_room_the_rows_had() {
+        let (mut rows, child) = grouped(90.0, 30);
+        let end = rows[rows.len() - 1].bottom;
+        tile_rows(Edge::Right, &mut rows, &child, &[], 0, 1.0, 1.0);
+        assert!(rows.iter().all(|r| r.bottom <= end + 0.5));
+    }
 
     #[test]
     fn the_task_list_splits_the_widgets_and_the_tray_fills_its_own_row() {

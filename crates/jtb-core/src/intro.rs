@@ -229,63 +229,67 @@ impl Motion {
     }
 }
 
-/// How many buttons' worth of rows are left while `groups`, each the rows under a header and how
-/// much of them is closed, are moving.
-pub fn rows_left(rows: usize, groups: &[(Range<usize>, f32)]) -> f32 {
-    let gone: f32 = groups.iter().map(|(g, c)| g.len() as f32 * c).sum();
-    rows as f32 - gone
+/// The lines of the buttons in `rects`: on a side bar, tiles that share one count as one item.
+pub fn lines(rects: &[Rect], horizontal: bool) -> Vec<Rect> {
+    let mut out: Vec<Rect> = Vec::with_capacity(rects.len());
+    for &rect in rects {
+        match out.last_mut() {
+            Some(line) if !horizontal && line.top == rect.top => {
+                line.left = line.left.min(rect.left);
+                line.right = line.right.max(rect.right);
+            }
+            _ => out.push(rect),
+        }
+    }
+    out
 }
 
-/// Where the `rows` of a bar with every group open are while `groups` move. `sample` is the
-/// layout for `rows_left` buttons, at least two of them. The buttons of a moving group keep their
-/// size and go with their header; only the length along the bar changes.
-pub fn squeeze(
-    rows: &[Rect],
-    sample: &[Rect],
-    groups: &[(Range<usize>, f32)],
-    gap: f32,
-    horizontal: bool,
-) -> Vec<Rect> {
-    let start = |r: &Rect| if horizontal { r.left } else { r.top };
-    let end = |r: &Rect| if horizontal { r.right } else { r.bottom };
-    let along = |r: Rect, from: f32, to: f32| {
-        if horizontal {
-            Rect {
-                left: from,
-                right: to,
-                ..r
-            }
-        } else {
-            Rect {
-                top: from,
-                bottom: to,
-                ..r
-            }
-        }
-    };
-    let Some(&second) = sample.get(1) else {
-        return rows.to_vec();
-    };
-    let length = end(&second) - start(&second);
-    let pitch = length + gap;
+/// `rect` moved and resized by as much as `from` differs from `to`.
+pub fn carried(rect: Rect, from: Rect, to: Rect) -> Rect {
+    Rect {
+        left: rect.left + to.left - from.left,
+        top: rect.top + to.top - from.top,
+        right: rect.right + to.right - from.right,
+        bottom: rect.bottom + to.bottom - from.bottom,
+    }
+}
+
+/// A moving group: its buttons, the rows of the bar laid out without them, and how much of their
+/// room is closed.
+pub type Moving = (Range<usize>, Vec<Rect>, f32);
+
+/// Where the `rows` of a bar with every group open are while `groups` move. Rows may share a line,
+/// so each goes towards its place in a real layout. The buttons of a moving group keep their size
+/// and go with their header.
+pub fn squeeze(rows: &[Rect], groups: &[Moving]) -> Vec<Rect> {
     let mut out: Vec<Rect> = Vec::with_capacity(rows.len());
     for (i, &row) in rows.iter().enumerate() {
-        let group = groups.iter().find(|(g, _)| g.contains(&i));
-        let header = group.and_then(|(g, _)| g.start.checked_sub(1));
+        let header = groups
+            .iter()
+            .find(|(g, _, _)| g.contains(&i))
+            .and_then(|(g, _, _)| g.start.checked_sub(1));
         if let Some(header) = header {
-            let by = end(&out[header]) - end(&rows[header]);
-            out.push(along(row, start(&row) + by, end(&row) + by));
-        } else if i == 0 {
-            out.push(along(row, start(&sample[0]), end(&sample[0])));
-        } else {
-            let gone: f32 = groups
-                .iter()
-                .filter(|(g, _)| g.end <= i)
-                .map(|(g, c)| g.len() as f32 * c)
-                .sum();
-            let from = start(&second) + (i as f32 - gone - 1.0) * pitch;
-            out.push(along(row, from, from + length));
+            let (from, to) = (rows[header], out[header]);
+            out.push(Rect {
+                left: row.left,
+                top: row.top + to.bottom - from.bottom,
+                right: row.right,
+                bottom: row.bottom + to.bottom - from.bottom,
+            });
+            continue;
         }
+        let mut moved = row;
+        for (group, without, closed) in groups {
+            let at = if i < group.start {
+                i
+            } else {
+                i.saturating_sub(group.len())
+            };
+            if let Some(&target) = without.get(at) {
+                moved = carried(moved, row, between(row, target, *closed));
+            }
+        }
+        out.push(moved);
     }
     out
 }
@@ -307,8 +311,14 @@ pub fn ripple(scene: &mut Scene, buttons: &[Rect], elapsed: f32, scale: f32) {
 
 /// The ripple over some of the buttons, such as a group's, leaving everything else alone.
 pub fn ripple_over(scene: &mut Scene, buttons: &[Rect], elapsed: f32, scale: f32) {
-    let step = step_ms(buttons.len());
-    let second = wave_ms(buttons.len());
+    ripple_spread(scene, buttons, buttons.len(), elapsed, scale);
+}
+
+/// `ripple_over` taking as long as it would over `count` buttons: lines of tiles are fewer than
+/// their windows and would else all move at once.
+pub fn ripple_spread(scene: &mut Scene, buttons: &[Rect], count: usize, elapsed: f32, scale: f32) {
+    let second = wave_ms(count);
+    let step = (second - BUTTON_MS) / buttons.len().saturating_sub(1).max(1) as f32;
     let mut lit: Option<(f32, Rect)> = None;
     for (i, &button) in buttons.iter().enumerate() {
         let shown = ((elapsed - step * i as f32) / BUTTON_MS).clamp(0.0, 1.0);
@@ -335,7 +345,14 @@ pub fn ripple_over(scene: &mut Scene, buttons: &[Rect], elapsed: f32, scale: f32
             fill.rect = grow(fill.rect, button, by);
             if let Some(round) = fill.round.as_mut() {
                 round.bounds = grow(round.bounds, button, by);
+                // A theme draws its face in its own colors, not the fill's.
+                if let Some(face) = round.face.as_mut() {
+                    face.fade(background * flash);
+                }
             }
+        }
+        for stroke in scene.strokes.iter_mut().filter(|s| within(s.rect)) {
+            stroke.color.a *= background;
         }
         for draw in scene.icons.iter_mut().filter(|d| contains(button, d.rect)) {
             draw.opacity *= content;
@@ -409,6 +426,30 @@ mod tests {
         assert!(s.fills[1].color.a > 0.0);
         assert_eq!(s.fills[2].color.a, 0.0);
         assert!(s.hot.is_none());
+    }
+
+    #[test]
+    fn a_themed_face_goes_with_its_button() {
+        let (mut s, buttons) = scene();
+        let border = crate::theme::Border {
+            width: 1.0,
+            color: Color::rgb(0.0, 0.0, 0.0),
+        };
+        for fill in &mut s.fills {
+            if let Some(round) = fill.round.as_mut() {
+                round.face = Some(crate::theme::Face {
+                    border: Some(border),
+                    ..Default::default()
+                });
+            }
+        }
+        ripple_over(&mut s, &buttons[1..], 0.0, 1.0);
+        let alpha = |at: usize| {
+            let face = s.fills[at].round.and_then(|r| r.face);
+            face.and_then(|f| f.border).map(|b| b.color.a)
+        };
+        assert_eq!(alpha(2), Some(0.0));
+        assert_eq!(alpha(1), Some(1.0));
     }
 
     #[test]
@@ -496,18 +537,60 @@ mod tests {
         let row = |i: usize| rect(i as f32 * 12.0, i as f32 * 12.0 + 11.0);
         let rows: Vec<_> = (0..7).map(row).collect();
         let tops = |closed: [f32; 2]| -> Vec<f32> {
-            let groups = [(1..3, closed[0]), (4..6, closed[1])];
-            squeeze(&rows, &rows[..2], &groups, 1.0, false)
-                .iter()
-                .map(|r| r.top)
-                .collect()
+            let rest = rows[..5].to_vec();
+            let groups = [(1..3, rest.clone(), closed[0]), (4..6, rest, closed[1])];
+            squeeze(&rows, &groups).iter().map(|r| r.top).collect()
         };
         assert_eq!(tops([0.0, 0.0]), [0.0, 12.0, 24.0, 36.0, 48.0, 60.0, 72.0]);
         // The closing buttons stay under their header; what follows slides over them.
         assert_eq!(tops([1.0, 0.0]), [0.0, 12.0, 24.0, 12.0, 24.0, 36.0, 48.0]);
         assert_eq!(tops([0.5, 1.0])[3], 24.0);
         assert_eq!(tops([0.5, 1.0])[6], 36.0);
-        assert_eq!(rows_left(7, &[(1..3, 0.5), (4..6, 1.0)]), 4.0);
+    }
+
+    #[test]
+    fn rows_that_share_a_line_stay_on_it_while_a_group_moves() {
+        let tile = |x: f32| Rect {
+            left: x,
+            top: 24.0,
+            right: x + 30.0,
+            bottom: 50.0,
+        };
+        // A header and its row, then two tiles and a plain row.
+        let rows = [
+            rect(0.0, 11.0),
+            rect(12.0, 23.0),
+            tile(0.0),
+            tile(31.0),
+            rect(51.0, 62.0),
+        ];
+        let without = vec![rows[0], rect(12.0, 38.0), rows[3], rows[4]];
+        assert_eq!(squeeze(&rows, &[(1..2, without.clone(), 0.0)]), rows);
+        let closed = squeeze(&rows, &[(1..2, without.clone(), 1.0)]);
+        assert_eq!(closed[2..], without[1..]);
+    }
+
+    #[test]
+    fn a_line_of_tiles_is_one_item_on_a_side_bar() {
+        let at = |left: f32, top: f32| Rect {
+            left,
+            top,
+            right: left + 30.0,
+            bottom: top + 26.0,
+        };
+        let rects = [at(0.0, 0.0), at(31.0, 0.0), at(62.0, 0.0), at(0.0, 27.0)];
+        let found = lines(&rects, false);
+        assert_eq!(found.len(), 2);
+        assert_eq!((found[0].left, found[0].right), (0.0, 92.0));
+        assert_eq!(lines(&rects, true), rects);
+    }
+
+    #[test]
+    fn few_lines_of_many_windows_come_one_after_another() {
+        let (mut s, buttons) = scene();
+        ripple_spread(&mut s, &buttons, 11, 500.0, 1.0);
+        assert!(s.fills[1].color.a > 0.0);
+        assert_eq!(s.fills[2].color.a, 0.0);
     }
 
     #[test]
