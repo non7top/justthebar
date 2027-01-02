@@ -1,3 +1,4 @@
+use jtb_core::damage::{Damage, Tracker};
 use jtb_core::scene::Scene;
 use windows::core::{Interface, Result};
 use windows::Win32::Foundation::HWND;
@@ -26,6 +27,9 @@ use windows::Win32::Graphics::Dxgi::{
 
 use crate::d2d::ScenePainter;
 use crate::Renderer;
+
+/// With `FLIP_SEQUENTIAL` each keeps its frame until it is drawn on again.
+const BUFFERS: u32 = 2;
 
 /// Makes the swap chain's back buffer what `context` draws on.
 fn set_target(context: &ID2D1DeviceContext, swap_chain: &IDXGISwapChain1) -> Result<()> {
@@ -57,6 +61,7 @@ pub struct D3dRenderer {
     _dcomp_target: IDCompositionTarget,
     _dcomp_visual: IDCompositionVisual,
     painter: ScenePainter,
+    tracker: Tracker,
 }
 
 impl D3dRenderer {
@@ -91,7 +96,7 @@ impl D3dRenderer {
                     Quality: 0,
                 },
                 BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
-                BufferCount: 2,
+                BufferCount: BUFFERS,
                 Scaling: DXGI_SCALING_STRETCH,
                 SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
                 AlphaMode: DXGI_ALPHA_MODE_PREMULTIPLIED,
@@ -121,6 +126,7 @@ impl D3dRenderer {
                 _dcomp_target: dcomp_target,
                 _dcomp_visual: dcomp_visual,
                 painter: ScenePainter::new(1.0)?,
+                tracker: Tracker::new(BUFFERS as usize),
             })
         }
     }
@@ -132,11 +138,12 @@ impl Renderer for D3dRenderer {
         if size == self.size {
             return Ok(());
         }
+        self.tracker.reset();
         unsafe {
             // The buffers cannot be resized while the context still holds one.
             self.d2d_context.SetTarget(None);
             self.swap_chain.ResizeBuffers(
-                2,
+                BUFFERS,
                 size.0,
                 size.1,
                 DXGI_FORMAT_B8G8R8A8_UNORM,
@@ -153,7 +160,17 @@ impl Renderer for D3dRenderer {
     }
 
     fn draw(&mut self, scene: &Scene) -> Result<()> {
-        self.painter.draw_onto(&self.d2d_context, scene)?;
-        unsafe { self.swap_chain.Present(0, Default::default()).ok() }
+        let damage = self.tracker.next(scene);
+        if damage == Damage::None {
+            return Ok(());
+        }
+        let drawn = self
+            .painter
+            .draw_onto(&self.d2d_context, scene, damage)
+            .and_then(|()| unsafe { self.swap_chain.Present(0, Default::default()).ok() });
+        if drawn.is_err() {
+            self.tracker.reset();
+        }
+        drawn
     }
 }
