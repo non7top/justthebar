@@ -1625,7 +1625,7 @@ fn build_bar(at: BarRef, config: &Config, pins: &[PinConfig]) -> Vec<(ButtonView
     let groups = effective_groups(config);
     let (folded, order, names, own_icons) = UI_STATE.with_borrow(|s| {
         (
-            s.folded.iter().cloned().collect::<HashSet<String>>(),
+            s.folded_on(at.index),
             s.order.clone(),
             s.names.clone(),
             s.own_icons.clone(),
@@ -1816,21 +1816,22 @@ pub fn group_children(at: BarRef, key: &str) -> std::ops::Range<usize> {
 
 /// Unfolds at once and then ripples the buttons in; folds only after they have rippled out. A
 /// group clicked while it moves turns back.
-fn toggle_fold(key: &str) {
-    if bar::reverse_group(key) {
+fn toggle_fold(key: &str, bar: usize) {
+    if bar::reverse_group(key, bar) {
         return;
     }
-    if UI_STATE.with_borrow(|s| s.folded.iter().any(|k| k == key)) {
-        finish_fold(key);
-        bar::ripple_group(key, false);
-    } else if !bar::ripple_group(key, true) {
-        finish_fold(key);
+    if UI_STATE.with_borrow(|s| s.folded_on(bar).contains(key)) {
+        finish_fold(key, bar);
+        bar::ripple_group(key, bar, false);
+    } else if !bar::ripple_group(key, bar, true) {
+        finish_fold(key, bar);
     }
 }
 
 /// Changes the fold of a group for good.
-pub fn finish_fold(key: &str) {
-    UI_STATE.with_borrow_mut(|s| s.toggle_fold(key));
+pub fn finish_fold(key: &str, bar: usize) {
+    let bars = current_config().bars.len();
+    UI_STATE.with_borrow_mut(|s| s.toggle_fold(key, bar, bars));
     save_state();
     bar::invalidate_all();
 }
@@ -1926,7 +1927,7 @@ pub fn click_row(at: BarRef, index: usize, button: Button) {
         Action::Launch => launch_click(&click, &pins),
         Action::ToggleFold => match &click {
             Click::Header { windows, .. } if windows.is_empty() => launch_click(&click, &pins),
-            _ => toggle_fold(click.key()),
+            _ => toggle_fold(click.key(), at.index),
         },
     }
 }
@@ -2373,7 +2374,7 @@ pub fn context_menu(at: BarRef, index: usize, hwnd: HWND) {
             }
             match logged_popup_tree(hwnd, &items) {
                 Some(0) => launch_click(&click, &pins),
-                Some(1) => toggle_fold(key),
+                Some(1) => toggle_fold(key, at.index),
                 Some(2) => {
                     if let Some(pin) = pin.and_then(|i| pins.get(i)) {
                         UI_STATE.with_borrow_mut(|s| {

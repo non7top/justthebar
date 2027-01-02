@@ -521,9 +521,11 @@ fn intro_tick(hwnd: HWND) {
 /// One group whose buttons are folding or unfolding.
 struct GroupMotion {
     key: String,
+    /// The index of the bar it moves on.
+    bar: usize,
     motion: Motion,
     last: Option<std::time::Instant>,
-    /// The most of the group's buttons on any bar.
+    /// The group's buttons on that bar.
     count: usize,
 }
 
@@ -549,19 +551,21 @@ fn animate_groups() {
     }
 }
 
-/// Starts the group `key` folding or unfolding; false when no bar shows any of its buttons.
-pub fn ripple_group(key: &str, folding: bool) -> bool {
+/// Starts the group `key` folding or unfolding on bar `bar`; false when it shows none of its
+/// buttons.
+pub fn ripple_group(key: &str, bar: usize, folding: bool) -> bool {
     let count = bar_windows()
         .iter()
-        .map(|&hwnd| crate::group_children(bar_ref(hwnd), key).len())
-        .max()
-        .unwrap_or(0);
+        .map(|&hwnd| bar_ref(hwnd))
+        .find(|at| at.index == bar)
+        .map_or(0, |at| crate::group_children(at, key).len());
     if count == 0 {
         return false;
     }
     GROUP_MOTIONS.with_borrow_mut(|motions| {
         motions.push(GroupMotion {
             key: key.to_string(),
+            bar,
             motion: Motion::new(folding),
             last: None,
             count,
@@ -572,9 +576,9 @@ pub fn ripple_group(key: &str, folding: bool) -> bool {
 }
 
 /// Turns a moving group around where it is; false when it is not moving.
-pub fn reverse_group(key: &str) -> bool {
+pub fn reverse_group(key: &str, bar: usize) -> bool {
     let turned = GROUP_MOTIONS.with_borrow_mut(|motions| {
-        let group = motions.iter_mut().find(|g| g.key == key)?;
+        let group = motions.iter_mut().find(|g| g.key == key && g.bar == bar)?;
         group.motion.reverse(group.count);
         Some(())
     });
@@ -586,7 +590,7 @@ pub fn reverse_group(key: &str) -> bool {
 
 fn group_tick(hwnd: HWND) {
     let now = std::time::Instant::now();
-    let folded: Vec<String> = GROUP_MOTIONS.with_borrow_mut(|motions| {
+    let folded: Vec<(String, usize)> = GROUP_MOTIONS.with_borrow_mut(|motions| {
         let mut folded = Vec::new();
         motions.retain_mut(|group| {
             let step = group
@@ -596,14 +600,14 @@ fn group_tick(hwnd: HWND) {
             group.last = Some(now);
             let done = group.motion.elapsed >= group.motion.length(group.count);
             if done && group.motion.folding {
-                folded.push(group.key.clone());
+                folded.push((group.key.clone(), group.bar));
             }
             !done
         });
         folded
     });
-    for key in folded {
-        crate::finish_fold(&key);
+    for (key, bar) in folded {
+        crate::finish_fold(&key, bar);
     }
     unsafe {
         if GROUP_MOTIONS.with_borrow(Vec::is_empty) {
@@ -616,7 +620,8 @@ fn group_tick(hwnd: HWND) {
 /// The buttons of the moving groups on one bar, with each group's motion.
 fn moving_groups(at: crate::BarRef) -> Vec<(Range<usize>, Motion)> {
     let moving: Vec<(String, Motion)> = GROUP_MOTIONS.with_borrow(|motions| {
-        let each = motions.iter().map(|g| (g.key.clone(), g.motion));
+        let own = motions.iter().filter(|g| g.bar == at.index);
+        let each = own.map(|g| (g.key.clone(), g.motion));
         each.collect()
     });
     moving
