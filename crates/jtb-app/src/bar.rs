@@ -557,8 +557,17 @@ struct PanelMotion {
     closing: bool,
     /// How many strips the ripple runs down.
     strips: usize,
+    /// How many rows flip between tile and full row.
+    flipped: usize,
     elapsed: f32,
     last: Option<std::time::Instant>,
+}
+
+fn count_flipped(edge: Edge, before: &BarLayout, now: &BarLayout) -> usize {
+    let n = before.rows.len().min(now.rows.len());
+    (0..n)
+        .filter(|&i| is_tile(edge, &before.rows, i) != is_tile(edge, &now.rows, i))
+        .count()
 }
 
 thread_local! {
@@ -609,9 +618,12 @@ fn move_panel(hwnd: HWND, cell: usize, open: bool, toggle: fn(usize), own: usize
     };
     let mut before = layout_of(hwnd, bar);
     let mut strips = strips_of(hwnd, &before, cell).len();
+    let mut flipped = 0;
     if !open {
         toggle(own);
-        strips = strips_of(hwnd, &layout_of(hwnd, bar), cell).len();
+        let after = layout_of(hwnd, bar);
+        strips = strips_of(hwnd, &after, cell).len();
+        flipped = count_flipped(bar.edge(), &before, &after);
     } else {
         before.flags.retain(|f| f.0 == cell);
     }
@@ -624,6 +636,7 @@ fn move_panel(hwnd: HWND, cell: usize, open: bool, toggle: fn(usize), own: usize
             pending: open.then_some(toggle),
             closing: open,
             strips,
+            flipped,
             elapsed: 0.0,
             last: None,
         });
@@ -657,11 +670,19 @@ fn panel_tick(hwnd: HWND) {
             moving.pending = None;
             moving.elapsed = 0.0;
             toggle(moving.bar);
+            if let Some(bar) = bar {
+                let after = layout_of(hwnd, bar);
+                moving.flipped = count_flipped(bar.edge(), &moving.before, &after);
+            }
             false
         }
         Some(_) => false,
-        None if moving.closing => moving.elapsed >= jtb_core::intro::fold_ms(moving.strips) - wave,
-        None => moving.elapsed >= jtb_core::intro::duration_ms(moving.strips),
+        None if moving.closing => moving.elapsed >= jtb_core::intro::chain_ms(moving.flipped, true),
+        None => {
+            let wait = jtb_core::intro::duration_ms(moving.strips)
+                .max(jtb_core::intro::chain_ms(moving.flipped, false));
+            moving.elapsed >= wait
+        }
     };
     if !done {
         PANELS.with_borrow_mut(|motions| motions.push(moving));
@@ -685,10 +706,11 @@ fn draw_panel_motion(hwnd: HWND, bar: AppBar, scene: &mut Scene, views: &[Button
             closing_out,
             m.closing,
             m.strips,
+            m.flipped,
             m.elapsed,
         ))
     });
-    let Some((cell, before, closing_out, closing, strips, elapsed)) = state else {
+    let Some((cell, before, closing_out, closing, strips, flipped, elapsed)) = state else {
         return false;
     };
     let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
@@ -699,27 +721,63 @@ fn draw_panel_motion(hwnd: HWND, bar: AppBar, scene: &mut Scene, views: &[Button
         jtb_core::intro::ripple_over(scene, &shown, at, scale);
         return true;
     }
-    let part = if closing {
-        jtb_core::intro::follow(strips, jtb_core::intro::wave_ms(strips) + elapsed)
-    } else {
+    let (part, bounce_base) = jtb_core::intro::chain_step(flipped, elapsed, closing);
+    let mut bounce = bounce_base * scale;
+    if !closing {
         jtb_core::intro::ripple_over(scene, &shown, elapsed, scale);
-        jtb_core::intro::room(strips, elapsed)
-    };
+    } else if bounce > 0.0 {
+        let (_, client_h) = client_size(hwnd);
+        let row_bottom = now
+            .rows
+            .iter()
+            .map(|r| r.bottom)
+            .fold(f32::NEG_INFINITY, f32::max);
+        // `now.tray` includes upper widgets and the task region cell; only clamp against cells below `rows`.
+        let below_top = now
+            .tray
+            .iter()
+            .chain(now.flags.iter().map(|f| &f.1))
+            .filter(|r| r.bottom > r.top && r.top >= row_bottom - 0.5)
+            .map(|r| r.top)
+            .fold(client_h as f32, f32::min);
+        if row_bottom.is_finite() {
+            let headroom = (below_top - row_bottom).max(0.0);
+            bounce = bounce.min(headroom * 0.75);
+        }
+    }
     let mut from = Vec::new();
     let mut to = Vec::new();
-    let mut slide = |new: Rect, old: Rect| {
-        from.push(new);
-        to.push(jtb_core::intro::between(old, new, part));
-    };
     if before.rows.len() == now.rows.len() && views.len() == now.rows.len() {
         let drawn = |rows: &[Rect], i: usize| {
             let child = views[i].child && !is_tile(bar.edge(), rows, i);
             row_rect(bar.edge(), rows[i], child, scale)
         };
-        for i in 0..now.rows.len() {
-            slide(drawn(&now.rows, i), drawn(&before.rows, i));
-        }
+        let before_tiled: Vec<bool> = (0..before.rows.len())
+            .map(|i| is_tile(bar.edge(), &before.rows, i))
+            .collect();
+        let now_tiled: Vec<bool> = (0..now.rows.len())
+            .map(|i| is_tile(bar.edge(), &now.rows, i))
+            .collect();
+        let from_rows: Vec<Rect> = (0..now.rows.len()).map(|i| drawn(&now.rows, i)).collect();
+        let before_drawn: Vec<Rect> = (0..before.rows.len())
+            .map(|i| drawn(&before.rows, i))
+            .collect();
+        let to_rows = jtb_core::intro::chain_rows_bounced(
+            &before_drawn,
+            &from_rows,
+            &before_tiled,
+            &now_tiled,
+            part,
+            bounce,
+        );
+        from.extend(from_rows);
+        to.extend(to_rows);
     }
+    let mut slide = |new: Rect, old: Rect| {
+        from.push(new);
+        to.push(jtb_core::intro::between(old, new, part));
+    };
+    let mut clipped_panes: Vec<(Rect, Rect, f32)> = Vec::new();
     if before.tray.len() == now.tray.len() {
         for (i, (new, old)) in now.tray.iter().zip(&before.tray).enumerate() {
             let flag = now.flags.iter().find(|f| f.0 == i).map(|f| f.1);
@@ -743,11 +801,113 @@ fn draw_panel_motion(hwnd: HWND, bar: AppBar, scene: &mut Scene, views: &[Button
                 bottom: edge,
                 ..flag
             };
+            let target = jtb_core::intro::between(was.unwrap_or(closed), flag, part);
             slide(flag, was.unwrap_or(closed));
+            let dy = if above {
+                target.top - flag.top
+            } else {
+                target.bottom - flag.bottom
+            };
+            clipped_panes.push((flag, target, dy));
         }
+    }
+    for (flag, clip_rect, dy) in clipped_panes {
+        extract_flag_pane(scene, flag, clip_rect, dy);
     }
     jtb_core::intro::relayout(scene, &from, &to);
     true
+}
+
+/// Moves the inner contents of an expanding/shrinking widget panel out into a clipped pane so text
+/// and icons stay full-scale rather than being squashed vertically by `relayout`.
+fn extract_flag_pane(scene: &mut Scene, flag: Rect, clip_rect: Rect, dy: f32) {
+    let inside_rect = |r: Rect| {
+        let cx = (r.left + r.right) * 0.5;
+        let cy = (r.top + r.bottom) * 0.5;
+        cx >= flag.left && cx < flag.right && cy >= flag.top && cy < flag.bottom
+    };
+    let is_bg =
+        |f: &jtb_core::scene::Fill| f.rect == flag || f.round.is_some_and(|r| r.bounds == flag);
+    let shift = |r: Rect| Rect {
+        top: r.top + dy,
+        bottom: r.bottom + dy,
+        ..r
+    };
+    let mut inner_fills = Vec::new();
+    scene.fills.retain(|f| {
+        if !is_bg(f) && inside_rect(f.rect) {
+            let mut moved = *f;
+            moved.rect = shift(moved.rect);
+            if let Some(round) = moved.round.as_mut() {
+                round.bounds = shift(round.bounds);
+            }
+            inner_fills.push(moved);
+            false
+        } else {
+            true
+        }
+    });
+    let mut inner_strokes = Vec::new();
+    scene.strokes.retain(|s| {
+        if inside_rect(s.rect) {
+            inner_strokes.push(jtb_core::scene::Stroke {
+                rect: shift(s.rect),
+                ..*s
+            });
+            false
+        } else {
+            true
+        }
+    });
+    let mut inner_icons = Vec::new();
+    scene.icons.retain(|d| {
+        if inside_rect(d.rect) {
+            inner_icons.push(jtb_core::scene::IconDraw {
+                rect: shift(d.rect),
+                icon: d.icon.clone(),
+                opacity: d.opacity,
+            });
+            false
+        } else {
+            true
+        }
+    });
+    let mut inner_labels = Vec::new();
+    scene.labels.retain(|l| {
+        if inside_rect(l.rect) {
+            inner_labels.push(jtb_core::scene::Label {
+                rect: shift(l.rect),
+                ..l.clone()
+            });
+            false
+        } else {
+            true
+        }
+    });
+    if clip_rect.bottom > clip_rect.top && clip_rect.right > clip_rect.left {
+        scene.panes.push((
+            clip_rect,
+            Scene {
+                background: Color {
+                    r: 0.0,
+                    g: 0.0,
+                    b: 0.0,
+                    a: 0.0,
+                },
+                font_px: scene.font_px,
+                fills: inner_fills,
+                strokes: inner_strokes,
+                icons: inner_icons,
+                shades: Vec::new(),
+                labels: inner_labels,
+                hot: None,
+                edge_line: scene.edge_line,
+                bevel: scene.bevel,
+                panels: Vec::new(),
+                panes: Vec::new(),
+            },
+        ));
+    }
 }
 
 fn button_style(hwnd: HWND) -> ButtonStyle {

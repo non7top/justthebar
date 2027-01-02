@@ -290,15 +290,15 @@ impl ScenePainter {
         brush: &ID2D1SolidColorBrush,
         shadow: Option<(&ID2D1SolidColorBrush, &ID2D1SolidColorBrush, f32)>,
     ) -> Result<()> {
-        let w = (at.right - at.left).max(0.0);
-        let h = (at.bottom - at.top).max(0.0);
+        let w = (at.right - at.left).max(0.0).round();
+        let h = (at.bottom - at.top).max(0.0).round();
         let shadowed = shadow.is_some();
         let key: LayoutKey = (
             font_px.to_bits(),
             align_key(align),
             trim,
-            w.to_bits(),
-            h.to_bits(),
+            w as u32,
+            h as u32,
             shadowed,
             label.to_string(),
         );
@@ -781,7 +781,7 @@ impl ScenePainter {
                 if label.opacity <= 0.0 || !damage.reaches(label.rect) {
                     continue;
                 }
-                let faded = label.opacity < 1.0;
+                let faded = label.opacity < 1.0 && !emoji_ranges(&label.text).is_empty();
                 if faded {
                     let layer = D2D1_LAYER_PARAMETERS {
                         contentBounds: rect(label.rect),
@@ -791,14 +791,18 @@ impl ScenePainter {
                     };
                     target.PushLayer(&layer, None);
                 }
+                let effective_alpha = if faded { 1.0 } else { label.opacity };
                 let shadow = match scene.edge_line {
                     Some(line) => {
-                        let (dark, clear) = self.shadow_brushes(target, SHADOW * label.color.a)?;
+                        let (dark, clear) =
+                            self.shadow_brushes(target, SHADOW * label.color.a * effective_alpha)?;
                         Some((dark, clear, line))
                     }
                     None => None,
                 };
-                let brush = self.brush(target, color(label.color))?;
+                let mut fg_color = color(label.color);
+                fg_color.a *= effective_alpha;
+                let brush = self.brush(target, fg_color)?;
                 let px = scene.font_px * label.font_scale;
                 let round = label.marquee.filter(|period| *period > 0.0);
                 if label.scroll_x > 0.0 || round.is_some() {
