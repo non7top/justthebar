@@ -199,6 +199,7 @@ pub fn network() -> Network {
 }
 
 /// The first VPN adapter that is up.
+#[derive(Clone)]
 pub struct VpnAdapter {
     pub name: String,
     pub description: String,

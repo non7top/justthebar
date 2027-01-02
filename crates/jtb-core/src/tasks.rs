@@ -222,8 +222,11 @@ impl Tasks {
         }
     }
 
-    /// Replaces the list, keeping the order of windows that were already listed.
-    pub fn replace_all(&mut self, tasks: Vec<Task>) {
+    /// Replaces the list, keeping the order of windows that were already listed. Returns whether
+    /// the visible list or active window changed.
+    pub fn replace_all(&mut self, tasks: Vec<Task>) -> bool {
+        let before_items = self.items.clone();
+        let before_active = self.active;
         self.items.retain(|t| tasks.iter().any(|n| n.id == t.id));
         self.flashing.retain(|f| tasks.iter().any(|n| n.id == *f));
         self.title_changed
@@ -240,6 +243,7 @@ impl Tasks {
         if self.active.is_some_and(|id| !self.contains(id)) {
             self.active = None;
         }
+        self.items != before_items || self.active != before_active
     }
 }
 
@@ -507,8 +511,9 @@ mod tests {
         tasks.upsert(1, "one".into());
         tasks.upsert(2, "two".into());
         tasks.set_active(Some(2));
-        tasks.replace_all(vec![task(3, "three"), task(1, "one!")]);
+        assert!(tasks.replace_all(vec![task(3, "three"), task(1, "one!")]));
         assert_eq!(tasks.items(), &[task(1, "one!"), task(3, "three")]);
         assert_eq!(tasks.active(), None);
+        assert!(!tasks.replace_all(vec![task(1, "one!"), task(3, "three")]));
     }
 }

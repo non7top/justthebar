@@ -153,14 +153,22 @@ pub fn is_taskbar_window(id: isize) -> bool {
     }
 }
 
+struct Collect<'a> {
+    list: Vec<Task>,
+    exe_of: &'a mut dyn FnMut(isize) -> Option<String>,
+}
+
 unsafe extern "system" fn collect(hwnd: HWND, data: LPARAM) -> BOOL {
-    let list = &mut *(data.0 as *mut Vec<Task>);
+    let state = &mut *(data.0 as *mut Collect<'_>);
     let id = hwnd.0 as isize;
     if is_taskbar_window(id) {
-        list.push(Task {
+        let exe = (state.exe_of)(id)
+            .filter(|path| !path.is_empty())
+            .unwrap_or_else(|| process_path(id).unwrap_or_default());
+        state.list.push(Task {
             id,
             title: title(id),
-            exe: process_path(id).unwrap_or_default(),
+            exe,
             activity: Default::default(),
         });
     }
@@ -169,11 +177,22 @@ unsafe extern "system" fn collect(hwnd: HWND, data: LPARAM) -> BOOL {
 
 /// All windows that belong on the taskbar right now, in z-order.
 pub fn enumerate() -> Vec<Task> {
-    let mut list: Vec<Task> = Vec::new();
+    enumerate_with_exe(|_| None)
+}
+
+/// Like [`enumerate`], reusing known executable paths without reopening each window's process.
+pub fn enumerate_with_exe(mut exe_of: impl FnMut(isize) -> Option<String>) -> Vec<Task> {
+    let mut state = Collect {
+        list: Vec::new(),
+        exe_of: &mut exe_of,
+    };
     unsafe {
-        let _ = EnumWindows(Some(collect), LPARAM(&mut list as *mut Vec<Task> as isize));
+        let _ = EnumWindows(
+            Some(collect),
+            LPARAM(&mut state as *mut Collect<'_> as isize),
+        );
     }
-    list
+    state.list
 }
 
 pub fn is_minimized(id: isize) -> bool {
