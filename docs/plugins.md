@@ -39,3 +39,16 @@ version. A plugin cannot yet have settings or a picture.
 ```sh
 x86_64-w64-mingw32-gcc -shared -O2 -Iinclude -o uptime.dll examples/plugin/uptime.c
 ```
+
+## Effects
+
+An effect changes how a button looks from moment to moment: its size, the opacity of its face and
+title, the light on it and a glow around it. It draws nothing itself. `ripple` and `breathing`
+are built in; a DLL in the `effects` folder beside the exe that exports `prybar_effect` adds one
+under its name. `include/prybar_plugin.h` declares the ABI.
+
+Effects run on group titles. Choose one by right-clicking the title, or for all groups in a theme
+with `button.group { animation: breathing; }`. The ripple of the bar appearing and of a group
+folding is not replaceable.
+
+The folder is read once, the first time it is needed, so restart PryBar after adding a DLL.

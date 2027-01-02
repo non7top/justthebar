@@ -7,6 +7,7 @@ pub mod config;
 pub mod containers;
 pub mod damage;
 pub mod drag;
+pub mod effect;
 pub mod exitip;
 mod flags;
 pub mod grouping;

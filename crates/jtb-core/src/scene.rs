@@ -252,6 +252,8 @@ pub struct ButtonView {
     pub icon: Option<Arc<Icon>>,
     /// Read from a group's windows.
     pub tiling: Tiling,
+    /// The effect chosen for a group title, over the theme's.
+    pub effect: Option<Arc<str>>,
 }
 
 /// An icon to draw into `rect`.
@@ -2393,6 +2395,7 @@ mod tests {
             lifted: false,
             start,
             tiling: Default::default(),
+            effect: None,
             icon: None,
         }
     }
@@ -2672,6 +2675,7 @@ mod tests {
             lifted: false,
             start: None,
             tiling: Default::default(),
+            effect: None,
             icon: None,
         };
         let bg = Color::rgb(0.0, 0.0, 0.0);
@@ -2762,6 +2766,7 @@ mod tests {
                 lifted: false,
                 start: None,
                 tiling: Default::default(),
+                effect: None,
                 icon: None,
             },
             ButtonView {
@@ -2785,6 +2790,7 @@ mod tests {
                 lifted: false,
                 start: None,
                 tiling: Default::default(),
+                effect: None,
                 icon: Some(Arc::new(Icon {
                     id: 1,
                     width: 1,
@@ -2819,6 +2825,7 @@ mod tests {
             lifted: false,
             start: None,
             tiling: Default::default(),
+            effect: None,
             icon: None,
         };
         let calm = build_scene(Edge::Bottom, 1920.0, 40.0, 1.0, bg, (12, 0), &[plain], &[]);
@@ -2845,6 +2852,7 @@ mod tests {
             lifted: false,
             start: None,
             tiling: Default::default(),
+            effect: None,
             icon: None,
         };
         let flashing = build_scene(Edge::Bottom, 1920.0, 40.0, 1.0, bg, (12, 0), &[flash], &[]);
@@ -2878,6 +2886,7 @@ mod tests {
             lifted: false,
             start: None,
             tiling: Default::default(),
+            effect: None,
             icon: None,
         };
         let scene = build_scene(Edge::Bottom, 1920.0, 40.0, 1.0, bg, (12, 0), &[view], &[]);
@@ -2957,6 +2966,7 @@ mod tests {
             lifted: false,
             start: None,
             tiling: Default::default(),
+            effect: None,
             icon: None,
         };
         let bg = Color::rgb(0.0, 0.0, 0.0);

@@ -228,6 +228,7 @@ mod tests {
             lifted: false,
             start: None,
             tiling: Default::default(),
+            effect: None,
             icon: None,
         }
     }

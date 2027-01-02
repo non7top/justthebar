@@ -2,6 +2,7 @@
 use std::ffi::{c_char, c_void, CStr};
 use std::path::Path;
 
+use jtb_core::effect::{self, Frame};
 use jtb_core::plugin::{self, Api, Entry, State};
 use windows::core::{HSTRING, PCSTR};
 use windows::Win32::Foundation::{FreeLibrary, HMODULE};
@@ -78,6 +79,56 @@ impl Library {
             data,
         }
     }
+}
+
+/// A loaded effect plugin, never unloaded.
+#[derive(Clone, Copy)]
+pub struct Effect {
+    api: &'static effect::Api,
+}
+
+impl Effect {
+    pub fn load(path: &Path) -> Result<Effect, String> {
+        let wide = HSTRING::from(path.as_os_str());
+        let module = unsafe { LoadLibraryExW(&wide, None, LOAD_WITH_ALTERED_SEARCH_PATH) }
+            .map_err(|e| e.to_string())?;
+        match effect_api(module) {
+            Ok(api) => Ok(Effect { api }),
+            Err(e) => {
+                let _ = unsafe { FreeLibrary(module) };
+                Err(e)
+            }
+        }
+    }
+
+    pub fn name(&self) -> String {
+        string(self.api.name)
+    }
+
+    /// How the `index`th of `count` buttons looks; none leaves it alone.
+    pub fn frame(&self, elapsed: f32, index: usize, count: usize) -> Option<Frame> {
+        let mut frame = Frame::default();
+        let draw = self.api.frame?;
+        let shown = unsafe { draw(elapsed, index as u32, count as u32, &mut frame) };
+        (shown != 0).then(|| frame.bounded())
+    }
+}
+
+fn effect_api(module: HMODULE) -> Result<&'static effect::Api, String> {
+    let name = format!("{}\0", effect::ENTRY);
+    let entry = unsafe { GetProcAddress(module, PCSTR(name.as_ptr())) }
+        .ok_or_else(|| format!("no export {}", effect::ENTRY))?;
+    let entry: effect::Entry = unsafe { std::mem::transmute(entry) };
+    let api = unsafe { entry(plugin::ABI_VERSION).as_ref() }
+        .ok_or_else(|| format!("does not serve ABI {}", plugin::ABI_VERSION))?;
+    let size = size_of::<effect::Api>();
+    if api.abi_version != plugin::ABI_VERSION || (api.size as usize) < size {
+        return Err(format!("made for ABI {}", api.abi_version));
+    }
+    if api.frame.is_none() {
+        return Err("has no frame function".to_string());
+    }
+    Ok(api)
 }
 
 /// What the mouse did to a widget.

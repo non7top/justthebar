@@ -34,6 +34,8 @@ pub struct State {
     pub own_titles: Vec<String>,
     /// `Tiling::after` of the groups that have one, by group key.
     pub tile_after: BTreeMap<String, u16>,
+    /// The effect chosen for a group's title, by group key; `none` for no effect.
+    pub effects: BTreeMap<String, String>,
 }
 
 impl State {
@@ -94,6 +96,14 @@ impl State {
         match after {
             Some(after) => self.tile_after.insert(key.to_string(), after),
             None => self.tile_after.remove(key),
+        };
+    }
+
+    /// `None` leaves it to the theme.
+    pub fn set_effect(&mut self, key: &str, effect: Option<String>) {
+        match effect {
+            Some(effect) => self.effects.insert(key.to_string(), effect),
+            None => self.effects.remove(key),
         };
     }
 
@@ -422,6 +432,9 @@ impl State {
         replace_vec_key(&mut self.own_titles, old_key, new_key);
         if let Some(after) = self.tile_after.remove(old_key) {
             self.tile_after.entry(new_key.to_string()).or_insert(after);
+        }
+        if let Some(effect) = self.effects.remove(old_key) {
+            self.effects.entry(new_key.to_string()).or_insert(effect);
         }
         if let Some(name) = self.names.remove(old_key) {
             self.names.entry(new_key.to_string()).or_insert(name);
