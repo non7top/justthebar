@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.12.0](https://github.com/non7top/justthebar/compare/v0.11.0...v0.12.0) (2027-01-02)
+
+
+### Features
+
+* **intro:** pace panel row cascade with delay and bottom rebounce ([da05e45](https://github.com/non7top/justthebar/commit/da05e45fe868caa79df002a3a68a71490316cfc7))
+
+
+### Bug Fixes
+
+* **anim:** chain tiled transitions and clip expanding panel contents ([dafab95](https://github.com/non7top/justthebar/commit/dafab955c0651991a8c8bf1ff58792bae0f3db8c))
+* **anim:** chain tiled transitions, clip panels, and skip non-emoji layers ([01e50f1](https://github.com/non7top/justthebar/commit/01e50f1acc27b0afd50af32051fab1b8a741e452))
+* **intro:** clamp bounce only against lower widgets and tune cascade ([6feb9ef](https://github.com/non7top/justthebar/commit/6feb9efa9af721bd1f193d5b8f82da723771b48d))
+* **widgets:** offload system polls and skip idle clock redraws ([0232a46](https://github.com/non7top/justthebar/commit/0232a46ca865342cf0f3c9c8d87f2f62a6b492f2))
+* **widgets:** offload system polls and skip idle clock redraws ([a380f2f](https://github.com/non7top/justthebar/commit/a380f2fa79f1395178ca5216a55949d033161d8f))
+
+
+### Performance Improvements
+
+* **bar:** cache layout, throttle pointer glow, and fix tile hot_track ([8d01236](https://github.com/non7top/justthebar/commit/8d0123612b9b01ba8d4ef632c9b2f1daf99702ca))
+* **ui:** disjoint damage, Direct2D resource cache, and bar layout cache ([609d793](https://github.com/non7top/justthebar/commit/609d79392380b2d432415729c2699fbc81f39d77))
+* **ui:** keep disjoint damage rects and cache Direct2D resources ([d7162f9](https://github.com/non7top/justthebar/commit/d7162f99597f859c66e6e73727399d638b0161e1))
+* **ui:** skip offscreen layers for non-emoji faded labels ([20cae55](https://github.com/non7top/justthebar/commit/20cae55ff6909435e017ebe68c4ce96169424ba5))
+
 ## [0.11.0](https://github.com/non7top/justthebar/compare/v0.10.0...v0.11.0) (2027-01-02)
 
 
