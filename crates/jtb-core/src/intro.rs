@@ -254,13 +254,13 @@ fn chain_unfold_span(tiles: &[Rect], rows: &[Rect], base_top: f32, t: f32) -> Ve
 }
 
 /// Pause before chained rows start dropping down after a panel closes.
-const CHAIN_DELAY_MS: f32 = 45.0;
-const CHAIN_BASE_MS: f32 = 175.0;
-const CHAIN_STEP_MS: f32 = 26.0;
-const CHAIN_MAX_STEP_MS: f32 = 400.0;
-const CHAIN_FOLD_STEP_MS: f32 = 20.0;
-const CHAIN_FOLD_MAX_STEP_MS: f32 = 300.0;
-const CHAIN_BOUNCE_MS: f32 = 280.0;
+const CHAIN_DELAY_MS: f32 = 65.0;
+const CHAIN_BASE_MS: f32 = 320.0;
+const CHAIN_STEP_MS: f32 = 52.0;
+const CHAIN_MAX_STEP_MS: f32 = 780.0;
+const CHAIN_FOLD_STEP_MS: f32 = 42.0;
+const CHAIN_FOLD_MAX_STEP_MS: f32 = 620.0;
+const CHAIN_BOUNCE_MS: f32 = 340.0;
 const CHAIN_BOUNCE_BASE: f32 = 16.0;
 const CHAIN_BOUNCE_PER_ROW: f32 = 0.6;
 
@@ -986,7 +986,7 @@ mod tests {
 
         let total = chain_ms(14, true);
         let move_only = total - CHAIN_BOUNCE_MS;
-        assert!(move_only > 500.0);
+        assert!(move_only > 900.0);
 
         let (mid_part, mid_bounce) = chain_step(14, move_only * 0.5, true);
         assert!(mid_part > 0.0 && mid_part < 1.0);
