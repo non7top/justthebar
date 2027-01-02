@@ -5,6 +5,56 @@ use std::ffi::c_char;
 use crate::intro::{contains, grow, BUTTON_MS, SWELL};
 use crate::scene::{Color, Rect, Scene, Stroke, BUTTON_RADIUS, HOT_PLAIN};
 
+/// Duration of one stone-in-water expanding ripple wave in milliseconds.
+pub const WATER_RIPPLE_WAVE_MS: f32 = 2200.0;
+/// Full repeat cycle of a continuous waterdrop ripple in milliseconds.
+pub const WATER_RIPPLE_PERIOD_MS: f32 = 2800.0;
+
+/// Expanding circular waterdrop ripple passed to the 3D shader in bar-local physical pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WaterRipple {
+    pub center_x: f32,
+    pub center_y: f32,
+    pub radius_x: f32,
+    pub radius_y: f32,
+    /// Progress in `(0.0, 1.0)` over the lifetime of one expanding wave.
+    pub phase: f32,
+}
+
+/// Returns the active wave phase `(0.0, 1.0)` at `elapsed_ms` for the `index`-th rippling item,
+/// or `None` during the brief calm beat between drops.
+pub fn water_ripple_phase(elapsed_ms: f32, index: usize) -> Option<f32> {
+    let at = (elapsed_ms + index as f32 * 450.0).rem_euclid(WATER_RIPPLE_PERIOD_MS);
+    (at < WATER_RIPPLE_WAVE_MS).then(|| (at / WATER_RIPPLE_WAVE_MS).clamp(0.001, 0.999))
+}
+
+/// Software fallback for `D2dRenderer`: draws concentric expanding translucent rings around `rect`.
+pub fn draw_ripple_rings(scene: &mut Scene, rect: Rect, phase: f32, color: Color, scale: f32) {
+    let wave = phase.clamp(0.0, 1.0);
+    let fade = (1.0 - wave) * (wave / 0.12).min(1.0);
+    if fade <= 0.01 {
+        return;
+    }
+    let spread = wave.powf(0.78) * 28.0 * scale;
+    for (ring, weight) in [(1.0_f32, 0.70_f32), (0.62, 0.42)] {
+        let out = spread * ring;
+        scene.strokes.push(Stroke {
+            rect: Rect {
+                left: rect.left - out,
+                top: rect.top - out,
+                right: rect.right + out,
+                bottom: rect.bottom + out,
+            },
+            radius: BUTTON_RADIUS * scale + out,
+            width: 1.5 * scale.max(1.0),
+            color: Color {
+                a: 0.65 * weight * fade,
+                ..color
+            },
+        });
+    }
+}
+
 /// The export of an effect DLL.
 pub const ENTRY: &str = "prybar_effect";
 /// The effects that need no DLL.
@@ -205,5 +255,13 @@ mod tests {
         };
         assert_eq!(frame.bounded().grow, 1.0);
         assert_eq!(frame.bounded().glow, 1.0);
+    }
+
+    #[test]
+    fn water_ripple_phase_cycles_through_active_wave_and_pause() {
+        assert!(water_ripple_phase(100.0, 0).is_some());
+        assert!(water_ripple_phase(WATER_RIPPLE_WAVE_MS + 100.0, 0).is_none());
+        let p = water_ripple_phase(WATER_RIPPLE_WAVE_MS * 0.5, 0).unwrap();
+        assert!((p - 0.5).abs() < 1e-3);
     }
 }

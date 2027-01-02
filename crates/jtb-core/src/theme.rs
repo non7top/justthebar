@@ -62,10 +62,10 @@ pub const SCHEMA: &[Property] = &[
         help: "Line inside a group title, over its face.",
     },
     Property {
-        selectors: &["button.group"],
+        selectors: &["button.group", "button.flashing"],
         name: "animation",
         kind: Kind::Effect,
-        help: "Effect that runs on group titles.",
+        help: "Effect that runs on items requiring attention.",
     },
     Property {
         selectors: &["bar"],
@@ -222,6 +222,7 @@ pub struct Theme {
     buttons: [Style; 5],
     group: Option<Border>,
     animation: Option<String>,
+    flashing_animation: Option<String>,
 }
 
 impl Theme {
@@ -243,6 +244,21 @@ impl Theme {
     /// The effect that runs on group titles, unless a group has its own.
     pub fn animation(&self) -> Option<&str> {
         self.animation.as_deref()
+    }
+
+    /// The effect for items requiring attention: `button.flashing { animation }` or `button.group`.
+    pub fn attention_animation(&self) -> Option<&str> {
+        self.flashing_animation
+            .as_deref()
+            .or_else(|| self.animation.as_deref())
+    }
+
+    /// Outer glow color for items requiring attention.
+    pub fn attention_color(&self) -> Color {
+        self.buttons[4]
+            .border
+            .map(|b| b.color)
+            .unwrap_or(Color::rgb(0.95, 0.55, 0.10))
     }
 
     pub fn parse(text: &str) -> Result<Theme, String> {
@@ -298,12 +314,16 @@ impl Theme {
                 property.kind.syntax()
             )
         };
-        if selector == "button.group" && name == "animation" {
+        if (selector == "button.group" || selector == "button.flashing") && name == "animation" {
             let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
             if value.is_empty() || !value.chars().all(plain) {
                 return Err(bad());
             }
-            self.animation = Some(value.to_string());
+            if selector == "button.flashing" {
+                self.flashing_animation = Some(value.to_string());
+            } else {
+                self.animation = Some(value.to_string());
+            }
             return Ok(());
         }
         if selector == "button.group" {
@@ -770,5 +790,17 @@ mod tests {
         }
         assert_ne!(Theme::builtin("win7"), Some(Theme::default()));
         assert_eq!(Theme::builtin("mine"), None);
+    }
+
+    #[test]
+    fn flashing_animation_overrides_group_animation() {
+        let theme = Theme::parse(
+            "button.group { animation: breathing; }\n\
+             button.flashing { animation: ripple; border: 1px solid #f00; }",
+        )
+        .unwrap();
+        assert_eq!(theme.animation(), Some("breathing"));
+        assert_eq!(theme.attention_animation(), Some("ripple"));
+        assert_eq!(theme.attention_color(), Color::rgb(1.0, 0.0, 0.0));
     }
 }

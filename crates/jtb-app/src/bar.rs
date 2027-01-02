@@ -135,6 +135,7 @@ struct BarWindow {
     drag_last_tick: Option<std::time::Instant>,
     cached_layout: Option<(u64, u32, u32, u32, Vec<ButtonView>, BarLayout)>,
     last_pointer_paint: std::time::Instant,
+    renderer_kind: RendererKind,
     renderer: Option<Box<dyn Renderer>>,
 }
 
@@ -279,6 +280,7 @@ pub fn build(planned: Vec<Planned>, flush: bool, config: &Config) {
                 drag_last_tick: None,
                 cached_layout: None,
                 last_pointer_paint: std::time::Instant::now(),
+                renderer_kind,
                 renderer,
             })
         });
@@ -994,8 +996,8 @@ fn group_tick(hwnd: HWND) {
     }
 }
 
-/// Plays the effects of the group titles, and keeps the bar redrawn while one has any.
-fn title_effects(
+/// Plays configured glow/ripple/plugin effects on taskbar items requiring attention.
+fn attention_effects(
     hwnd: HWND,
     scene: &mut Scene,
     edge: Edge,
@@ -1003,7 +1005,7 @@ fn title_effects(
     rows: &[Rect],
     moving: &[(Range<usize>, Motion)],
     scale: f32,
-) {
+) -> Vec<jtb_core::effect::WaterRipple> {
     let theme = crate::theme::current();
     let mut from: Vec<Rect> = (views.iter().zip(rows).enumerate())
         .map(|(i, (view, row))| {
@@ -1016,10 +1018,14 @@ fn title_effects(
             from = moved_rows(hwnd, bar, &from, moving);
         }
     }
-    let titles: Vec<(Rect, &str)> = (views.iter().zip(from))
-        .filter(|(view, _)| view.header && !view.idle)
+    let items: Vec<(Rect, &str)> = (views.iter().zip(from))
+        .filter(|(view, _)| view.attention && !view.idle)
         .filter_map(|(view, rect)| {
-            let name = view.effect.as_deref().or_else(|| theme.animation())?;
+            let name = view
+                .effect
+                .as_deref()
+                .or_else(|| theme.attention_animation())
+                .unwrap_or("breathing");
             let moved = Rect {
                 left: rect.left + view.offset_x,
                 top: rect.top + view.offset_y,
@@ -1029,23 +1035,48 @@ fn title_effects(
             (name != "none").then_some((moved, name))
         })
         .collect();
-    if titles.is_empty() {
+    if items.is_empty() {
         let _ = unsafe { KillTimer(Some(hwnd), TIMER_EFFECT) };
-        return;
+        return Vec::new();
     }
+    let is_d2d = BARS.with_borrow(|bars| {
+        bars.iter()
+            .any(|b| b.hwnd == hwnd && b.renderer_kind == RendererKind::D2d)
+    });
     let elapsed = crate::effects::elapsed_ms();
-    for (index, &(rect, name)) in titles.iter().enumerate() {
-        let Some(frame) = crate::effects::frame(name, elapsed, index, titles.len()) else {
+    let glow_color = theme.attention_color();
+    let mut ripples = Vec::new();
+    for (index, &(rect, name)) in items.iter().enumerate() {
+        if name == "ripple" {
+            if let Some(phase) = jtb_core::effect::water_ripple_phase(elapsed, index) {
+                if is_d2d {
+                    jtb_core::effect::draw_ripple_rings(scene, rect, phase, glow_color, scale);
+                } else {
+                    let w = (rect.right - rect.left).max(1.0);
+                    let h = (rect.bottom - rect.top).max(1.0);
+                    ripples.push(jtb_core::effect::WaterRipple {
+                        center_x: (rect.left + rect.right) * 0.5,
+                        center_y: (rect.top + rect.bottom) * 0.5,
+                        radius_x: (w * 0.6).max(36.0 * scale),
+                        radius_y: (h * 1.50).max(56.0 * scale),
+                        phase,
+                    });
+                }
+            }
+            continue;
+        }
+        let Some(frame) = crate::effects::frame(name, elapsed, index, items.len()) else {
             continue;
         };
-        let outline = jtb_core::effect::apply(scene, rect, &frame, theme.group_line().color, scale);
+        let outline = jtb_core::effect::apply(scene, rect, &frame, glow_color, scale);
         if frame.light > 0.01 {
             jtb_core::effect::light(scene, outline, scale);
         }
     }
     unsafe {
-        SetTimer(Some(hwnd), TIMER_EFFECT, ANIMATE_TICK_MS, None);
+        SetTimer(Some(hwnd), TIMER_EFFECT, DRAG_TICK_MS, None);
     }
+    ripples
 }
 
 /// The buttons of the moving groups on one bar, with each group's motion.
@@ -1708,9 +1739,10 @@ fn paint(hwnd: HWND, bar: AppBar) {
         let to = moved_rows(hwnd, bar, &from, &moving);
         jtb_core::intro::relayout(&mut scene, &from, &to);
     }
+    let mut ripples = Vec::new();
     if intro.is_none() {
         rippling |= draw_panel_motion(hwnd, bar, &mut scene, &views);
-        title_effects(
+        ripples = attention_effects(
             hwnd,
             &mut scene,
             bar.edge(),
@@ -1827,6 +1859,7 @@ fn paint(hwnd: HWND, bar: AppBar) {
             }
         });
         let built = began.elapsed();
+        r.set_ripples(bar.edge(), &ripples);
         let drawn = r.draw(&scene);
         note_slow_paint(built, began.elapsed() - built);
         drawn
