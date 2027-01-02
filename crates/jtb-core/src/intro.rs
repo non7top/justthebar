@@ -311,8 +311,14 @@ pub fn ripple(scene: &mut Scene, buttons: &[Rect], elapsed: f32, scale: f32) {
 
 /// The ripple over some of the buttons, such as a group's, leaving everything else alone.
 pub fn ripple_over(scene: &mut Scene, buttons: &[Rect], elapsed: f32, scale: f32) {
-    let step = step_ms(buttons.len());
-    let second = wave_ms(buttons.len());
+    ripple_spread(scene, buttons, buttons.len(), elapsed, scale);
+}
+
+/// `ripple_over` taking as long as it would over `count` buttons: lines of tiles are fewer than
+/// their windows and would else all move at once.
+pub fn ripple_spread(scene: &mut Scene, buttons: &[Rect], count: usize, elapsed: f32, scale: f32) {
+    let second = wave_ms(count);
+    let step = (second - BUTTON_MS) / buttons.len().saturating_sub(1).max(1) as f32;
     let mut lit: Option<(f32, Rect)> = None;
     for (i, &button) in buttons.iter().enumerate() {
         let shown = ((elapsed - step * i as f32) / BUTTON_MS).clamp(0.0, 1.0);
@@ -546,6 +552,14 @@ mod tests {
         assert_eq!(found.len(), 2);
         assert_eq!((found[0].left, found[0].right), (0.0, 92.0));
         assert_eq!(lines(&rects, true), rects);
+    }
+
+    #[test]
+    fn few_lines_of_many_windows_come_one_after_another() {
+        let (mut s, buttons) = scene();
+        ripple_spread(&mut s, &buttons, 11, 500.0, 1.0);
+        assert!(s.fills[1].color.a > 0.0);
+        assert_eq!(s.fills[2].color.a, 0.0);
     }
 
     #[test]

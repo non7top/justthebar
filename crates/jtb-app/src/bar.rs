@@ -555,27 +555,14 @@ fn animate_groups() {
     }
 }
 
-/// How many lines the buttons of `range` take on this bar.
-fn line_count_of(hwnd: HWND, range: Range<usize>) -> usize {
-    let Some(bar) = BARS.with_borrow(|bars| bars.iter().find(|b| b.hwnd == hwnd).map(|b| b.bar))
-    else {
-        return 0;
-    };
-    let rows = layout_of(hwnd, bar).rows;
-    let rows = rows.get(range).unwrap_or_default();
-    jtb_core::intro::lines(rows, bar.edge().is_horizontal()).len()
-}
-
 /// Starts the group `key` folding or unfolding on bar `bar`; false when it shows none of its
 /// buttons.
 pub fn ripple_group(key: &str, bar: usize, folding: bool) -> bool {
     let count = bar_windows()
-        .into_iter()
-        .find_map(|hwnd| {
-            let at = bar_ref(hwnd);
-            (at.index == bar).then(|| line_count_of(hwnd, crate::group_children(at, key)))
-        })
-        .unwrap_or(0);
+        .iter()
+        .map(|&hwnd| bar_ref(hwnd))
+        .find(|at| at.index == bar)
+        .map_or(0, |at| crate::group_children(at, key).len());
     if count == 0 {
         return false;
     }
@@ -679,8 +666,7 @@ fn moved_rows(
         .map(|(g, motion)| {
             let mut rest = views.clone();
             rest.drain(g.clone());
-            let lines = jtb_core::intro::lines(&open[g.clone()], bar.edge().is_horizontal()).len();
-            (g.clone(), drawn(&rest), motion.closed(lines))
+            (g.clone(), drawn(&rest), motion.closed(g.len()))
         })
         .collect();
     let moved = jtb_core::intro::squeeze(&open, &groups);
@@ -1283,10 +1269,11 @@ fn paint(hwnd: HWND, bar: AppBar) {
             let Some(bounds) = from.get(children.clone()) else {
                 continue;
             };
+            let windows = bounds.len();
             let bounds = jtb_core::intro::lines(bounds, sideways);
-            let at = motion.at(bounds.len());
-            rippling |= motion.folding || at < jtb_core::intro::duration_ms(bounds.len());
-            jtb_core::intro::ripple_over(&mut scene, &bounds, at, scale);
+            let at = motion.at(windows);
+            rippling |= motion.folding || at < jtb_core::intro::duration_ms(windows);
+            jtb_core::intro::ripple_spread(&mut scene, &bounds, windows, at, scale);
         }
         // After the ripple, which would take anything moved over a group button for a part
         // of it.
