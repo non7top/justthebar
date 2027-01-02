@@ -229,6 +229,21 @@ impl Motion {
     }
 }
 
+/// The lines of the buttons in `rects`: on a side bar, tiles that share one count as one item.
+pub fn lines(rects: &[Rect], horizontal: bool) -> Vec<Rect> {
+    let mut out: Vec<Rect> = Vec::with_capacity(rects.len());
+    for &rect in rects {
+        match out.last_mut() {
+            Some(line) if !horizontal && line.top == rect.top => {
+                line.left = line.left.min(rect.left);
+                line.right = line.right.max(rect.right);
+            }
+            _ => out.push(rect),
+        }
+    }
+    out
+}
+
 /// `rect` moved and resized by as much as `from` differs from `to`.
 pub fn carried(rect: Rect, from: Rect, to: Rect) -> Rect {
     Rect {
@@ -516,6 +531,21 @@ mod tests {
         assert_eq!(squeeze(&rows, &[(1..2, without.clone(), 0.0)]), rows);
         let closed = squeeze(&rows, &[(1..2, without.clone(), 1.0)]);
         assert_eq!(closed[2..], without[1..]);
+    }
+
+    #[test]
+    fn a_line_of_tiles_is_one_item_on_a_side_bar() {
+        let at = |left: f32, top: f32| Rect {
+            left,
+            top,
+            right: left + 30.0,
+            bottom: top + 26.0,
+        };
+        let rects = [at(0.0, 0.0), at(31.0, 0.0), at(62.0, 0.0), at(0.0, 27.0)];
+        let found = lines(&rects, false);
+        assert_eq!(found.len(), 2);
+        assert_eq!((found[0].left, found[0].right), (0.0, 92.0));
+        assert_eq!(lines(&rects, true), rects);
     }
 
     #[test]

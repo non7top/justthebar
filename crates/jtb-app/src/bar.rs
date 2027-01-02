@@ -555,14 +555,27 @@ fn animate_groups() {
     }
 }
 
+/// How many lines the buttons of `range` take on this bar.
+fn line_count_of(hwnd: HWND, range: Range<usize>) -> usize {
+    let Some(bar) = BARS.with_borrow(|bars| bars.iter().find(|b| b.hwnd == hwnd).map(|b| b.bar))
+    else {
+        return 0;
+    };
+    let rows = layout_of(hwnd, bar).rows;
+    let rows = rows.get(range).unwrap_or_default();
+    jtb_core::intro::lines(rows, bar.edge().is_horizontal()).len()
+}
+
 /// Starts the group `key` folding or unfolding on bar `bar`; false when it shows none of its
 /// buttons.
 pub fn ripple_group(key: &str, bar: usize, folding: bool) -> bool {
     let count = bar_windows()
-        .iter()
-        .map(|&hwnd| bar_ref(hwnd))
-        .find(|at| at.index == bar)
-        .map_or(0, |at| crate::group_children(at, key).len());
+        .into_iter()
+        .find_map(|hwnd| {
+            let at = bar_ref(hwnd);
+            (at.index == bar).then(|| line_count_of(hwnd, crate::group_children(at, key)))
+        })
+        .unwrap_or(0);
     if count == 0 {
         return false;
     }
@@ -666,7 +679,8 @@ fn moved_rows(
         .map(|(g, motion)| {
             let mut rest = views.clone();
             rest.drain(g.clone());
-            (g.clone(), drawn(&rest), motion.closed(g.len()))
+            let lines = jtb_core::intro::lines(&open[g.clone()], bar.edge().is_horizontal()).len();
+            (g.clone(), drawn(&rest), motion.closed(lines))
         })
         .collect();
     let moved = jtb_core::intro::squeeze(&open, &groups);
@@ -1233,7 +1247,9 @@ fn paint(hwnd: HWND, bar: AppBar) {
         scene.apply_aero(bar.edge(), width as f32, height as f32, scale);
     }
     let intro = INTRO.get().map(|(elapsed, _)| elapsed);
-    let intro = intro.filter(|ms| *ms < jtb_core::intro::duration_ms(button_count));
+    let sideways = bar.edge().is_horizontal();
+    let line_count = jtb_core::intro::lines(&row_rects, sideways).len();
+    let intro = intro.filter(|ms| *ms < jtb_core::intro::duration_ms(line_count));
     if let Some(elapsed) = intro {
         let bounds: Vec<_> = views
             .iter()
@@ -1244,6 +1260,7 @@ fn paint(hwnd: HWND, bar: AppBar) {
                 row_rect(bar.edge(), *row, child, scale)
             })
             .collect();
+        let bounds = jtb_core::intro::lines(&bounds, sideways);
         jtb_core::intro::ripple(&mut scene, &bounds, elapsed, scale);
     }
     let moving = if intro.is_none() {
@@ -1266,9 +1283,10 @@ fn paint(hwnd: HWND, bar: AppBar) {
             let Some(bounds) = from.get(children.clone()) else {
                 continue;
             };
+            let bounds = jtb_core::intro::lines(bounds, sideways);
             let at = motion.at(bounds.len());
             rippling |= motion.folding || at < jtb_core::intro::duration_ms(bounds.len());
-            jtb_core::intro::ripple_over(&mut scene, bounds, at, scale);
+            jtb_core::intro::ripple_over(&mut scene, &bounds, at, scale);
         }
         // After the ripple, which would take anything moved over a group button for a part
         // of it.
