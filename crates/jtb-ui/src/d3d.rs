@@ -166,7 +166,7 @@ impl Renderer for D3dRenderer {
         }
         let drawn = self
             .painter
-            .draw_onto(&self.d2d_context, scene, damage)
+            .draw_onto(&self.d2d_context, scene, &damage)
             .and_then(|()| unsafe { self.swap_chain.Present(0, Default::default()).ok() });
         if drawn.is_err() {
             self.tracker.reset();
