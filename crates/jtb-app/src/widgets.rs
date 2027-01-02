@@ -17,7 +17,7 @@ use jtb_core::weather;
 use jtb_core::widget::{self, WidgetState};
 use jtb_core::widgeticon;
 use jtb_win::plugin::Input;
-use jtb_win::{glyph, media, memory, system};
+use jtb_win::{glyph, media, system};
 
 const SYMBOL_FONT: &str = "Segoe MDL2 Assets";
 const TEXT_FONT: &str = "Segoe UI Semibold";
@@ -208,7 +208,7 @@ impl Widget for Volume {
     }
 
     fn state(&mut self) -> Option<WidgetState> {
-        match system::volume() {
+        match crate::syspoll::volume()? {
             Ok((percent, muted)) => {
                 self.last_error = None;
                 Some(widget::volume_state(percent, muted))
@@ -234,7 +234,7 @@ impl Widget for Volume {
 
 #[derive(Default)]
 struct Network {
-    was_offline: bool,
+    ready: bool,
     /// The signal of the Wi-Fi connection at the last poll; none when not on Wi-Fi.
     quality: Option<u8>,
 }
@@ -252,17 +252,14 @@ impl Widget for Network {
         "Wi-Fi signal, wired or offline at a glance. Click it for quick settings."
     }
 
+    fn quick(&self) -> bool {
+        !self.ready
+    }
+
     fn state(&mut self) -> Option<WidgetState> {
-        let network = system::network();
+        let network = crate::syspoll::network()?;
+        self.ready = true;
         let state = widget::network_state(&network);
-        let offline = network == widget::Network::Offline;
-        if offline && !self.was_offline {
-            crate::log(&format!(
-                "widgets: no connection found among {}",
-                system::network_report()
-            ));
-        }
-        self.was_offline = offline;
         self.quality = match network {
             widget::Network::Wifi { quality, .. } => Some(quality),
             _ => None,
@@ -285,6 +282,7 @@ impl Widget for Network {
 
 #[derive(Default)]
 struct Vpn {
+    ready: bool,
     /// Whether Throne is what is shown, so that a click does not open another client.
     throne: bool,
     /// The profile in OpenVPN Connect's config, with the file time it was read at.
@@ -342,21 +340,18 @@ impl Widget for Vpn {
         Ok(())
     }
 
+    fn quick(&self) -> bool {
+        !self.ready
+    }
+
     fn state(&mut self) -> Option<WidgetState> {
-        let local = system::wifi_name().unwrap_or_else(|| {
-            let name = match system::network() {
-                widget::Network::Wifi { .. } => "Wi-Fi",
-                widget::Network::Ethernet => "Ethernet",
-                widget::Network::Offline => "offline",
-            };
-            name.to_string()
-        });
+        let (adapter, local) = crate::syspoll::vpn()?;
+        self.ready = true;
         let throne = crate::throne::status().and_then(|s| widget::throne_state(&s, &local));
         self.throne = throne.is_some();
         if throne.is_some() {
             return throne;
         }
-        let adapter = system::vpn();
         let profile = match &adapter {
             Some(vpn) if widget::is_openvpn_adapter(&vpn.description) => self.profile(),
             _ => None,
@@ -571,8 +566,7 @@ impl Widget for Media {
 
 #[derive(Default)]
 struct Memory {
-    /// Made on the first reading; an error is not tried again.
-    video: Option<Result<memory::Video, String>>,
+    ready: bool,
 }
 
 impl Widget for Memory {
@@ -588,16 +582,14 @@ impl Widget for Memory {
         "Bars for the memory and video memory in use."
     }
 
+    fn quick(&self) -> bool {
+        !self.ready
+    }
+
     fn state(&mut self) -> Option<WidgetState> {
-        let ram = memory::ram()?;
-        let video = self.video.get_or_insert_with(|| {
-            memory::Video::new().inspect_err(|e| {
-                crate::log(&format!("widgets: video memory cannot be read: {e}"));
-            })
-        });
-        let vram = video.as_ref().ok().and_then(|v| v.read().ok());
-        let state = widget::memory_state(ram, vram);
-        Some(state)
+        let (ram, vram) = crate::syspoll::memory()?;
+        self.ready = true;
+        Some(widget::memory_state(ram?, vram))
     }
 }
 
@@ -1635,7 +1627,9 @@ fn mixer() -> &'static Sender<(VolumeOf, f32)> {
 
 fn turn(of: &VolumeOf, by: f32) {
     let turned = match of {
-        VolumeOf::Speakers => system::change_volume(by),
+        VolumeOf::Speakers => system::change_volume(by).inspect(|()| {
+            crate::syspoll::refresh_volume();
+        }),
         VolumeOf::App(app) => system::change_app_volume(by, |name| {
             // A packaged app is matched by its whole id, others by their executable.
             name == app || jtb_core::media::plays_for(app, name)

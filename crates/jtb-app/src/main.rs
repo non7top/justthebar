@@ -14,6 +14,7 @@ mod popup;
 mod preview;
 mod reveal;
 mod settings;
+mod syspoll;
 mod theme;
 mod throne;
 mod weather;
@@ -117,6 +118,7 @@ thread_local! {
     static MIC_IDLE_SECONDS: Cell<u32> = const { Cell::new(0) };
     static BLINK_PHASE: Cell<bool> = const { Cell::new(false) };
     static BLINK_COUNTER: Cell<u8> = const { Cell::new(0) };
+    static LAST_CLOCK: RefCell<Option<Vec<jtb_core::clock::Line>>> = const { RefCell::new(None) };
     /// Monitor rectangles (left, top, right, bottom) the bars were last laid out for.
     static LAID_OUT_FOR: RefCell<Vec<(i32, i32, i32, i32)>> = const { RefCell::new(Vec::new()) };
 }
@@ -141,7 +143,7 @@ fn uptime() -> std::time::Duration {
 /// Appends a line, prefixed with milliseconds since start and the process id, to `prybar.log` next to the exe;
 /// failures are ignored.
 /// Runs `work`, and says so in the log when it held up the thread long enough to see.
-fn timed(what: &str, work: impl FnOnce()) {
+fn timed<T>(what: &str, work: impl FnOnce() -> T) -> T {
     /// Animations step every 30 ms.
     const SEEN_MS: u128 = 20;
     /// The log need not fill up with the same news.
@@ -149,11 +151,12 @@ fn timed(what: &str, work: impl FnOnce()) {
     use std::sync::atomic::{AtomicU32, Ordering};
     static SAID: AtomicU32 = AtomicU32::new(0);
     let from = std::time::Instant::now();
-    work();
+    let result = work();
     let took = from.elapsed().as_millis();
     if took >= SEEN_MS && SAID.fetch_add(1, Ordering::Relaxed) < MOST {
         log(&format!("slow: {what} took {took} ms"));
     }
+    result
 }
 
 fn log(line: &str) {
@@ -326,9 +329,12 @@ fn sync_tray(enabled: bool) {
 
 /// A notify icon packet from the tray window. Returns whether it was taken.
 /// Apps that crash never delete their icon; forget the icons whose owner window is gone.
-fn drop_dead_tray_icons() {
+fn drop_dead_tray_icons() -> bool {
     if TRAY_ICONS.with_borrow_mut(|icons| icons.drop_dead(tray::owner_alive)) {
         log("tray: dropped icons of exited apps");
+        true
+    } else {
+        false
     }
 }
 
@@ -2545,9 +2551,19 @@ pub fn context_menu(at: BarRef, index: usize, hwnd: HWND) {
 }
 
 /// Re-reads the window list so windows the shell hook missed show up and closed ones go away.
-fn sync_tasks() {
-    TASKS.with_borrow_mut(|list| list.replace_all(tasks::enumerate()));
-    refresh_icons();
+fn sync_tasks() -> bool {
+    let known: HashMap<isize, String> = TASKS.with_borrow(|list| {
+        list.items()
+            .iter()
+            .filter(|t| !t.exe.is_empty())
+            .map(|t| (t.id, t.exe.clone()))
+            .collect()
+    });
+    let tasks_changed = TASKS.with_borrow_mut(|list| {
+        list.replace_all(tasks::enumerate_with_exe(|id| known.get(&id).cloned()))
+    });
+    let icons_changed = refresh_icons();
+    tasks_changed || icons_changed
 }
 
 /// Loads the icon of `id`, keeping the old image (and its cached upload) if the pixels match.
@@ -2577,14 +2593,37 @@ fn load_icon(id: isize) {
 }
 
 /// Loads icons for windows that have none yet and forgets those of closed windows.
-fn refresh_icons() {
+fn refresh_icons() -> bool {
     let ids: Vec<isize> = TASKS.with_borrow(|list| list.items().iter().map(|t| t.id).collect());
+    let mut changed = false;
     for id in &ids {
         if !ICONS.with_borrow(|icons| icons.contains_key(id)) {
             load_icon(*id);
+            changed = true;
         }
     }
-    ICONS.with_borrow_mut(|icons| icons.retain(|id, _| ids.contains(id)));
+    ICONS.with_borrow_mut(|icons| {
+        let before = icons.len();
+        icons.retain(|id, _| ids.contains(id));
+        changed |= icons.len() != before;
+    });
+    changed
+}
+
+fn builtin_clock_changed() -> bool {
+    if widgets::clock_placed() {
+        LAST_CLOCK.with_borrow_mut(|last| *last = None);
+        return false;
+    }
+    let now = jtb_core::clock::render(&clock_format(), &bar::local_time());
+    LAST_CLOCK.with_borrow_mut(|last| {
+        if last.as_ref() == Some(&now) {
+            false
+        } else {
+            *last = Some(now);
+            true
+        }
+    })
 }
 
 fn fill_exe(list: &mut Tasks, id: isize) {
@@ -2973,15 +3012,17 @@ extern "system" fn control_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
                     }
                 }
                 TIMER_CLOCK => {
-                    timed("dead tray icons", drop_dead_tray_icons);
+                    let mut dirty = false;
+                    dirty |= timed("dead tray icons", drop_dead_tray_icons);
                     timed("microphone icon", drop_stale_microphone_icon);
-                    timed("widgets", || {
-                        widgets::refresh();
-                    });
-                    timed("tasks", sync_tasks);
+                    dirty |= timed("widgets", widgets::refresh);
+                    dirty |= timed("tasks", sync_tasks);
+                    dirty |= builtin_clock_changed();
                     timed("order save", queue_order_save);
-                    bar::invalidate_all();
-                    bar::refresh_tip();
+                    if dirty {
+                        bar::invalidate_all();
+                        bar::refresh_tip();
+                    }
                     let now = explorer::snapshot();
                     LAST_SNAPSHOT.with_borrow_mut(|last| {
                         if *last != now {
