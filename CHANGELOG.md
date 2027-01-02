@@ -1,5 +1,65 @@
 # Changelog
 
+## [0.11.0](https://github.com/non7top/justthebar/compare/v0.10.0...v0.11.0) (2027-01-02)
+
+
+### Features
+
+* add a C ABI for widget plugins ([a314ab0](https://github.com/non7top/justthebar/commit/a314ab0e08690d4e72e3b41d0364be7e9f58b8f2))
+* add a C ABI for widget plugins ([307380e](https://github.com/non7top/justthebar/commit/307380ef0e3c8ff78ffff14ae43d6e3eb003aed1))
+* **effects:** add effect plugins and a breathing glow for group titles ([2603a55](https://github.com/non7top/justthebar/commit/2603a55d71ae32dd39e631355a7481010071e3f0))
+* **effects:** add effect plugins and a breathing glow for group titles ([a29df84](https://github.com/non7top/justthebar/commit/a29df84ce6d693d2c0a3fde211e83b0696248194))
+* give widget plugins middle and right clicks, the wheel and hover ([d88c119](https://github.com/non7top/justthebar/commit/d88c119a108d7be1ff28beaadec5ee1843a29e63))
+* **media:** show the icon of the app that plays ([d20bd6d](https://github.com/non7top/justthebar/commit/d20bd6df1e91d90f356eb70c84b41d8477aa16b1))
+* **media:** show the icon of the app that plays ([00b9994](https://github.com/non7top/justthebar/commit/00b9994660a4f0c2cf181aa20de82d4b6181b734))
+* **tasks:** head a tiled group with its header tile ([cd2c29f](https://github.com/non7top/justthebar/commit/cd2c29fd6bc01d71811d66eacab145e387059a57))
+* **tasks:** set tiling per group and mark group titles ([645838d](https://github.com/non7top/justthebar/commit/645838d71cc31dea064b7f7ee19cab23621e72bb))
+* **tasks:** turn crowded groups into rows of square tiles ([8cabcc1](https://github.com/non7top/justthebar/commit/8cabcc1ab99b571946dc62a69f45aa62394e9cd9))
+* **tasks:** turn crowded groups into rows of square tiles ([61b2a92](https://github.com/non7top/justthebar/commit/61b2a92c3fd3bf0978d5807bcfb6057522a312e3))
+* **themes:** add glossy, flat and win7 themes and CSS theme files ([8009633](https://github.com/non7top/justthebar/commit/8009633a610fb3f6a02dfe10bd3ea4ca9ae61867))
+* **themes:** built-in glossy, flat and win7 themes and CSS theme files ([18b3cd6](https://github.com/non7top/justthebar/commit/18b3cd6d503b5e0b6cccad4859242e7a7f9f0e63))
+* **vpn:** show Throne's Tun in blue and put the endpoint arrow under the icon ([c4843cd](https://github.com/non7top/justthebar/commit/c4843cdb41584d6f9f1c23025a3f3cb0b7beec7d))
+* **vpn:** show Throne's Tun in blue and put the endpoint arrow under the icon ([1fb99a6](https://github.com/non7top/justthebar/commit/1fb99a6ec01e571842cb65a2b5855d6205831286))
+* **weather:** feels-like as the main temperature, moving hourly icons, town in the compact widget ([651d496](https://github.com/non7top/justthebar/commit/651d4968a730e16ba2943366fa5acc9d2f5b4cbf))
+* **weather:** fly the panel as a flag instead of growing a column ([9469d9f](https://github.com/non7top/justthebar/commit/9469d9f42568f2c5b203d8f6135252527150ab6d))
+* **weather:** grow the panel as a column beside other widgets ([6c7ad10](https://github.com/non7top/justthebar/commit/6c7ad10a29779a2f5eaaddd00a4ff63da113f584))
+* **weather:** locate with ipinfo and mark a town far from the IP address ([48a5e65](https://github.com/non7top/justthebar/commit/48a5e65614d0aeb6956ffc390160007a18847f76))
+* **weather:** locate with ipinfo and mark a town far from the IP address ([126b66b](https://github.com/non7top/justthebar/commit/126b66ba727723a32a9de6185ddf3c39a5cd6133))
+* **weather:** move the hourly icons while the pointer is on the widget ([d7e8dea](https://github.com/non7top/justthebar/commit/d7e8dea667dbc005f3db5ea19da23a51819f6de4))
+* **weather:** name the town in the compact widget ([99951a0](https://github.com/non7top/justthebar/commit/99951a094d19bc3448d887fe00d0ec9577274e5d))
+* **weather:** show the feels-like temperature as the main one ([8feb6a2](https://github.com/non7top/justthebar/commit/8feb6a287121422d3b27c62bda0c478503a02445))
+* **widgets:** expand the memory and AI usage widgets on middle click ([9ec9014](https://github.com/non7top/justthebar/commit/9ec9014871cea678a65b0f58256d055550cfb052))
+* **widgets:** expand weather, memory and AI usage as flags ([fc57bff](https://github.com/non7top/justthebar/commit/fc57bff074fb4aaa1fcb3aa140f7008cf8ee483d))
+* **widgets:** ripple a widget panel open and closed ([606f376](https://github.com/non7top/justthebar/commit/606f376f07da5edd5560cd8b04f4b21ee02d78cd))
+* **widgets:** ripple a widget panel open and closed ([79bd68b](https://github.com/non7top/justthebar/commit/79bd68b039e6a788b806e33712294fd805b5ec7a))
+
+
+### Bug Fixes
+
+* **tasks:** fade the themed face with its button in the ripple ([6291ffa](https://github.com/non7top/justthebar/commit/6291ffa7cef958242f2f0073ab487c7a06daafdf))
+* **tasks:** fold a group on the clicked bar only ([1cf5ce6](https://github.com/non7top/justthebar/commit/1cf5ce6d0bed3879fd67371bb4aaae320557ed05))
+* **tasks:** fold a group on the clicked bar only ([410a393](https://github.com/non7top/justthebar/commit/410a393d55d60aab9b9fa5ed64caee9b7c221584))
+* **tasks:** fold a line of tiles as one item ([1c7a74a](https://github.com/non7top/justthebar/commit/1c7a74a2e4aaecfcabeb8a3393ed19978d4d3a1e))
+* **tasks:** fold lines of tiles one after another ([378246b](https://github.com/non7top/justthebar/commit/378246b42741a0eab937c2b1ebd4890c2aaea2b9))
+* **tasks:** keep tiles in place while a group folds or unfolds ([71445e5](https://github.com/non7top/justthebar/commit/71445e51ee7eb31a0fad2c4b94e58ba2d361f8c3))
+* **tasks:** narrow the space between tiles ([4de4a99](https://github.com/non7top/justthebar/commit/4de4a996b514791bbdda7ef3f14bd4f2eb4cfe96))
+* **tasks:** share tiles equally between lines and stretch them ([d679338](https://github.com/non7top/justthebar/commit/d67933892c3d20560fec36431a39793824b852ee))
+* **tasks:** slide the close button in while the pointer moves ([a1b5bc9](https://github.com/non7top/justthebar/commit/a1b5bc95da53c018cb2d774d1462de19c5a2b079))
+* **themes:** change the theme without recreating the bars and pick it from a menu ([361045d](https://github.com/non7top/justthebar/commit/361045d81c692bdaf3fed774a28a3fc03fb167fd))
+* **themes:** show hover on the win7 theme and on windows with hidden icons ([bb1f463](https://github.com/non7top/justthebar/commit/bb1f463a0a1adc32c7fd1cd5fa650807ec959bba))
+* **themes:** space the win7 tiles further apart and soften their inner line ([72d2d7f](https://github.com/non7top/justthebar/commit/72d2d7fd44e02692bc85e32e3e6130e58a0d018a))
+* **themes:** theme widget faces as well as task buttons ([75b8dbc](https://github.com/non7top/justthebar/commit/75b8dbce581a38b44535ccaa09d316465c8101d5))
+* **widgets:** keep the bars when a panel is expanded or collapsed ([44a5986](https://github.com/non7top/justthebar/commit/44a5986faaafda06b9653de1faa28272b5d59fc7))
+* **widgets:** open and close a widget on its own bar only ([a0ea80d](https://github.com/non7top/justthebar/commit/a0ea80d7a194fcb97c7eddba0ec8ef2ad0bf0362))
+* **widgets:** open and close a widget on its own bar only ([eb5a8b7](https://github.com/non7top/justthebar/commit/eb5a8b73d3ad84e6e26d82effdf6566d3c918308))
+* **widgets:** shrink a wide icon to its narrow cell ([8537c69](https://github.com/non7top/justthebar/commit/8537c69eb0381a5187cb7351535bdaeae13809e1))
+
+
+### Performance Improvements
+
+* **render:** redraw only the part of a bar that changed ([5b034df](https://github.com/non7top/justthebar/commit/5b034dffdefd12ec80e12ec68274b59caef13b50))
+* **render:** redraw only the part of a bar that changed ([838fc62](https://github.com/non7top/justthebar/commit/838fc62c850a41e14c3229bba5e80f1297699f89))
+
 ## [0.10.0](https://github.com/non7top/justthebar/compare/v0.9.0...v0.10.0) (2026-12-30)
 
 
